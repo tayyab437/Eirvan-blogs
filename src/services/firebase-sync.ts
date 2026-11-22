@@ -1,5 +1,6 @@
 import {
   doc,
+  getDoc,
   getDocFromServer,
   collection,
   getDocs,
@@ -80,6 +81,25 @@ export const FirebaseSyncService = {
   },
 
   /**
+   * Authoritative single-document server read used to reconcile view counts
+   * after an overlapping cold-load visit increment commits.
+   */
+  async fetchArticleByIdOnce(articleId: string): Promise<Article | null> {
+    if (!articleId) return null;
+    try {
+      const db = await getFirebaseDB();
+      const snap = await getDocFromServer(doc(db, 'articles', articleId));
+      if (!snap.exists()) return null;
+      const data = snap.data() as Article;
+      if (!data || data.status !== 'published') return null;
+      return normalizeArticleRecord({ ...data, id: data.id || snap.id });
+    } catch (e) {
+      handleFirestoreError(e, 'GET', `articles/${articleId}`);
+      return null;
+    }
+  },
+
+  /**
    * Real-time subscription for authenticated Admin Studio sessions only
    */
   async subscribeArticles(onUpdate: (articles: Article[]) => void): Promise<() => void> {
@@ -112,18 +132,31 @@ export const FirebaseSyncService = {
   async fetchAdSlotsOnce(): Promise<PublicAdSlot[] | null> {
     try {
       const db = await getFirebaseDB();
-      const snapshot = await getDocs(collection(db, 'adSlots'));
-      if (snapshot.empty) return DEFAULT_AD_SLOTS.map(toPublicAdSlot);
-      const list: PublicAdSlot[] = [];
-      snapshot.forEach(docSnap => {
-        const data = docSnap.data();
-        if (data && (data.id || docSnap.id)) {
-          list.push(toPublicAdSlot({ ...data, id: data.id || docSnap.id }));
+      const results = await Promise.allSettled(
+        DEFAULT_AD_SLOTS.map(def => getDoc(doc(db, 'adSlots', def.id)))
+      );
+
+      const allRejected = results.every(r => r.status === 'rejected');
+      if (allRejected) {
+        const firstErr = (results[0] as PromiseRejectedResult | undefined)?.reason;
+        handleFirestoreError(firstErr, 'GET', 'adSlots');
+        return null;
+      }
+
+      const list: PublicAdSlot[] = DEFAULT_AD_SLOTS.map((def, idx) => {
+        const res = results[idx];
+        if (res.status === 'fulfilled' && res.value.exists()) {
+          const data = res.value.data();
+          if (data && (data.id || res.value.id)) {
+            return toPublicAdSlot({ ...data, id: data.id || res.value.id });
+          }
         }
+        return toPublicAdSlot(def);
       });
-      return list.length > 0 ? list : DEFAULT_AD_SLOTS.map(toPublicAdSlot);
+
+      return list;
     } catch (e) {
-      handleFirestoreError(e, 'LIST', 'adSlots');
+      handleFirestoreError(e, 'GET', 'adSlots');
       return null;
     }
   },

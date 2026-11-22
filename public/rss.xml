@@ -9,7 +9,7 @@
     <atom:link href="https://eirvan.com/rss.xml" rel="self" type="application/rss+xml" />
     <description>Independent editorial publication covering Technology, Business, Lifestyle, Education, and News with verified primary sources.</description>
     <language>en-us</language>
-    <lastBuildDate>Fri, 20 Nov 2026 18:48:31 GMT</lastBuildDate>
+    <lastBuildDate>Sun, 22 Nov 2026 11:25:21 GMT</lastBuildDate>
     <docs>https://www.rssboard.org/rss-specification</docs>
     <generator>EIRVAN Static Publishing Engine</generator>
     <managingEditor>editorial@eirvan.com (EIRVAN Editorial Desk)</managingEditor>
@@ -325,9 +325,6 @@
 <tr><td>Credit progression</td><td>6</td><td>5</td><td>6</td><td>10</td></tr>
 </tbody></table>
 <p>These are illustrative weights. Change them to reflect your priorities.</p>
-<h3 id="download-your-worksheet">Download your worksheet</h3>
-<p>Use the Excel workbook to compare courses, enter your own weights and scores, and calculate weighted totals automatically.</p>
-<p><strong>[Download the Online Course Decision Worksheet (Excel)](sandbox:/mnt/data/Online_Course_Decision_Worksheet.xlsx)</strong></p>
 <h2 id="before-you-enrol-final-verification-checklist">Before you enrol: final verification checklist</h2>
 <h3 id="course-and-credential">Course and credential</h3>
 <ul><li>Course content matches my learning goal.</li><li>Qualification or certificate type is clearly identified.</li><li>Awarding organisation is verified.</li><li>Accreditation or regulation claims are independently checked.</li><li>Academic credit is confirmed if I need it.</li><li>Employer or professional recognition is verified if required.</li></ul>

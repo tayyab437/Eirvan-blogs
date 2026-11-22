@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Timestamp, GeoPoint } from 'firebase-admin/firestore';
 import {
   buildDocumentMigrationPlan,
@@ -12,9 +14,13 @@ import {
   resolveFirebaseTargetConfig,
   serializeBackupSnapshot,
   deserializeBackupSnapshot,
+  verifyBackupFileBeforeMutation,
+  hasExecutionErrors,
   buildChunkedArchiveRecords,
   recoverFromArchiveChunks,
   runAdMetricsMigration,
+  PUBLIC_AD_SLOT_ALLOWED_KEYS,
+  PRIVATE_AD_METRIC_KEYS,
   SAFE_FIRESTORE_DOC_BYTES,
   RawAdSlotDocument
 } from './scripts/migrate-ad-metrics.js';
@@ -170,11 +176,16 @@ async function runPhase2ITests() {
   assert.equal(actualSuppressesEstAdmin?.estimatedRevenue, undefined);
   console.log('[PASS] Test 7: Admin Studio distinguishes actual zero revenue, missing revenue, consistent revenueEstimateStatus, and denied status.');
 
-  // Test 8: Staged rules contain server-side isAdSlotMigrated protection + client write freeze in protective rules
+  // Test 8: Staged rules enforce public clean-only single-doc read, admin creative-only updates (preserving legacy fields), and client write freeze in protective rules
   const proposedRules = fs.readFileSync('./DRAFT_proposed_firestore.rules', 'utf8');
   const tempRules = fs.readFileSync('./DRAFT_temp_migration_firestore.rules', 'utf8');
-  assert.ok(proposedRules.includes('function isAdSlotMigrated(slotId)'));
-  assert.ok(proposedRules.includes('allow update: if isAdmin() && isValidId(slotId) && isValidPublicAdSlot(incoming()) && isAdSlotMigrated(slotId);'));
+  const firebaseAdminSrc = fs.readFileSync('./src/services/firebase-admin.ts', 'utf8');
+  assert.ok(proposedRules.includes('function hasValidPublicAdSlotFields(data)'));
+  assert.ok(proposedRules.includes('allow get: if (!hasLegacyAdFields(resource.data) && isValidPublicAdSlot(resource.data)) || isAdmin();'));
+  assert.ok(proposedRules.includes('allow list: if isAdmin();'));
+  assert.ok(proposedRules.includes('incoming().diff(existing()).affectedKeys().hasOnly('));
+  assert.ok(proposedRules.includes('allow delete: if isAdmin() && isValidId(slotId);'));
+  assert.ok(firebaseAdminSrc.includes("await setDoc(doc(db, 'adSlots', slot.id), publicConfig, { merge: true });"));
   assert.ok(tempRules.includes('allow create, update, delete: if false;'));
 
   const target = resolveFirebaseTargetConfig(true);
@@ -182,7 +193,7 @@ async function runPhase2ITests() {
   const dryRun = await runAdMetricsMigration({ execute: false, backupDir: './backups_test_2i' });
   assert.equal(dryRun.executed, false);
   assert.equal(fs.existsSync('./backups_test_2i'), false);
-  console.log('[PASS] Test 8: Server-side unmigrated-doc guards in staged rules & clean dry-run verified.');
+  console.log('[PASS] Test 8: No-migration /adSlots creative-only update guards & clean dry-run verified.');
 
   // Test 9: Backup serialization + deserialization revival preserves Firestore native types
   const snapshotJson = serializeBackupSnapshot(
@@ -240,7 +251,50 @@ async function runPhase2ITests() {
   const cleanStripped = toPublicAdSlot(docExactRev);
   assert.equal('revenue' in cleanStripped, false);
 
-  console.log('\nALL 10 FINAL PHASE MIGRATION & INTEGRITY VERIFICATION TESTS PASSED.');
+  // Test 11: Malformed ctr rejection, backup file pre-mutation verification, partial error detection, & strict public slot hygiene
+  const badCtrPlan = buildDocumentMigrationPlan({ ...basePublic, ctr: 'bad' as unknown as number }, 'ad-test-slot', null);
+  assert.equal(badCtrPlan.dryRunStatus, 'ERROR');
+  assert.equal(badCtrPlan.privateMetricsDoc, null);
+
+  for (const key of Object.keys(planExactRev.publicDoc)) {
+    assert.ok(PUBLIC_AD_SLOT_ALLOWED_KEYS.has(key), `Unexpected non-public key "${key}" on extracted publicDoc`);
+  }
+  for (const metricKey of PRIVATE_AD_METRIC_KEYS) {
+    assert.equal(metricKey in cleanStripped, false, `Private key "${metricKey}" leaked on toPublicAdSlot output`);
+    assert.equal(metricKey in planExactRev.publicDoc, false, `Private key "${metricKey}" leaked on extracted publicDoc`);
+  }
+  assert.equal('lastUpdated' in planExactRev.publicDoc, false);
+
+  const tmpBackupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eirvan-backup-verify-'));
+  try {
+    const validBackupPath = path.join(tmpBackupDir, 'valid-backup.json');
+    fs.writeFileSync(validBackupPath, snapshotJson, 'utf8');
+    verifyBackupFileBeforeMutation(validBackupPath, target, 1, 1);
+
+    // Mismatched count or corrupted JSON must abort BEFORE mutation
+    assert.throws(() => verifyBackupFileBeforeMutation(validBackupPath, target, 2, 1), /count/);
+    const corruptBackupPath = path.join(tmpBackupDir, 'corrupt-backup.json');
+    fs.writeFileSync(corruptBackupPath, '{broken json', 'utf8');
+    assert.throws(() => verifyBackupFileBeforeMutation(corruptBackupPath, target, 1, 1));
+  } finally {
+    fs.rmSync(tmpBackupDir, { recursive: true, force: true });
+  }
+
+  assert.equal(
+    hasExecutionErrors([
+      { ...planExactRev, executeStatus: 'MIGRATED' },
+      { ...badCtrPlan, executeStatus: 'ERROR' }
+    ]),
+    true,
+    'Partial migration with an ERROR doc must flag execution failure'
+  );
+  assert.equal(
+    hasExecutionErrors([{ ...planExactRev, executeStatus: 'MIGRATED' }]),
+    false
+  );
+  console.log('[PASS] Test 11: Pre-mutation backup verification, malformed ctr rejection, partial failure detection & public slot hygiene verified.');
+
+  console.log('\nALL 11 FINAL PHASE MIGRATION & INTEGRITY VERIFICATION TESTS PASSED.');
 }
 
 runPhase2ITests().catch(err => {

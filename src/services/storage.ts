@@ -69,30 +69,31 @@ const INITIAL_ANALYTICS: VisitorAnalytics = {
  * missing or outdated human-review booleans.
  */
 export function normalizeArticleRecord(raw: Article): Article {
-  const category = normalizeCategoryName(raw.category);
+  const { editorialNotes: _strippedEditorialNotes, ...publicRaw } = raw;
+  const category = normalizeCategoryName(publicRaw.category);
   const normalizedCanonical =
-    raw.canonicalUrl && raw.canonicalUrl.includes('/articles/')
-      ? raw.canonicalUrl
-      : `https://eirvan.com${getArticlePath(raw.slug)}`;
+    publicRaw.canonicalUrl && publicRaw.canonicalUrl.includes('/articles/')
+      ? publicRaw.canonicalUrl
+      : `https://eirvan.com${getArticlePath(publicRaw.slug)}`;
 
-  const featuredImage = getOptimizedImageUrl(raw.featuredImage, 1200);
-  const sources = Array.isArray(raw.sources) ? raw.sources : [];
+  const featuredImage = getOptimizedImageUrl(publicRaw.featuredImage, 1200);
+  const sources = Array.isArray(publicRaw.sources) ? publicRaw.sources : [];
 
   const views =
-    typeof raw.views === 'number' && Number.isFinite(raw.views) && raw.views >= 0
-      ? Math.floor(raw.views)
+    typeof publicRaw.views === 'number' && Number.isFinite(publicRaw.views) && publicRaw.views >= 0
+      ? Math.floor(publicRaw.views)
       : 0;
 
   return {
-    ...raw,
+    ...publicRaw,
     category,
     canonicalUrl: normalizedCanonical,
     featuredImage,
     sources,
     views,
-    previousSlugs: raw.previousSlugs || [],
-    relatedArticleIds: raw.relatedArticleIds || [],
-    robotsDirective: raw.robotsDirective || 'index, follow'
+    previousSlugs: publicRaw.previousSlugs || [],
+    relatedArticleIds: publicRaw.relatedArticleIds || [],
+    robotsDirective: publicRaw.robotsDirective || 'index, follow'
   };
 }
 

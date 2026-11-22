@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Article } from '../src/types/blog';
 import { SEED_ARTICLES } from '../src/data/seedArticles';
 import { AUTHORS, EDITORIAL_DESK_PROFILE, getAuthorByName } from '../src/data/authors';
@@ -800,9 +801,11 @@ function collectApprovedArticleImageStems(articles: Article[]): Set<string> {
   const stems = new Set<string>();
   const addFromStr = (str?: string) => {
     if (!str) return;
-    const matches = str.matchAll(/\/images\/articles\/([a-z0-9-]+?)(?:-(?:400|800|1200)\.(?:avif|webp|jpg))?/gi);
+    const matches = str.matchAll(/\/images\/articles\/([a-z0-9-]+)(?:\.(?:avif|webp|jpg|jpeg|png))?/gi);
     for (const m of matches) {
-      if (m[1]) stems.add(m[1].toLowerCase());
+      if (m[1]) {
+        stems.add(m[1].replace(/-(?:400|800|1200)$/i, '').toLowerCase());
+      }
     }
   };
   for (const a of articles) {
@@ -813,8 +816,11 @@ function collectApprovedArticleImageStems(articles: Article[]): Set<string> {
   return stems;
 }
 
-function pruneUnapprovedArticleImages(publishedArticles: Article[]): { kept: number; removed: number } {
-  const articlesImgDir = path.join(DIST_DIR, 'images', 'articles');
+function pruneUnapprovedArticleImages(
+  publishedArticles: Article[],
+  baseDir = DIST_DIR
+): { kept: number; removed: number } {
+  const articlesImgDir = path.join(baseDir, 'images', 'articles');
   if (!fs.existsSync(articlesImgDir)) {
     return { kept: 0, removed: 0 };
   }
@@ -930,12 +936,13 @@ ${previousSlugRedirects.join('\n')}
     Header set Cache-Control "max-age=0, must-revalidate"
   </FilesMatch>
 
-  <FilesMatch "(sw\\.js|registerSW\\.js|manifest\\.webmanifest)$">
-    Header set Cache-Control "max-age=0, no-cache, no-store, must-revalidate"
-  </FilesMatch>
-
   <FilesMatch "\\.(js|css|avif|webp|png|jpg|jpeg|gif|svg|ico|woff|woff2)$">
     Header set Cache-Control "max-age=31536000, public, immutable"
+  </FilesMatch>
+
+  # Placed AFTER generic .js rule so Apache preserves no-cache headers on service worker & manifest files
+  <FilesMatch "(sw\\.js|registerSW\\.js|manifest\\.webmanifest)$">
+    Header set Cache-Control "max-age=0, no-cache, no-store, must-revalidate"
   </FilesMatch>
 </IfModule>
 
@@ -1044,18 +1051,28 @@ function buildArdJson(): string {
       },
       entries: [
         {
-          identifier: 'urn:eirvan.com:feed:rss',
+          identifier: 'urn:air:eirvan.com:feed:rss',
           displayName: 'EIRVAN Research & News RSS 2.0 Feed',
           type: 'application/rss+xml',
           url: `${SITE_URL}/rss.xml`,
-          description: 'Full syndication stream for published articles across Technology, Business, Lifestyle, Education, and News.'
+          description: 'Full syndication stream for published articles across Technology, Business, Lifestyle, Education, and News.',
+          representativeQueries: [
+            'Get the latest technology, AI, business, and research articles from EIRVAN',
+            'Fetch recent RSS syndication feed dispatches from eirvan.com',
+            'Discover newly published articles and editorial updates on EIRVAN'
+          ]
         },
         {
-          identifier: 'urn:eirvan.com:discovery:sitemap',
+          identifier: 'urn:air:eirvan.com:discovery:sitemap',
           displayName: 'EIRVAN XML Sitemap',
           type: 'application/xml',
           url: `${SITE_URL}/sitemap.xml`,
-          description: 'Indexable URL discovery across categories, articles, authors, and editorial standards pages.'
+          description: 'Indexable URL discovery across categories, articles, authors, and editorial standards pages.',
+          representativeQueries: [
+            'List all indexable article, category, and author URLs on eirvan.com',
+            'Discover canonical pages and editorial policy links on EIRVAN',
+            'Find site navigation URLs and category hubs from EIRVAN XML sitemap'
+          ]
         }
       ]
     },
@@ -1064,27 +1081,66 @@ function buildArdJson(): string {
   );
 }
 
-async function runStaticSeoBuild() {
-  if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
-    throw new Error('dist/index.html not found. Run "vite build" before build-static-seo.ts.');
+export interface StaticSeoBuildOptions {
+  outDir?: string;
+  templateHtml?: string;
+  articles?: Article[];
+  stagingArticles?: Article[];
+  syncPublicDir?: boolean;
+  sourceLabel?: string;
+}
+
+export interface StaticSeoBuildSummary {
+  outDir: string;
+  publishedArticles: Article[];
+  indexablePublishedArticles: Article[];
+  imgPruneStats: { kept: number; removed: number };
+  source: string;
+}
+
+export async function generateStaticSeoSite(
+  options: StaticSeoBuildOptions = {}
+): Promise<StaticSeoBuildSummary> {
+  const outDir = options.outDir || DIST_DIR;
+  const syncPublicDir = options.syncPublicDir ?? true;
+
+  let templateHtml = options.templateHtml;
+  if (!templateHtml) {
+    const templatePath = path.join(outDir, 'index.html');
+    if (!fs.existsSync(templatePath)) {
+      throw new Error(`${templatePath} not found. Run "vite build" before build-static-seo.ts.`);
+    }
+    templateHtml = fs.readFileSync(templatePath, 'utf8');
   }
 
-  // Always wipe any stale dist/articles directory before strict public release generation
-  fs.rmSync(path.join(DIST_DIR, 'articles'), { recursive: true, force: true });
+  // Always wipe any stale articles directory before strict public release generation
+  fs.rmSync(path.join(outDir, 'articles'), { recursive: true, force: true });
 
-  const templateHtml = fs.readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8');
-  const { articles: allArticles, stagingArticles, source, reconciliation } = await loadArticlesForBuild();
+  let allArticles: Article[];
+  let stagingArticles: Article[];
+  let source: string;
 
-  // Explicit conflict reporting (never silent overwrite)
-  for (const entry of reconciliation.entries) {
-    if (entry.needsEditorialReview || !entry.approvedForPublication) {
-      console.log(
-        `[RECONCILE] ${entry.id} | ${entry.conflictStatus} | selected=${entry.selectedSource} | approved=${entry.approvedForPublication} | issues=[${entry.remoteLegacyIssues.join(', ')}]`
-      );
+  if (options.articles) {
+    allArticles = options.articles.map(stripPrivateFields);
+    stagingArticles = (options.stagingArticles || []).map(stripPrivateFields);
+    source = options.sourceLabel || 'isolated_fixture_catalog';
+  } else {
+    const loaded = await loadArticlesForBuild();
+    allArticles = loaded.articles;
+    stagingArticles = loaded.stagingArticles;
+    source = loaded.source;
+
+    // Explicit conflict reporting (never silent overwrite)
+    for (const entry of loaded.reconciliation.entries) {
+      if (entry.needsEditorialReview || !entry.approvedForPublication) {
+        console.log(
+          `[RECONCILE] ${entry.id} | ${entry.conflictStatus} | selected=${entry.selectedSource} | approved=${entry.approvedForPublication} | issues=[${entry.remoteLegacyIssues.join(', ')}]`
+        );
+      }
     }
   }
 
-  // Strictly only cryptographically approved, published, non-future articles enter public dist/
+  // Strictly only cryptographically approved, published, non-future articles enter public output
   const publishedArticles = allArticles
     .filter(a => isPublicPublishedArticle(a))
     .sort(
@@ -1111,10 +1167,10 @@ async function runStaticSeoBuild() {
       totalPages: totalHomePages,
       homeArticleCount: indexablePublishedArticles.length
     });
-    writeRouteFile(p === 1 ? 'index.html' : `page/${p}/index.html`, pageHtml);
+    writeRouteFile(p === 1 ? 'index.html' : `page/${p}/index.html`, pageHtml, outDir);
   }
 
-  // 2. Prerender ONLY Approved & Published Articles into public dist/articles/<slug>/index.html
+  // 2. Prerender ONLY Approved & Published Articles into <outDir>/articles/<slug>/index.html
   for (const article of publishedArticles) {
     const pathname = getArticlePath(article.slug);
     const route: RouteState = {
@@ -1127,11 +1183,11 @@ async function runStaticSeoBuild() {
     };
     const bodyHtml = renderArticlePageHtml(article, indexablePublishedArticles);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, { article });
-    writeRouteFile(`articles/${article.slug}/index.html`, pageHtml);
+    writeRouteFile(`articles/${article.slug}/index.html`, pageHtml, outDir);
   }
 
   // Optional local-only editorial preview outside dist/ (never deployed to public web root)
-  if (stagingArticles.length > 0) {
+  if (stagingArticles.length > 0 && outDir === DIST_DIR) {
     fs.rmSync(LOCAL_PREVIEW_DIR, { recursive: true, force: true });
     for (const draft of stagingArticles) {
       const pathname = getArticlePath(draft.slug);
@@ -1173,7 +1229,8 @@ async function runStaticSeoBuild() {
       });
       writeRouteFile(
         p === 1 ? `category/${hub.slug}/index.html` : `category/${hub.slug}/page/${p}/index.html`,
-        pageHtml
+        pageHtml,
+        outDir
       );
     }
   });
@@ -1197,7 +1254,7 @@ async function runStaticSeoBuild() {
       author,
       authorArticleCount: authoredCount
     });
-    writeRouteFile(`author/${author.slug}/index.html`, pageHtml);
+    writeRouteFile(`author/${author.slug}/index.html`, pageHtml, outDir);
   }
 
   // 5. Prerender Trust, Legal & Utility Pages + 404.html
@@ -1222,7 +1279,7 @@ async function runStaticSeoBuild() {
     };
     const bodyHtml = renderTrustStaticPageHtml(sp.routeType);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml);
-    writeRouteFile(sp.file, pageHtml);
+    writeRouteFile(sp.file, pageHtml, outDir);
   }
 
   // 6. Generate Dynamic Sitemap, RSS, Robots, LLMs, ARD, & Apache .htaccess (strictly from approved publishedArticles)
@@ -1234,32 +1291,36 @@ async function runStaticSeoBuild() {
   const ardJson = buildArdJson();
   const htaccess = buildHtaccess(publishedArticles);
 
-  writeRouteFile('sitemap.xml', sitemapXml);
-  writeRouteFile('rss.xml', rssXml);
-  writeRouteFile('feed.xml', rssXml);
-  writeRouteFile('robots.txt', robotsTxt);
-  writeRouteFile('llms.txt', llmsTxt);
-  writeRouteFile('llms-full.txt', llmsFullTxt);
-  writeRouteFile('.well-known/llms.txt', llmsTxt);
-  writeRouteFile('.well-known/ard.json', ardJson);
-  writeRouteFile('.htaccess', htaccess);
+  writeRouteFile('sitemap.xml', sitemapXml, outDir);
+  writeRouteFile('rss.xml', rssXml, outDir);
+  writeRouteFile('feed.xml', rssXml, outDir);
+  writeRouteFile('robots.txt', robotsTxt, outDir);
+  writeRouteFile('llms.txt', llmsTxt, outDir);
+  writeRouteFile('llms-full.txt', llmsFullTxt, outDir);
+  writeRouteFile('.well-known/llms.txt', llmsTxt, outDir);
+  writeRouteFile('.well-known/ard.json', ardJson, outDir);
+  writeRouteFile('.well-known/ai-catalog.json', ardJson, outDir);
+  writeRouteFile('.htaccess', htaccess, outDir);
 
-  // Sync static discovery artifacts into public/ so local Vite dev server mirrors production output
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'sitemap.xml'), sitemapXml, 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'rss.xml'), rssXml, 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'feed.xml'), rssXml, 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'robots.txt'), robotsTxt, 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'llms.txt'), llmsTxt, 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DIR, 'llms-full.txt'), llmsFullTxt, 'utf8');
-  fs.mkdirSync(path.join(PUBLIC_DIR, '.well-known'), { recursive: true });
-  fs.writeFileSync(path.join(PUBLIC_DIR, '.well-known', 'llms.txt'), llmsTxt, 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DIR, '.well-known', 'ard.json'), ardJson, 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DIR, '.htaccess'), htaccess, 'utf8');
+  if (syncPublicDir) {
+    // Sync static discovery artifacts into public/ so local Vite dev server mirrors production output
+    fs.writeFileSync(path.join(PUBLIC_DIR, 'sitemap.xml'), sitemapXml, 'utf8');
+    fs.writeFileSync(path.join(PUBLIC_DIR, 'rss.xml'), rssXml, 'utf8');
+    fs.writeFileSync(path.join(PUBLIC_DIR, 'feed.xml'), rssXml, 'utf8');
+    fs.writeFileSync(path.join(PUBLIC_DIR, 'robots.txt'), robotsTxt, 'utf8');
+    fs.writeFileSync(path.join(PUBLIC_DIR, 'llms.txt'), llmsTxt, 'utf8');
+    fs.writeFileSync(path.join(PUBLIC_DIR, 'llms-full.txt'), llmsFullTxt, 'utf8');
+    fs.mkdirSync(path.join(PUBLIC_DIR, '.well-known'), { recursive: true });
+    fs.writeFileSync(path.join(PUBLIC_DIR, '.well-known', 'llms.txt'), llmsTxt, 'utf8');
+    fs.writeFileSync(path.join(PUBLIC_DIR, '.well-known', 'ard.json'), ardJson, 'utf8');
+    fs.writeFileSync(path.join(PUBLIC_DIR, '.well-known', 'ai-catalog.json'), ardJson, 'utf8');
+    fs.writeFileSync(path.join(PUBLIC_DIR, '.htaccess'), htaccess, 'utf8');
+  }
 
-  // Remove unapproved draft images, non-Apache sidecar files, and accidental source maps from dist/
-  const imgPruneStats = pruneUnapprovedArticleImages(publishedArticles);
+  // Remove unapproved draft images, non-Apache sidecar files, and accidental source maps from output directory
+  const imgPruneStats = pruneUnapprovedArticleImages(publishedArticles, outDir);
   for (const unusedSidecar of ['_headers', '_redirects', 'sw.js.map']) {
-    fs.rmSync(path.join(DIST_DIR, unusedSidecar), { force: true });
+    fs.rmSync(path.join(outDir, unusedSidecar), { force: true });
   }
   const removeMaps = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -1268,15 +1329,34 @@ async function runStaticSeoBuild() {
       else if (entry.name.endsWith('.map')) fs.rmSync(fullPath, { force: true });
     }
   };
-  removeMaps(DIST_DIR);
+  removeMaps(outDir);
 
-  console.log(`[STATIC-SEO] Source: ${source}`);
+  return {
+    outDir,
+    publishedArticles,
+    indexablePublishedArticles,
+    imgPruneStats,
+    source
+  };
+}
+
+async function runStaticSeoBuild() {
+  const summary = await generateStaticSeoSite({ outDir: DIST_DIR, syncPublicDir: true });
+  console.log(`[STATIC-SEO] Source: ${summary.source}`);
   console.log(
-    `[STATIC-SEO] Prerendered ${publishedArticles.length} public approved articles into dist/ (${stagingArticles.length} local-only previews in .local-preview/), ${CATEGORY_HUBS.length} category hubs, ${AUTHORS.length} authors, 8 static/404 pages; article image hygiene kept=${imgPruneStats.kept} removed=${imgPruneStats.removed}.`
+    `[STATIC-SEO] Prerendered ${summary.publishedArticles.length} public approved articles into dist/ (0 local-only previews in .local-preview/), ${CATEGORY_HUBS.length} category hubs, ${AUTHORS.length} authors, 8 static/404 pages; article image hygiene kept=${summary.imgPruneStats.kept} removed=${summary.imgPruneStats.removed}.`
   );
 }
 
-runStaticSeoBuild().catch(err => {
-  console.error('[STATIC-SEO ERROR]', err);
-  process.exit(1);
-});
+const isMainModule =
+  typeof process !== 'undefined' &&
+  Array.isArray(process.argv) &&
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isMainModule) {
+  runStaticSeoBuild().catch(err => {
+    console.error('[STATIC-SEO ERROR]', err);
+    process.exit(1);
+  });
+}

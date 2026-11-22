@@ -972,6 +972,43 @@ export function deserializeBackupSnapshot(
   };
 }
 
+export function verifyBackupFileBeforeMutation(
+  backupFile: string,
+  expectedTarget: Pick<FirebaseTargetConfig, 'projectId' | 'firestoreDatabaseId'>,
+  expectedSlotsCount: number,
+  expectedMetricsCount: number
+): void {
+  if (!fs.existsSync(backupFile)) {
+    throw new Error(`Backup verification failed: file not found at ${backupFile}`);
+  }
+  const rawText = fs.readFileSync(backupFile, 'utf-8');
+  const parsed = deserializeBackupSnapshot(rawText);
+  if (parsed.targetProjectId !== expectedTarget.projectId) {
+    throw new Error(
+      `Backup verification failed: targetProjectId mismatch (${parsed.targetProjectId} !== ${expectedTarget.projectId}).`
+    );
+  }
+  if (parsed.targetDatabaseId !== expectedTarget.firestoreDatabaseId) {
+    throw new Error(
+      `Backup verification failed: targetDatabaseId mismatch (${parsed.targetDatabaseId} !== ${expectedTarget.firestoreDatabaseId}).`
+    );
+  }
+  if (parsed.adSlotsBackup.length !== expectedSlotsCount) {
+    throw new Error(
+      `Backup verification failed: adSlotsBackup count ${parsed.adSlotsBackup.length} !== ${expectedSlotsCount}.`
+    );
+  }
+  if (Object.keys(parsed.adMetricsBackup).length !== expectedMetricsCount) {
+    throw new Error(
+      `Backup verification failed: adMetricsBackup count ${Object.keys(parsed.adMetricsBackup).length} !== ${expectedMetricsCount}.`
+    );
+  }
+}
+
+export function hasExecutionErrors(plans: DocumentMigrationPlan[]): boolean {
+  return plans.some(p => p.executeStatus === 'ERROR');
+}
+
 /**
  * Splits oversized legacy fields (e.g., campaignPerformance, internalTracking, legacyExtraFields)
  * into deterministic, SHA-256 verified subcollection chunk documents under /adMetricsArchive/{slotId}/chunks/*
@@ -1245,11 +1282,15 @@ export async function runAdMetricsMigration(options?: {
     const { db } = getPrivilegedAdminFirestore(target);
     const backupData = deserializeBackupSnapshot(rawBackupJson, db);
     const metricsBackup = backupData.adMetricsBackup || {};
-    for (const [slotId, metricDoc] of Object.entries(metricsBackup)) {
+    const backupEntries = Object.entries(metricsBackup);
+    if (backupEntries.length === 0) {
+      console.log('[ROLLBACK NOTICE] Backup contained 0 pre-existing /adMetrics documents (first-time migration); public /adSlots remains isolated.');
+    }
+    for (const [slotId, metricDoc] of backupEntries) {
       await db.collection('adMetrics').doc(slotId).set(metricDoc, { merge: true });
       console.log(`[ROLLED_BACK] Restored /adMetrics/${slotId}`);
     }
-    return { executed: true, plans: [] };
+    return { executed: true, plans: [], restoredCount: backupEntries.length };
   }
 
   console.log(`MODE              : ${execute ? 'EXECUTE (PRIVILEGED ADMIN SDK WRITE)' : 'DRY-RUN (LOCAL SEED SIMULATION)'}\n`);
@@ -1329,11 +1370,12 @@ export async function runAdMetricsMigration(options?: {
     existingMetricsMap[d.id] = d.data() as Partial<AdMetricsDocument>;
   });
 
-  // Step 1: Write timestamped backup snapshot BEFORE any write or delete
+  // Step 1: Write AND verify timestamped backup snapshot BEFORE any write or delete
   fs.mkdirSync(backupDir, { recursive: true });
   const backupFile = path.join(backupDir, `adSlots-backup-${target.projectId}-${Date.now()}.json`);
   fs.writeFileSync(backupFile, serializeBackupSnapshot(target, sourceDocs, existingMetricsMap), 'utf-8');
-  console.log(`[BACKUP] Exported pre-migration snapshot (${sourceDocs.length} adSlots, ${metricsSnap.size} adMetrics) -> ${backupFile}`);
+  verifyBackupFileBeforeMutation(backupFile, target, sourceDocs.length, metricsSnap.size);
+  console.log(`[BACKUP VERIFIED] Pre-migration snapshot (${sourceDocs.length} adSlots, ${metricsSnap.size} adMetrics) -> ${backupFile}`);
 
   const plans: DocumentMigrationPlan[] = [];
 
@@ -1469,7 +1511,14 @@ export async function runAdMetricsMigration(options?: {
     }
   }
 
-  return { plans, executed: true, backupFile };
+  const errorCount = plans.filter(p => p.executeStatus === 'ERROR').length;
+  const hasErrors = errorCount > 0;
+  if (hasErrors) {
+    console.error(
+      `[MIGRATION INCOMPLETE] ${errorCount} document(s) reported ERROR; failed source /adSlots records were left untouched. Backup: ${backupFile}`
+    );
+  }
+  return { plans, executed: true, backupFile, hasErrors, errorCount };
 }
 
 const isDirectCli = process.argv[1]?.includes('migrate-ad-metrics');
@@ -1492,8 +1541,15 @@ if (isDirectCli) {
     confirmed: yesFlag,
     emulatorOnly: emulatorFlag,
     rollbackFile
-  }).catch(err => {
-    console.error('[MIGRATION ERROR]', err instanceof Error ? err.message : String(err));
-    process.exit(1);
-  });
+  })
+    .then(result => {
+      if (hasExecutionErrors(result.plans || [])) {
+        console.error('[MIGRATION ERROR] One or more documents failed during execution; exiting non-zero.');
+        process.exit(1);
+      }
+    })
+    .catch(err => {
+      console.error('[MIGRATION ERROR]', err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    });
 }

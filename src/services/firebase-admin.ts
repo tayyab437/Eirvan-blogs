@@ -1,5 +1,6 @@
 import {
   doc,
+  getDocFromServer,
   setDoc,
   deleteDoc,
   updateDoc,
@@ -16,7 +17,39 @@ import {
 } from '../utils/editorialApproval';
 
 export const FirebaseAdminService = {
-  async saveArticle(article: Article, previousArticle?: Article | null): Promise<void> {
+  async fetchArticlePrivateNotes(articleId: string): Promise<{
+    status: 'loaded' | 'missing' | 'error';
+    editorialNotes: string;
+  }> {
+    if (!articleId) {
+      return { status: 'missing', editorialNotes: '' };
+    }
+    try {
+      const { auth } = await getFirebaseAuth();
+      if (!auth?.currentUser || !auth.currentUser.emailVerified) {
+        return { status: 'error', editorialNotes: '' };
+      }
+      const db = await getFirebaseDB();
+      const snap = await getDocFromServer(doc(db, 'articlePrivate', articleId));
+      if (!snap.exists()) {
+        return { status: 'missing', editorialNotes: '' };
+      }
+      const data = snap.data() as { editorialNotes?: unknown } | undefined;
+      return {
+        status: 'loaded',
+        editorialNotes: typeof data?.editorialNotes === 'string' ? data.editorialNotes : ''
+      };
+    } catch (e) {
+      handleFirestoreError(e, 'GET', `articlePrivate/${articleId}`);
+      return { status: 'error', editorialNotes: '' };
+    }
+  },
+
+  async saveArticle(
+    article: Article,
+    previousArticle?: Article | null,
+    options?: { syncPrivateNotes?: boolean }
+  ): Promise<void> {
     const normalizedInput = previousArticle
       ? invalidateApprovalOnSubstantiveChange(previousArticle, article)
       : article;
@@ -97,16 +130,19 @@ export const FirebaseAdminService = {
         }).filter(([, value]) => value !== undefined)
       );
       await setDoc(doc(db, 'articles', normalizedInput.id), cleanedPayload, { merge: true });
-      if (editorialNotes && editorialNotes.trim().length > 0) {
+      const trimmedNotes = typeof editorialNotes === 'string' ? editorialNotes.trim() : '';
+      if (trimmedNotes.length > 0) {
         await setDoc(
           doc(db, 'articlePrivate', normalizedInput.id),
           {
             articleId: normalizedInput.id,
-            editorialNotes: editorialNotes.trim(),
+            editorialNotes: trimmedNotes,
             updatedAt: new Date().toISOString()
           },
           { merge: true }
         );
+      } else if (options?.syncPrivateNotes) {
+        await deleteDoc(doc(db, 'articlePrivate', normalizedInput.id));
       }
     } catch (e) {
       handleFirestoreError(e, 'WRITE', `articles/${normalizedInput.id}`);
@@ -118,6 +154,9 @@ export const FirebaseAdminService = {
     try {
       const db = await getFirebaseDB();
       await deleteDoc(doc(db, 'articles', articleId));
+      await deleteDoc(doc(db, 'articlePrivate', articleId)).catch(privErr => {
+        handleFirestoreError(privErr, 'DELETE', `articlePrivate/${articleId}`);
+      });
     } catch (e) {
       handleFirestoreError(e, 'DELETE', `articles/${articleId}`);
       throw e;
@@ -134,40 +173,18 @@ export const FirebaseAdminService = {
   },
 
   async recordTelemetryPageView(articleId?: string): Promise<void> {
-    const isTransientFirestoreError = (err: unknown): boolean => {
-      const code = (err as { code?: string })?.code || '';
-      const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-      if (
-        code === 'permission-denied' ||
-        code === 'not-found' ||
-        code === 'invalid-argument' ||
-        msg.includes('permission-denied') ||
-        msg.includes('missing or insufficient permissions')
-      ) {
-        return false;
-      }
-      return (
-        code === 'unavailable' ||
-        code === 'deadline-exceeded' ||
-        msg.includes('unavailable') ||
-        msg.includes('deadline-exceeded') ||
-        msg.includes('network') ||
-        msg.includes('offline')
-      );
-    };
-
     try {
       const db = await getFirebaseDB();
 
       if (articleId) {
         const artRef = doc(db, 'articles', articleId);
         try {
+          // Single-attempt at-most-once dispatch: never blindly retry non-idempotent
+          // FieldValue.increment(1) on ambiguous network/deadline-exceeded errors, because
+          // a committed server write with a lost ACK would double-count the visit.
           await updateDoc(artRef, { views: increment(1) });
-        } catch (artErr) {
-          if (isTransientFirestoreError(artErr)) {
-            await new Promise(resolve => setTimeout(resolve, 1200));
-            await updateDoc(artRef, { views: increment(1) }).catch(() => {});
-          }
+        } catch {
+          // Intentionally do not retry until a trusted idempotent server endpoint is available
         }
       }
 
@@ -212,15 +229,15 @@ export const FirebaseAdminService = {
   },
 
   /**
-   * Saves public creative ad configuration to /adSlots/{slotId} ONLY.
-   * Writes strictly the allowlisted PublicAdSlot fields without merge so no legacy private metrics
-   * (impressions, clicks, revenue, ctr, campaignPerformance, internalTracking) can remain.
+   * Saves public creative ad configuration to /adSlots/{slotId} using merge semantics.
+   * Writes only the allowlisted PublicAdSlot fields with { merge: true } so any unmigrated legacy
+   * metric fields (impressions, clicks, revenue, ctr, etc.) remain untouched on the document.
    */
   async savePublicAdSlot(slot: PublicAdSlot): Promise<void> {
     try {
       const db = await getFirebaseDB();
       const publicConfig = toPublicAdSlot(slot);
-      await setDoc(doc(db, 'adSlots', slot.id), publicConfig);
+      await setDoc(doc(db, 'adSlots', slot.id), publicConfig, { merge: true });
     } catch (e) {
       handleFirestoreError(e, 'WRITE', `adSlots/${slot.id}`);
       throw e;

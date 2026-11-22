@@ -9,7 +9,7 @@
 ## 1. Target Environment
 - **Firebase Project ID**: `gen-lang-client-0804123492`
 - **Firestore Database ID**: `ai-studio-chroniclepulsehi-83a4c935-1a54-4a94-a27b-02d2985db02d`
-- **Staged Candidate Rules**: `DRAFT_proposed_firestore.rules` (enforces `/adSlots` 12-field `PublicAdSlot` allowlist, server-side `isAdSlotMigrated(slotId)` guard, admin-only `/adMetrics`, `/adMetricsArchive`, `/analytics`, `/articlePrivate`, verified admin checks, and `status == 'published'` restriction on unauthenticated `/articles` reads)
+- **Staged Candidate Rules**: `DRAFT_proposed_firestore.rules` (enforces `/adSlots` 12-field `PublicAdSlot` allowlist on public single-doc `get`, restricts `/adSlots` `list` scans to verified Admins, allows verified Admin creative updates preserving legacy metric fields & safe deletes without requiring prior migration, and restricts `/adMetrics`, `/adMetricsArchive`, `/analytics`, `/articlePrivate`, and non-published `/articles` reads)
 - **Live Rules Baseline (Untouched Until Rollout)**: `firestore.rules`
 
 ## 2. Mandatory Pre-Rollout Gates

@@ -141,7 +141,7 @@ function getStagedEmulatorStatus(): ProbeResult[] {
     '4. Broad unauthenticated collection LIST /articles denial when drafts exist (DRAFT_proposed_firestore.rules)',
     '5. Query constrained to status=="published" succeeds cleanly (DRAFT_proposed_firestore.rules)',
     '6. /articlePrivate admin-only isolation & editorialNotes blocked on published /articles (DRAFT_proposed_firestore.rules)',
-    '7. /adMetrics & /adMetricsArchive admin-only + PublicAdSlot allowlist + migration guard (DRAFT_proposed_firestore.rules)',
+    '7. /adMetrics & /adMetricsArchive admin-only + PublicAdSlot allowlist + creative-only updates preserving legacy metrics (DRAFT_proposed_firestore.rules)',
     '8. Admin email_verified + /admins whitelist validation & spoof rejection (DRAFT_proposed_firestore.rules)'
   ];
 

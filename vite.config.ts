@@ -42,7 +42,12 @@ export default defineConfig(() => {
           // Critical: null navigateFallback ensures Service Worker never intercepts prerendered HTML pages
           navigateFallback: null,
           globPatterns: ['**/*.{js,css,ico,png,webp,avif,jpg,svg,woff,woff2}'],
-          globIgnores: ['**/images/articles/**'],
+          globIgnores: [
+            '**/images/articles/**',
+            '**/images/editorial/**',
+            '**/images/authors/**',
+            '**/assets/aistudio/**'
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { SEED_ARTICLES } from './src/data/seedArticles.js';
 import { PUBLIC_SEED_ARTICLES } from './src/data/publicCatalog.js';
@@ -26,6 +27,7 @@ import {
   invalidateApprovalOnSubstantiveChange,
   validateEditorialApproval
 } from './src/utils/editorialApproval.js';
+import { generateStaticSeoSite } from './scripts/build-static-seo.js';
 
 const DIST_DIR = path.join(process.cwd(), 'dist');
 const PUBLIC_DIR = path.join(process.cwd(), 'public');
@@ -244,23 +246,17 @@ async function runSeoVerification() {
   }
   console.log('[PASS] 1. Public seed isolation (0 client seeds), evergreen source date separation, and Phase 3D factual checks verified.');
 
-  // 2. Strict Zero-Leakage Filesystem Audit on Public dist/
-  assert.equal(
-    fs.existsSync(path.join(DIST_DIR, 'articles')),
-    false,
-    'Public dist/articles/ MUST NOT exist when 0 approved published articles exist'
-  );
-  assert.equal(
-    fs.existsSync(path.join(DIST_DIR, 'images', 'articles')),
-    false,
-    'Public dist/images/articles/ MUST NOT contain unapproved draft article images when 0 published articles exist'
-  );
-
+  // 2. Strict Zero-Leakage & Structural Audit on Built dist/ (Catalog-Count Agnostic)
   const allDistFiles = walkDir(DIST_DIR);
   const forbiddenExtensions = allDistFiles.filter(
     f => /\.(tsx?|env|pem|key|map)$/.test(f) || ['server.js', '_headers', '_redirects'].includes(path.basename(f))
   );
   assert.equal(forbiddenExtensions.length, 0, `Forbidden source/map/sidecar/secret files in dist/: ${forbiddenExtensions.join(', ')}`);
+
+  const distArticlesDir = path.join(DIST_DIR, 'articles');
+  const distArticleSlugs = fs.existsSync(distArticlesDir)
+    ? fs.readdirSync(distArticlesDir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name)
+    : [];
 
   const textFiles = allDistFiles.filter(f => /\.(html|js|css|json|xml|txt|webmanifest)$/.test(f) || path.basename(f) === '.htaccess');
   for (const tf of textFiles) {
@@ -271,11 +267,6 @@ async function runSeoVerification() {
       content.includes('BEGIN PRIVATE KEY') || content.includes('GEMINI_API_KEY') || content.includes('FIREBASE_PRIVATE_KEY'),
       false,
       `Potential secret leaked in dist/${rel}`
-    );
-    assert.equal(
-      content.includes('/images/articles/') || content.includes('images/articles/'),
-      false,
-      `Unapproved draft /images/articles/ path leaked in dist/${rel}`
     );
     for (const seed of SEED_ARTICLES) {
       assert.equal(content.includes(seed.slug), false, `Unapproved draft slug "${seed.slug}" leaked in dist/${rel}`);
@@ -288,38 +279,30 @@ async function runSeoVerification() {
       assert.equal(content.includes('editorialNotes'), false, `Private editorialNotes leaked in public static artifact dist/${rel}`);
     }
   }
-  console.log(`[PASS] 2. Strict dist/ filesystem scan passed across all ${allDistFiles.length} files (0 draft HTML, 0 draft images, 0 draft text/bundle leaks).`);
 
-  // 3. Indexability & Robots Audit Across Every Generated Page Type in dist/
+  for (const slug of distArticleSlugs) {
+    const artHtmlPath = path.join(distArticlesDir, slug, 'index.html');
+    assert.ok(fs.existsSync(artHtmlPath), `Missing index.html for built dist/articles/${slug}`);
+    const artHtml = fs.readFileSync(artHtmlPath, 'utf8');
+    assert.ok(artHtml.includes(`<link rel="canonical" href="https://eirvan.com/articles/${slug}"`), `Built article ${slug} missing canonical`);
+    assert.ok(artHtml.includes('<h1'), `Built article ${slug} missing visible H1`);
+    assert.equal(artHtml.includes('SearchAction'), false, `Built article ${slug} must not emit SearchAction`);
+    assert.equal(artHtml.includes('FAQPage'), false, `Built article ${slug} must not emit FAQPage schema`);
+  }
+  console.log(`[PASS] 2. Strict dist/ filesystem scan passed across ${allDistFiles.length} files (${distArticleSlugs.length} live approved articles, 0 unapproved seed/secret leaks).`);
+
+  // 3. Built dist/ Metadata, Discovery Artifacts & Apache Cache Header Order
   const homeHtml = fs.readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8');
   assert.ok(homeHtml.includes('<h1'), 'Homepage must render visible H1 without JS');
   assert.ok(homeHtml.includes('<link rel="canonical" href="https://eirvan.com"'), 'Homepage canonical must match https://eirvan.com');
-  assert.ok(homeHtml.includes('<meta name="robots" content="noindex, follow"'), 'Empty 0-article homepage MUST carry noindex, follow');
   assert.ok(homeHtml.includes(EXPECTED_GSC_TOKEN), 'Homepage must preserve Google Search Console verification tag');
   assert.ok(homeHtml.includes('"@type": "Organization"') && homeHtml.includes('"@type": "WebSite"'));
   assert.equal(homeHtml.includes('SearchAction'), false, 'Homepage must NOT emit deprecated SearchAction schema');
-  assert.equal(homeHtml.includes('href="/articles/'), false, 'Homepage must NOT expose /articles/ links');
-  assert.ok(homeHtml.includes('Editorial Governance Gate Active'), 'Empty homepage must explain publication status honestly');
-
-  for (const hub of CATEGORY_HUBS) {
-    const catFile = path.join(DIST_DIR, 'category', hub.slug, 'index.html');
-    assert.ok(fs.existsSync(catFile), `Missing category hub static HTML for /category/${hub.slug}`);
-    const html = fs.readFileSync(catFile, 'utf8');
-    assert.ok(html.includes('<meta name="robots" content="noindex, follow"'), `Empty category ${hub.slug} MUST carry noindex, follow`);
-    assert.ok(html.includes(`https://eirvan.com/category/${hub.slug}`), `Category ${hub.slug} missing canonical`);
-    assert.ok(html.includes('"@type": "CollectionPage"'), `Category ${hub.slug} missing CollectionPage JSON-LD`);
-    assert.equal(html.includes('FAQPage'), false, `Category ${hub.slug} must not emit FAQPage schema`);
-    assert.equal(html.includes('href="/articles/'), false, `Category ${hub.slug} must exclude unapproved articles`);
-  }
-
-  for (const author of AUTHORS) {
-    const authorFile = path.join(DIST_DIR, 'author', author.slug, 'index.html');
-    assert.ok(fs.existsSync(authorFile), `Missing author HTML for /author/${author.slug}`);
-    const html = fs.readFileSync(authorFile, 'utf8');
-    assert.ok(html.includes('<meta name="robots" content="noindex, follow"'), `Empty author page ${author.slug} MUST carry noindex, follow`);
-    assert.ok(html.includes('"@type": "Person"'), `Author ${author.slug} missing Person JSON-LD`);
-    assert.ok(html.includes('Published Dispatches (0)'), `Author ${author.slug} must show 0 published dispatches`);
-    assert.equal(html.includes('href="/articles/'), false, `Author ${author.slug} must exclude unapproved articles`);
+  if (distArticleSlugs.length === 0) {
+    assert.ok(homeHtml.includes('<meta name="robots" content="noindex, follow"'), 'Empty homepage MUST carry noindex, follow');
+    assert.equal(homeHtml.includes('href="/articles/'), false, 'Empty homepage must NOT expose /articles/ links');
+  } else {
+    assert.ok(homeHtml.includes('<meta name="robots" content="index, follow'), 'Populated homepage MUST carry index, follow');
   }
 
   for (const staticRoute of TRUST_STATIC_ROUTES) {
@@ -333,6 +316,262 @@ async function runSeoVerification() {
   const notFoundHtml = fs.readFileSync(path.join(DIST_DIR, '404.html'), 'utf8');
   assert.ok(notFoundHtml.includes('content="noindex, follow"'), '404.html must carry noindex, follow directive');
   assert.ok(notFoundHtml.includes('<title>Page Not Found (404) | EIRVAN</title>'), '404.html must carry dedicated 404 title');
+
+  const sitemapXml = fs.readFileSync(path.join(DIST_DIR, 'sitemap.xml'), 'utf8');
+  const rssXml = fs.readFileSync(path.join(DIST_DIR, 'rss.xml'), 'utf8');
+  const feedXml = fs.readFileSync(path.join(DIST_DIR, 'feed.xml'), 'utf8');
+  const robotsTxt = fs.readFileSync(path.join(DIST_DIR, 'robots.txt'), 'utf8');
+  const llmsTxt = fs.readFileSync(path.join(DIST_DIR, 'llms.txt'), 'utf8');
+  const wellKnownLlmsTxt = fs.readFileSync(path.join(DIST_DIR, '.well-known', 'llms.txt'), 'utf8');
+  const ardJson = JSON.parse(fs.readFileSync(path.join(DIST_DIR, '.well-known', 'ard.json'), 'utf8'));
+  const aiCatalogJson = JSON.parse(fs.readFileSync(path.join(DIST_DIR, '.well-known', 'ai-catalog.json'), 'utf8'));
+  const htaccess = fs.readFileSync(path.join(DIST_DIR, '.htaccess'), 'utf8');
+
+  assert.equal(rssXml, feedXml, 'rss.xml and feed.xml must be identical');
+  assert.equal(llmsTxt, wellKnownLlmsTxt, 'llms.txt and .well-known/llms.txt must be identical');
+  assert.ok(robotsTxt.includes('Sitemap: https://eirvan.com/sitemap.xml') && robotsTxt.includes('Disallow: /admin'));
+  assert.equal(ardJson.specVersion, '1.0');
+  assert.ok(Array.isArray(ardJson.entries) && ardJson.entries.length >= 2, 'ARD manifest must contain entries');
+  const ardUrnPattern = /^urn:air:[a-zA-Z0-9.-]+(:[a-zA-Z0-9._-]+)+$/;
+  for (const entry of ardJson.entries) {
+    assert.match(
+      entry.identifier,
+      ardUrnPattern,
+      `ARD entry identifier "${entry.identifier}" must match urn:air URN pattern`
+    );
+    assert.ok(
+      Array.isArray(entry.representativeQueries) && entry.representativeQueries.length >= 2,
+      `ARD entry "${entry.identifier}" must define representativeQueries for semantic discovery`
+    );
+    for (const q of entry.representativeQueries) {
+      assert.ok(typeof q === 'string' && q.trim().length > 0, 'ARD representativeQuery must be a non-empty string');
+    }
+  }
+  assert.deepEqual(ardJson, aiCatalogJson, '.well-known/ard.json and .well-known/ai-catalog.json must match');
+
+  // Verify every sitemap <loc> resolves cleanly in dist/
+  const locMatches = [...sitemapXml.matchAll(/<loc>(https:\/\/eirvan\.com[^<]*)<\/loc>/g)].map(m => m[1]);
+  assert.ok(locMatches.length >= TRUST_STATIC_ROUTES.length);
+  for (const loc of locMatches) {
+    const pathname = new URL(loc).pathname.replace(/^\/+/, '');
+    const expectedHtml = pathname ? path.join(DIST_DIR, pathname, 'index.html') : path.join(DIST_DIR, 'index.html');
+    assert.ok(fs.existsSync(expectedHtml), `Sitemap <loc> ${loc} has no corresponding dist file (${expectedHtml})`);
+  }
+
+  // Verify .htaccess sw.js no-cache rule is placed AFTER generic .js immutable cache rule
+  const swCachePos = htaccess.indexOf('(sw\\.js|registerSW\\.js|manifest\\.webmanifest)');
+  const immutableJsPos = htaccess.indexOf('\\.(js|css|avif|webp|png|jpg|jpeg|gif|svg|ico|woff|woff2)$');
+  assert.ok(swCachePos > -1 && immutableJsPos > -1 && swCachePos > immutableJsPos, '.htaccess must place sw.js no-cache block AFTER generic .js immutable block');
+  console.log('[PASS] 3. Live dist/ structural audit, sitemap URL correspondence, and .htaccess sw.js cache precedence verified.');
+
+  // 4. Isolated Output Fixture Tests (Case A: Empty Approved Catalog & Case B: Non-Empty Mixed Catalog)
+  const baseTemplateHtml = fs.readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8');
+  const tmpEmptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eirvan-seo-empty-'));
+  const tmpPopulatedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eirvan-seo-populated-'));
+
+  try {
+    // Case A: Empty approved catalog (in_review seeds + draft + rejected + future scheduled + unapproved legacy)
+    const unapprovedDraftFixture = {
+      ...SEED_ARTICLES[0],
+      id: 'fixture-draft-1',
+      slug: 'fixture-secret-draft-story',
+      title: 'Confidential Fixture Draft Title',
+      canonicalUrl: 'https://eirvan.com/articles/fixture-secret-draft-story',
+      status: 'draft' as const,
+      editorialNotes: 'CONFIDENTIAL_DRAFT_MEMO_CASE_A'
+    };
+    const unapprovedRejectedFixture = {
+      ...SEED_ARTICLES[1],
+      id: 'fixture-rejected-1',
+      slug: 'fixture-rejected-story',
+      title: 'Rejected Fixture Story Title',
+      canonicalUrl: 'https://eirvan.com/articles/fixture-rejected-story',
+      status: 'rejected' as any,
+      editorialNotes: 'CONFIDENTIAL_REJECTED_MEMO_CASE_A'
+    };
+    const unapprovedFutureFixture = {
+      ...SEED_ARTICLES[2],
+      id: 'fixture-sched-1',
+      slug: 'fixture-future-embargo-story',
+      title: 'Scheduled Future Embargo Story',
+      canonicalUrl: 'https://eirvan.com/articles/fixture-future-embargo-story',
+      status: 'scheduled' as const,
+      scheduledAt: '2099-01-01T00:00:00.000Z',
+      editorialNotes: 'CONFIDENTIAL_SCHEDULED_MEMO_CASE_A'
+    };
+    const unapprovedLegacyPublishedFixture = {
+      ...SEED_ARTICLES[3],
+      id: 'fixture-legacy-unapproved',
+      slug: 'fixture-legacy-unapproved-story',
+      title: 'Legacy Unapproved Spoof Story',
+      canonicalUrl: 'https://eirvan.com/articles/fixture-legacy-unapproved-story',
+      status: 'published' as const,
+      humanReviewed: false,
+      approval: undefined,
+      editorialNotes: 'CONFIDENTIAL_LEGACY_MEMO_CASE_A'
+    };
+
+    const emptyBuild = await generateStaticSeoSite({
+      outDir: tmpEmptyDir,
+      templateHtml: baseTemplateHtml,
+      articles: [
+        ...SEED_ARTICLES,
+        unapprovedDraftFixture,
+        unapprovedRejectedFixture,
+        unapprovedFutureFixture,
+        unapprovedLegacyPublishedFixture
+      ],
+      syncPublicDir: false,
+      sourceLabel: 'fixture-empty-approved'
+    });
+    assert.equal(emptyBuild.publishedArticles.length, 0);
+    assert.equal(fs.existsSync(path.join(tmpEmptyDir, 'articles')), false, 'Case A: articles/ MUST NOT exist when 0 approved published articles exist');
+    assert.equal(fs.existsSync(path.join(tmpEmptyDir, 'images', 'articles')), false, 'Case A: images/articles/ MUST NOT exist');
+
+    const emptyHome = fs.readFileSync(path.join(tmpEmptyDir, 'index.html'), 'utf8');
+    assert.ok(emptyHome.includes('<meta name="robots" content="noindex, follow"'));
+    assert.ok(emptyHome.includes('Editorial Governance Gate Active'));
+    assert.equal(emptyHome.includes('href="/articles/'), false);
+
+    for (const hub of CATEGORY_HUBS) {
+      const catHtml = fs.readFileSync(path.join(tmpEmptyDir, 'category', hub.slug, 'index.html'), 'utf8');
+      assert.ok(catHtml.includes('<meta name="robots" content="noindex, follow"'));
+      assert.ok(catHtml.includes('"@type": "CollectionPage"'));
+      assert.equal(catHtml.includes('FAQPage'), false);
+    }
+    for (const author of AUTHORS) {
+      const authHtml = fs.readFileSync(path.join(tmpEmptyDir, 'author', author.slug, 'index.html'), 'utf8');
+      assert.ok(authHtml.includes('<meta name="robots" content="noindex, follow"'));
+      assert.ok(authHtml.includes('Published Dispatches (0)'));
+    }
+
+    const emptySitemap = fs.readFileSync(path.join(tmpEmptyDir, 'sitemap.xml'), 'utf8');
+    const emptyRss = fs.readFileSync(path.join(tmpEmptyDir, 'rss.xml'), 'utf8');
+    const emptyLocs = [...emptySitemap.matchAll(/<loc>(https:\/\/eirvan\.com[^<]*)<\/loc>/g)];
+    assert.equal(emptyLocs.length, TRUST_STATIC_ROUTES.length, 'Case A: 0-article sitemap must list only trust/catalog routes');
+    assert.equal(emptySitemap.includes('/articles/'), false);
+    assert.equal(emptyRss.includes('<item>'), false);
+
+    for (const tf of walkDir(tmpEmptyDir)) {
+      const c = fs.readFileSync(tf, 'utf8');
+      for (const secret of [
+        'fixture-secret-draft-story',
+        'fixture-rejected-story',
+        'fixture-future-embargo-story',
+        'fixture-legacy-unapproved-story',
+        'CONFIDENTIAL_DRAFT_MEMO_CASE_A',
+        'CONFIDENTIAL_REJECTED_MEMO_CASE_A',
+        'CONFIDENTIAL_SCHEDULED_MEMO_CASE_A',
+        'CONFIDENTIAL_LEGACY_MEMO_CASE_A',
+        'editorialNotes'
+      ]) {
+        assert.equal(c.includes(secret), false, `Case A leaked "${secret}" in ${path.relative(tmpEmptyDir, tf)}`);
+      }
+    }
+
+    // Case B: Non-empty approved catalog (2 approved published articles mixed with excluded drafts/rejected/scheduled/unapproved)
+    const approvedOne = {
+      ...signTestArticle(SEED_ARTICLES[0]),
+      editorialNotes: 'CONFIDENTIAL_APPROVED_PRIVATE_NOTE_SHOULD_BE_STRIPPED'
+    };
+    const approvedTwo = signTestArticle(SEED_ARTICLES[8]);
+
+    // Seed isolated images/articles directory to test image hygiene
+    const tmpImgDir = path.join(tmpPopulatedDir, 'images', 'articles');
+    fs.mkdirSync(tmpImgDir, { recursive: true });
+    const stemMatch = approvedOne.featuredImage.match(/\/images\/articles\/([a-z0-9-]+?)(?:-(?:400|800|1200)\.)/i);
+    if (stemMatch?.[1]) {
+      fs.writeFileSync(path.join(tmpImgDir, `${stemMatch[1]}-800.webp`), 'ok');
+    }
+    fs.writeFileSync(path.join(tmpImgDir, 'unapproved-draft-banner-800.webp'), 'stale');
+
+    const unapprovedInReviewFixture = {
+      ...SEED_ARTICLES[4],
+      id: 'fixture-in-review-1',
+      slug: 'fixture-in-review-blocked-story',
+      title: 'Fixture In Review Blocked Story',
+      canonicalUrl: 'https://eirvan.com/articles/fixture-in-review-blocked-story',
+      status: 'in_review' as const,
+      editorialNotes: 'CONFIDENTIAL_IN_REVIEW_MEMO_CASE_B'
+    };
+
+    const populatedBuild = await generateStaticSeoSite({
+      outDir: tmpPopulatedDir,
+      templateHtml: baseTemplateHtml,
+      articles: [
+        approvedOne,
+        approvedTwo,
+        unapprovedDraftFixture,
+        unapprovedRejectedFixture,
+        unapprovedFutureFixture,
+        unapprovedLegacyPublishedFixture,
+        unapprovedInReviewFixture
+      ],
+      syncPublicDir: false,
+      sourceLabel: 'fixture-populated-mixed'
+    });
+    assert.equal(populatedBuild.publishedArticles.length, 2, 'Case B: strictly 2 approved published articles should be emitted');
+    assert.equal(populatedBuild.imgPruneStats.removed, 1, 'Case B: unapproved article image should be pruned');
+
+    const emittedSlugs = fs
+      .readdirSync(path.join(tmpPopulatedDir, 'articles'), { withFileTypes: true })
+      .filter(d => d.isDirectory())
+      .map(d => d.name)
+      .sort();
+    assert.deepEqual(emittedSlugs, [approvedOne.slug, approvedTwo.slug].sort());
+
+    for (const art of [approvedOne, approvedTwo]) {
+      const artHtml = fs.readFileSync(path.join(tmpPopulatedDir, 'articles', art.slug, 'index.html'), 'utf8');
+      assert.ok(artHtml.includes(`<link rel="canonical" href="https://eirvan.com/articles/${art.slug}"`));
+      assert.ok(artHtml.includes(`<meta property="og:url" content="https://eirvan.com/articles/${art.slug}"`));
+      assert.ok(artHtml.includes('<meta name="robots" content="index, follow'));
+      assert.ok(artHtml.includes('<h1'));
+      assert.ok(artHtml.includes('"@type": "BreadcrumbList"'));
+      assert.ok(
+        artHtml.includes('"@type": "Article"') ||
+          artHtml.includes('"@type": "TechArticle"') ||
+          artHtml.includes('"@type": "NewsArticle"')
+      );
+      assert.equal(artHtml.includes('FAQPage'), false);
+      assert.equal(artHtml.includes('SearchAction'), false);
+    }
+
+    const popHome = fs.readFileSync(path.join(tmpPopulatedDir, 'index.html'), 'utf8');
+    assert.ok(popHome.includes('<meta name="robots" content="index, follow'));
+    assert.ok(popHome.includes(`/articles/${approvedOne.slug}`));
+    assert.ok(popHome.includes(`/articles/${approvedTwo.slug}`));
+
+    const popSitemap = fs.readFileSync(path.join(tmpPopulatedDir, 'sitemap.xml'), 'utf8');
+    const popRss = fs.readFileSync(path.join(tmpPopulatedDir, 'rss.xml'), 'utf8');
+    assert.ok(popSitemap.includes(`https://eirvan.com/articles/${approvedOne.slug}</loc>`));
+    assert.ok(popSitemap.includes(`https://eirvan.com/articles/${approvedTwo.slug}</loc>`));
+    assert.ok(popRss.includes(`<link>https://eirvan.com/articles/${approvedOne.slug}</link>`));
+
+    for (const tf of walkDir(tmpPopulatedDir)) {
+      if (!/\.(html|xml|json|txt)$/.test(tf) && path.basename(tf) !== '.htaccess') continue;
+      const c = fs.readFileSync(tf, 'utf8');
+      for (const blocked of [
+        unapprovedDraftFixture.slug,
+        unapprovedRejectedFixture.slug,
+        unapprovedFutureFixture.slug,
+        unapprovedLegacyPublishedFixture.slug,
+        unapprovedInReviewFixture.slug,
+        'CONFIDENTIAL_APPROVED_PRIVATE_NOTE_SHOULD_BE_STRIPPED',
+        'CONFIDENTIAL_DRAFT_MEMO_CASE_A',
+        'CONFIDENTIAL_REJECTED_MEMO_CASE_A',
+        'CONFIDENTIAL_SCHEDULED_MEMO_CASE_A',
+        'CONFIDENTIAL_LEGACY_MEMO_CASE_A',
+        'CONFIDENTIAL_IN_REVIEW_MEMO_CASE_B',
+        'editorialNotes'
+      ]) {
+        assert.equal(c.includes(blocked), false, `Case B leaked "${blocked}" in ${path.relative(tmpPopulatedDir, tf)}`);
+      }
+    }
+    assert.equal(fs.existsSync(path.join(tmpImgDir, 'unapproved-draft-banner-800.webp')), false);
+  } finally {
+    fs.rmSync(tmpEmptyDir, { recursive: true, force: true });
+    fs.rmSync(tmpPopulatedDir, { recursive: true, force: true });
+  }
 
   // Verify buildRouteHeadMetadata switches cleanly to index, follow when published articles >= 1, while keeping admin/search noindex
   assert.equal(
@@ -360,42 +599,7 @@ async function runSeoVerification() {
     buildRouteHeadMetadata({ path: '/admin', pathname: '/admin', search: '', queryParams: {}, routeType: 'admin' }).robots,
     'noindex, follow'
   );
-  console.log('[PASS] 3. Empty vs populated indexability and robots directives verified for every page type.');
-
-  // 4. Sitemap, RSS, Feed, Robots, LLMs & .well-known Audit
-  const sitemapXml = fs.readFileSync(path.join(DIST_DIR, 'sitemap.xml'), 'utf8');
-  const rssXml = fs.readFileSync(path.join(DIST_DIR, 'rss.xml'), 'utf8');
-  const feedXml = fs.readFileSync(path.join(DIST_DIR, 'feed.xml'), 'utf8');
-  const robotsTxt = fs.readFileSync(path.join(DIST_DIR, 'robots.txt'), 'utf8');
-  const llmsTxt = fs.readFileSync(path.join(DIST_DIR, 'llms.txt'), 'utf8');
-  const wellKnownLlmsTxt = fs.readFileSync(path.join(DIST_DIR, '.well-known', 'llms.txt'), 'utf8');
-  const llmsFullTxt = fs.readFileSync(path.join(DIST_DIR, 'llms-full.txt'), 'utf8');
-  const ardJson = JSON.parse(fs.readFileSync(path.join(DIST_DIR, '.well-known', 'ard.json'), 'utf8'));
-  const aiCatalogJson = JSON.parse(fs.readFileSync(path.join(DIST_DIR, '.well-known', 'ai-catalog.json'), 'utf8'));
-  const htaccess = fs.readFileSync(path.join(DIST_DIR, '.htaccess'), 'utf8');
-
-  assert.equal(rssXml, feedXml, 'rss.xml and feed.xml must be identical');
-  assert.equal(llmsTxt, wellKnownLlmsTxt, 'llms.txt and .well-known/llms.txt must be identical');
-  assert.equal(sitemapXml.includes('/articles/'), false, 'Default sitemap.xml must NOT list unapproved articles');
-  assert.equal(sitemapXml.includes('/category/'), false, '0-article sitemap.xml must NOT list empty category hubs');
-  assert.equal(sitemapXml.includes('/author/'), false, '0-article sitemap.xml must NOT list empty author pages');
-  assert.equal(rssXml.includes('<item>'), false, 'Default rss.xml must NOT syndicate unapproved articles');
-  assert.equal(llmsTxt.includes('/articles/'), false, 'Default llms.txt must NOT list unapproved articles');
-  assert.equal(llmsFullTxt.includes('/articles/'), false, 'Default llms-full.txt must NOT list unapproved articles');
-  assert.ok(robotsTxt.includes('Sitemap: https://eirvan.com/sitemap.xml') && robotsTxt.includes('Disallow: /admin'));
-  assert.equal(ardJson.specVersion, '1.0');
-  assert.ok(aiCatalogJson, '.well-known/ai-catalog.json must parse cleanly');
-
-  const locMatches = [...sitemapXml.matchAll(/<loc>(https:\/\/eirvan\.com[^<]*)<\/loc>/g)].map(m => m[1]);
-  assert.equal(locMatches.length, TRUST_STATIC_ROUTES.length, `Expected exactly ${TRUST_STATIC_ROUTES.length} indexable trust/catalog URLs in 0-article sitemap, got ${locMatches.length}`);
-  for (const loc of locMatches) {
-    const pathname = new URL(loc).pathname;
-    const expectedHtml = path.join(DIST_DIR, pathname.replace(/^\/+/, ''), 'index.html');
-    assert.ok(fs.existsSync(expectedHtml), `Sitemap <loc> ${loc} has no corresponding dist file`);
-  }
-  const imgLocMatches = [...sitemapXml.matchAll(/<image:loc>(https:\/\/eirvan\.com[^<]*)<\/image:loc>/g)].map(m => m[1]);
-  assert.equal(imgLocMatches.length, 0, '0-article sitemap must contain 0 <image:loc> entries');
-  console.log(`[PASS] 4. Sitemap (exact ${locMatches.length} indexable pages), RSS/Feed (0 items), Robots, LLMs, and .well-known verified.`);
+  console.log('[PASS] 4. Isolated Case A (0 approved) & Case B (non-empty mixed catalog) static SEO builds, structured data, image pruning, and zero-leakage verified.');
 
   // 5. Populated/Signed Catalog Behavior & Exclusion Edge Cases (In-Memory)
   const signedArticles = SEED_ARTICLES.map(signTestArticle);

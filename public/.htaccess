@@ -77,12 +77,13 @@ ErrorDocument 404 /404.html
     Header set Cache-Control "max-age=0, must-revalidate"
   </FilesMatch>
 
-  <FilesMatch "(sw\.js|registerSW\.js|manifest\.webmanifest)$">
-    Header set Cache-Control "max-age=0, no-cache, no-store, must-revalidate"
-  </FilesMatch>
-
   <FilesMatch "\.(js|css|avif|webp|png|jpg|jpeg|gif|svg|ico|woff|woff2)$">
     Header set Cache-Control "max-age=31536000, public, immutable"
+  </FilesMatch>
+
+  # Placed AFTER generic .js rule so Apache preserves no-cache headers on service worker & manifest files
+  <FilesMatch "(sw\.js|registerSW\.js|manifest\.webmanifest)$">
+    Header set Cache-Control "max-age=0, no-cache, no-store, must-revalidate"
   </FilesMatch>
 </IfModule>
 

@@ -7,18 +7,28 @@
   },
   "entries": [
     {
-      "identifier": "urn:eirvan.com:feed:rss",
+      "identifier": "urn:air:eirvan.com:feed:rss",
       "displayName": "EIRVAN Research & News RSS 2.0 Feed",
       "type": "application/rss+xml",
       "url": "https://eirvan.com/rss.xml",
-      "description": "Full syndication stream for published articles across Technology, Business, Lifestyle, Education, and News."
+      "description": "Full syndication stream for published articles across Technology, Business, Lifestyle, Education, and News.",
+      "representativeQueries": [
+        "Get the latest technology, AI, business, and research articles from EIRVAN",
+        "Fetch recent RSS syndication feed dispatches from eirvan.com",
+        "Discover newly published articles and editorial updates on EIRVAN"
+      ]
     },
     {
-      "identifier": "urn:eirvan.com:discovery:sitemap",
+      "identifier": "urn:air:eirvan.com:discovery:sitemap",
       "displayName": "EIRVAN XML Sitemap",
       "type": "application/xml",
       "url": "https://eirvan.com/sitemap.xml",
-      "description": "Indexable URL discovery across categories, articles, authors, and editorial standards pages."
+      "description": "Indexable URL discovery across categories, articles, authors, and editorial standards pages.",
+      "representativeQueries": [
+        "List all indexable article, category, and author URLs on eirvan.com",
+        "Discover canonical pages and editorial policy links on EIRVAN",
+        "Find site navigation URLs and category hubs from EIRVAN XML sitemap"
+      ]
     }
   ]
 }

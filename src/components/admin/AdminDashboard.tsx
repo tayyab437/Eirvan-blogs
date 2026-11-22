@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   FileText,
   DollarSign,
@@ -126,6 +126,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [confirmResetTelemetry, setConfirmResetTelemetry] = useState(false);
   const [confirmResetSeeds, setConfirmResetSeeds] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [privateNotesStatus, setPrivateNotesStatus] = useState<
+    'idle' | 'loading' | 'loaded' | 'missing' | 'error'
+  >('idle');
+  const privateNotesDirtyRef = useRef(false);
+  const privateNotesRequestIdRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Editor State
   const [editingArticle, setEditingArticle] = useState<Article | null>(null);
@@ -262,11 +275,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     const mapped = result.mappedForm;
+    const hasImportedNotes =
+      typeof mapped.editorialNotes === 'string' && mapped.editorialNotes.trim().length > 0;
+    if (hasImportedNotes) {
+      privateNotesDirtyRef.current = true;
+    }
     setEditorForm(prev => ({
       ...prev,
       ...mapped,
       id: editingArticle?.id || mapped.id || prev.id,
-      views: editingArticle ? editingArticle.views : (mapped.views ?? 0)
+      views: editingArticle ? editingArticle.views : (mapped.views ?? 0),
+      editorialNotes: hasImportedNotes ? mapped.editorialNotes : prev.editorialNotes
     }));
 
     setJsonImportErrors([]);
@@ -352,6 +371,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setJsonImportSummary(null);
     const id = `art-${Date.now()}`;
     const slug = `dispatch-${Date.now().toString().slice(-4)}`;
+    privateNotesDirtyRef.current = false;
+    privateNotesRequestIdRef.current = id;
+    setPrivateNotesStatus('missing');
     setEditorForm({
       id,
       slug,
@@ -417,6 +439,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setJsonImportErrors([]);
     setJsonImportWarnings([]);
     setJsonImportSummary(null);
+    privateNotesDirtyRef.current = false;
+    privateNotesRequestIdRef.current = art.id;
+    setPrivateNotesStatus(adminUser?.uid ? 'loading' : 'error');
     setEditorForm({
       ...art,
       category: normalizeCategoryName(art.category),
@@ -428,9 +453,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       reviewer: art.reviewer,
       reviewedAt: art.reviewedAt,
       reviewedRevisionHash: art.reviewedRevisionHash,
-      approval: art.approval
+      approval: art.approval,
+      editorialNotes: ''
     });
     setActiveTab('editor');
+
+    if (adminUser?.uid) {
+      void FirebaseAdminService.fetchArticlePrivateNotes(art.id).then(res => {
+        if (!isMountedRef.current || privateNotesRequestIdRef.current !== art.id) {
+          return;
+        }
+        setPrivateNotesStatus(res.status);
+        if (res.status === 'loaded' && !privateNotesDirtyRef.current) {
+          setEditorForm(prev =>
+            prev.id === art.id ? { ...prev, editorialNotes: res.editorialNotes } : prev
+          );
+        }
+      });
+    }
   };
 
   const currentRevisionHash = useMemo(() => computeArticleRevisionHash(editorForm), [editorForm]);
@@ -609,8 +649,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     }
 
+    const canSyncEmptyPrivateNotes =
+      !editingArticle || privateNotesStatus === 'loaded' || privateNotesDirtyRef.current;
+
     try {
-      await FirebaseAdminService.saveArticle(validatedArticle, editingArticle);
+      await FirebaseAdminService.saveArticle(validatedArticle, editingArticle, {
+        syncPrivateNotes: canSyncEmptyPrivateNotes
+      });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes('Editorial Gate Blocked')) {
@@ -619,7 +664,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       console.warn('Firestore save notice', e);
     }
-    StorageService.saveArticle(validatedArticle);
+    const { editorialNotes: _privateNotesOmitted, ...publicSafeArticle } = validatedArticle;
+    StorageService.saveArticle(publicSafeArticle);
     onRefreshData();
     showNotification(
       `Saved (${validatedArticle.status}). Run "npm run build" before uploading static dist/ to IONOS.`
@@ -682,15 +728,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }));
   };
 
-  // Ad Slot Toggle (preserves strict Phase 2E–2I /adMetrics migration guard)
+  // Ad Slot Toggle (writes allowlisted PublicAdSlot creative fields with { merge: true } to preserve any legacy metrics)
   const handleToggleAdSlot = async (slotId: string) => {
     const targetSlot = adSlots.find(s => s.id === slotId);
     if (!targetSlot) return;
-
-    if (adMetricsStatus !== 'ready' || targetSlot.metricsStatus !== 'available') {
-      showNotification('Edit blocked: ad slot must be migrated to /adMetrics before updating /adSlots.');
-      return;
-    }
 
     const updated: PublicAdSlot[] = adSlots.map(s => {
       const publicSlot = toPublicAdSlot(s);
@@ -710,18 +751,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const msg = e instanceof Error ? e.message : String(e);
       showNotification(
         msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')
-          ? 'Blocked by Firestore protective rules until migration completes.'
+          ? 'Permission denied while updating ad slot in Firestore.'
           : 'Failed to update ad slot in Firestore.'
       );
     }
   };
 
   const handleToggleAllAds = async (turnOff: boolean) => {
-    if (adMetricsStatus !== 'ready' || adSlots.some(s => s.metricsStatus !== 'available')) {
-      showNotification('Site-wide edit blocked: all ad slots must complete /adMetrics migration first.');
-      return;
-    }
-
     const updated: PublicAdSlot[] = adSlots.map(s => ({
       ...toPublicAdSlot(s),
       isEnabled: !turnOff
@@ -736,7 +772,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const msg = e instanceof Error ? e.message : String(e);
       showNotification(
         msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')
-          ? 'Blocked by Firestore protective rules until migration completes.'
+          ? 'Permission denied while updating ad slots in Firestore.'
           : 'Failed to update ad slots in Firestore.'
       );
     }
@@ -2133,6 +2169,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ))}
                   </div>
 
+                  {/* Admin-Only Private Editorial Notes (/articlePrivate) */}
+                  <div className="pt-4 border-t border-stone-200 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="font-semibold text-stone-900 flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-amber-800" />
+                        <span>Private Editorial Notes (Admin-Only · /articlePrivate)</span>
+                      </label>
+                      <span className="text-[11px] font-mono text-stone-500">
+                        {privateNotesStatus === 'loading'
+                          ? 'Loading from /articlePrivate...'
+                          : privateNotesStatus === 'loaded'
+                            ? 'Synced from /articlePrivate'
+                            : privateNotesStatus === 'error'
+                              ? 'Load failed — existing remote notes preserved unless edited'
+                              : 'Never published, indexed, or included in feeds'}
+                      </span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={editorForm.editorialNotes || ''}
+                      onChange={e => {
+                        privateNotesDirtyRef.current = true;
+                        const nextNotes = e.target.value;
+                        setEditorForm(prev => ({ ...prev, editorialNotes: nextNotes }));
+                      }}
+                      placeholder="Internal source-check memos or review instructions (stored strictly in /articlePrivate/{id})..."
+                      className="w-full px-3 py-2 bg-amber-50/40 border border-amber-200 rounded-lg text-xs text-stone-800"
+                    />
+                  </div>
+
                   {/* Changelog Entries */}
                   <div className="pt-4 border-t border-stone-200 space-y-3">
                     <div className="flex items-center justify-between">
@@ -2322,7 +2388,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       : 'Sponsor Containers Paused'}
                   </h2>
                   <p className="text-xs text-stone-300 max-w-xl leading-relaxed">
-                    Toggle fixed-height static sponsor placements. Private revenue and impression counters remain isolated in /adMetrics.
+                    Toggle fixed-height static sponsor placements. Creative updates merge safely without altering any legacy metric fields.
                   </p>
                 </div>
 
@@ -2389,7 +2455,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     !hasActualRevenue &&
                     slot.revenueEstimateStatus === 'estimated' &&
                     typeof slot.estimatedRevenue === 'number';
-                  const canEditSlot = adMetricsStatus === 'ready' && isMigratedAvailable;
                   const unavailableLabel =
                     slotStatus === 'permission-denied'
                       ? 'Unavailable (Denied)'
@@ -2412,21 +2477,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => handleToggleAdSlot(slot.id)}
-                            disabled={!canEditSlot}
-                            title={
-                              !canEditSlot
-                                ? 'Locked until migration to /adMetrics is verified'
-                                : 'Toggle slot active status'
-                            }
-                            className={`text-xs px-2 py-0.5 rounded font-mono uppercase ${
-                              !canEditSlot
-                                ? 'bg-amber-100 text-amber-800 cursor-not-allowed'
-                                : slot.isEnabled
-                                  ? 'bg-emerald-100 text-emerald-800 cursor-pointer'
-                                  : 'bg-stone-200 text-stone-600 cursor-pointer'
+                            title="Toggle slot active status"
+                            className={`text-xs px-2 py-0.5 rounded font-mono uppercase cursor-pointer ${
+                              slot.isEnabled
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-stone-200 text-stone-600'
                             }`}
                           >
-                            {!canEditSlot ? 'Locked' : slot.isEnabled ? 'Active' : 'Disabled'}
+                            {slot.isEnabled ? 'Active' : 'Disabled'}
                           </button>
                         </div>
 

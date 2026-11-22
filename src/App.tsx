@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { ArticleCard } from './components/ArticleCard';
@@ -27,7 +27,7 @@ import {
   getArticlePath,
   getCategoryPath
 } from './utils/router';
-import { createVisitTracker } from './utils/visitTracker';
+import { createVisitTracker, createArticleViewSyncCoordinator } from './utils/visitTracker';
 import { subscribeAdminAuth, logoutAdmin, AdminUser } from './services/auth-service';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { getAuthorBySlug, getAuthorByName, AUTHORS } from './data/authors';
@@ -135,7 +135,7 @@ const AdminLoginModal = lazyWithRetry(() => import('./components/admin/AdminLogi
 
 const HOME_PAGE_SIZE = 6;
 const appVisitTracker = createVisitTracker();
-const inFlightArticleViewIncrements = new Map<string, number>();
+const appArticleViewSync = createArticleViewSyncCoordinator();
 
 export default function App() {
   const { route } = useRouter();
@@ -215,9 +215,39 @@ export default function App() {
     initOptionalAnalytics();
   }, []);
 
+  const isAppMountedRef = useRef(true);
+  useEffect(() => {
+    isAppMountedRef.current = true;
+    return () => {
+      isAppMountedRef.current = false;
+    };
+  }, []);
+
+  const syncAuthoritativeArticleViews = async (articleId: string) => {
+    try {
+      const { FirebaseSyncService } = await import('./services/firebase-sync');
+      const authoritative = await FirebaseSyncService.fetchArticleByIdOnce(articleId);
+      if (!isAppMountedRef.current || !authoritative) return;
+      setArticles(prev => {
+        const next = appArticleViewSync.applyAuthoritativeArticleViews(
+          prev,
+          articleId,
+          authoritative.views
+        );
+        if (next !== prev) {
+          StorageService.saveArticles(next);
+        }
+        return next;
+      });
+    } catch {
+      // Non-blocking: local/optimistic count remains intact if server read fails
+    }
+  };
+
   // Immediate initial Firestore sync so cold-load article visits resolve fast without missing counts
   useEffect(() => {
     let isMounted = true;
+    appArticleViewSync.beginInitialFetch();
 
     (async () => {
       try {
@@ -232,18 +262,14 @@ export default function App() {
         if (!isMounted) return;
 
         if (freshArticles && freshArticles.length > 0) {
+          const immediateRefreshIds = appArticleViewSync.completeInitialFetch(freshArticles);
           setArticles(prev => {
-            const prevViewsById = new Map(prev.map(a => [a.id, a.views || 0]));
-            const merged = freshArticles.map(art => {
-              const pendingDelta = inFlightArticleViewIncrements.get(art.id) || 0;
-              if (pendingDelta > 0) {
-                const localViews = prevViewsById.get(art.id) || 0;
-                return { ...art, views: Math.max(art.views || 0, localViews) };
-              }
-              return art;
-            });
+            const { merged } = appArticleViewSync.reconcileInitialArticles(prev, freshArticles);
             StorageService.saveArticles(merged);
             return merged;
+          });
+          immediateRefreshIds.forEach(articleId => {
+            void syncAuthoritativeArticleViews(articleId);
           });
         }
         if (freshAdSlots && freshAdSlots.length > 0) {
@@ -402,10 +428,7 @@ export default function App() {
 
     const visitedArticleId = activeArticle?.id;
     if (visitedArticleId) {
-      inFlightArticleViewIncrements.set(
-        visitedArticleId,
-        (inFlightArticleViewIncrements.get(visitedArticleId) || 0) + 1
-      );
+      appArticleViewSync.beginIncrement(visitedArticleId);
       setArticles(prev =>
         prev.map(a =>
           a.id === visitedArticleId ? { ...a, views: (a.views || 0) + 1 } : a
@@ -419,11 +442,9 @@ export default function App() {
 
     if (visitedArticleId && recordPromise && typeof recordPromise.finally === 'function') {
       recordPromise.finally(() => {
-        const currentPending = inFlightArticleViewIncrements.get(visitedArticleId) || 0;
-        if (currentPending <= 1) {
-          inFlightArticleViewIncrements.delete(visitedArticleId);
-        } else {
-          inFlightArticleViewIncrements.set(visitedArticleId, currentPending - 1);
+        const { shouldRefreshAuthoritative } = appArticleViewSync.finishIncrement(visitedArticleId);
+        if (shouldRefreshAuthoritative && isAppMountedRef.current) {
+          void syncAuthoritativeArticleViews(visitedArticleId);
         }
       });
     }

@@ -83,16 +83,9 @@ service cloud.firestore {
         ]);
     }
 
-    // Server-side migration guard: refuses overwriting any /adSlots document until legacy fields
-    // are scrubbed AND its corresponding private /adMetrics/{slotId} record exists.
-    function isAdSlotMigrated(slotId) {
-      return !hasLegacyAdFields(existing())
-        && exists(/databases/$(database)/documents/adMetrics/$(slotId));
-    }
-
-    // Strict Schema Allowlist Derived Directly From PublicAdSlot Interface (src/types/blog.ts)
-    // Explicitly excludes impressions, clicks, revenue, ctr, campaignPerformance, internalTracking, or any unapproved fields.
-    function isValidPublicAdSlot(data) {
+    // Validates core creative configuration field presence, types, enums, and bounds from PublicAdSlot (src/types/blog.ts).
+    // Does not forbid existing legacy keys on incoming() during merge updates so unmigrated metrics remain intact.
+    function hasValidPublicAdSlotFields(data) {
       return data.keys().hasAll([
           'id',
           'name',
@@ -104,20 +97,6 @@ service cloud.firestore {
           'ctaText',
           'ctaUrl',
           'badgeLabel',
-          'isEnabled'
-        ])
-        && data.keys().hasOnly([
-          'id',
-          'name',
-          'type',
-          'dimensions',
-          'sponsorName',
-          'headline',
-          'tagline',
-          'ctaText',
-          'ctaUrl',
-          'badgeLabel',
-          'imageUrl',
           'isEnabled'
         ])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 128
@@ -132,6 +111,26 @@ service cloud.firestore {
         && data.badgeLabel is string && data.badgeLabel.size() <= 100
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000))
         && data.isEnabled is bool;
+    }
+
+    // Strict Schema Allowlist Derived Directly From PublicAdSlot Interface (src/types/blog.ts)
+    // Explicitly excludes impressions, clicks, revenue, ctr, campaignPerformance, internalTracking, or any unapproved fields.
+    function isValidPublicAdSlot(data) {
+      return data.keys().hasOnly([
+          'id',
+          'name',
+          'type',
+          'dimensions',
+          'sponsorName',
+          'headline',
+          'tagline',
+          'ctaText',
+          'ctaUrl',
+          'badgeLabel',
+          'imageUrl',
+          'isEnabled'
+        ])
+        && hasValidPublicAdSlotFields(data);
     }
 
     function isAuthorizedReviewerForApproval(approval) {
@@ -267,15 +266,36 @@ service cloud.firestore {
     }
 
     // Ad Inventory Configuration (Public Creative Data):
-    // - Public read for display (post-migration only).
+    // - Public single-doc read (get) ONLY when the document holds zero legacy/private fields
+    //   and conforms strictly to the 12-field PublicAdSlot allowlist (Firestore rules cannot mask fields).
+    // - Collection enumeration (list) restricted to verified Admins so unmigrated or non-conforming
+    //   documents cannot be scanned anonymously; public clients read known slot IDs via getDoc().
     // - Create requires verified Admin + strict 12-field PublicAdSlot allowlist.
-    // - Update additionally enforces isAdSlotMigrated(slotId) so unmigrated docs cannot be overwritten.
-    // - Delete blocks deleting documents that still hold unmigrated legacy fields.
+    // - Update requires verified Admin + valid creative config fields and permits changing ONLY the 12
+    //   PublicAdSlot keys, preserving any unmigrated legacy metric fields verbatim without blocking admin edits.
+    // - Delete requires verified Admin and valid slot ID even when legacy metric fields remain.
     match /adSlots/{slotId} {
-      allow get, list: if true;
+      allow get: if (!hasLegacyAdFields(resource.data) && isValidPublicAdSlot(resource.data)) || isAdmin();
+      allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(slotId) && isValidPublicAdSlot(incoming());
-      allow update: if isAdmin() && isValidId(slotId) && isValidPublicAdSlot(incoming()) && isAdSlotMigrated(slotId);
-      allow delete: if isAdmin() && isValidId(slotId) && !hasLegacyAdFields(existing());
+      allow update: if isAdmin()
+        && isValidId(slotId)
+        && hasValidPublicAdSlotFields(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'id',
+          'name',
+          'type',
+          'dimensions',
+          'sponsorName',
+          'headline',
+          'tagline',
+          'ctaText',
+          'ctaUrl',
+          'badgeLabel',
+          'imageUrl',
+          'isEnabled'
+        ]);
+      allow delete: if isAdmin() && isValidId(slotId);
     }
 
     // Ad Inventory Metrics (Private Performance Data): Admin Only Read & Write.

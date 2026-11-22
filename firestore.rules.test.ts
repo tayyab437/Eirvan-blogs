@@ -5,7 +5,7 @@ import {
   assertFails,
   RulesTestEnvironment
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, query, where, collection, setDoc, updateDoc, deleteDoc, increment } from 'firebase/firestore';
+import { doc, getDoc, getDocs, query, where, collection, setDoc, updateDoc, deleteDoc, increment, deleteField } from 'firebase/firestore';
 
 const PROJECT_ID = 'eirvan-firestore-test-project';
 const LEGACY_PROD_RULES_PATH = './firestore.rules';
@@ -119,11 +119,17 @@ async function testFinalProposedRules() {
     const adminSeedDb = context.firestore();
     await setDoc(doc(adminSeedDb, 'articles', 'art-001'), { id: 'art-001', title: 'Published Article', status: 'published' });
     await setDoc(doc(adminSeedDb, 'articles', 'art-null-views'), { id: 'art-null-views', title: 'Null Views Published Article', status: 'published', views: null });
+    await setDoc(doc(adminSeedDb, 'articles', 'art-zero-views'), { id: 'art-zero-views', title: 'Zero Views Published Article', status: 'published', views: 0 });
     await setDoc(doc(adminSeedDb, 'articles', 'art-draft'), {
       id: 'art-draft',
       title: 'Internal Draft',
       status: 'draft',
       editorialNotes: 'Confidential internal review memo'
+    });
+    await setDoc(doc(adminSeedDb, 'articles', 'art-in-approved-status'), {
+      id: 'art-in-approved-status',
+      title: 'Approved Pre-Release Story',
+      status: 'approved'
     });
     await setDoc(doc(adminSeedDb, 'articles', 'art-sched'), {
       id: 'art-sched',
@@ -140,6 +146,11 @@ async function testFinalProposedRules() {
       title: 'Rejected Story',
       status: 'rejected'
     });
+    await setDoc(doc(adminSeedDb, 'articles', 'art-archived'), {
+      id: 'art-archived',
+      title: 'Archived Story',
+      status: 'archived'
+    });
     await setDoc(doc(adminSeedDb, 'articlePrivate', 'art-001'), {
       articleId: 'art-001',
       editorialNotes: 'Private editorial source verification memo'
@@ -155,6 +166,17 @@ async function testFinalProposedRules() {
       impressions: 5000,
       clicks: 210,
       ctr: 4.2
+    });
+    await setDoc(doc(adminSeedDb, 'adSlots', 'ad-legacy-deletable'), {
+      ...validSlotWithoutImage,
+      id: 'ad-legacy-deletable',
+      impressions: 100,
+      clicks: 5
+    });
+    await setDoc(doc(adminSeedDb, 'adSlots', 'ad-extra-field'), {
+      ...validSlotWithoutImage,
+      id: 'ad-extra-field',
+      internalTracking: 'utm_hidden_campaign'
     });
     await setDoc(doc(adminSeedDb, 'adMetrics', 'ad-native'), { id: 'ad-native', impressions: 100, clicks: 5 });
     await setDoc(doc(adminSeedDb, 'adMetricsArchive', 'ad-native', 'chunks', 'c1'), {
@@ -204,18 +226,22 @@ async function testFinalProposedRules() {
     email_verified: true
   }).firestore();
 
-  // 1-5. Article read controls (published get/query allowed; direct draft/scheduled/in_review/rejected GET & non-published queries denied)
+  // 1-5. Article read controls (published get/query allowed; direct draft/approved/scheduled/in_review/rejected/archived GET & non-published queries denied)
   await assertSucceeds(getDoc(doc(unauthDb, 'articles', 'art-001')));
   await assertFails(getDoc(doc(unauthDb, 'articles', 'art-draft')));
   await assertFails(getDoc(doc(ordinaryDb, 'articles', 'art-draft')));
+  await assertFails(getDoc(doc(unauthDb, 'articles', 'art-in-approved-status')));
   await assertFails(getDoc(doc(unauthDb, 'articles', 'art-sched')));
   await assertFails(getDoc(doc(unauthDb, 'articles', 'art-review')));
   await assertFails(getDoc(doc(unauthDb, 'articles', 'art-rejected')));
+  await assertFails(getDoc(doc(unauthDb, 'articles', 'art-archived')));
   await assertFails(getDocs(collection(unauthDb, 'articles')));
   await assertFails(getDocs(query(collection(unauthDb, 'articles'), where('status', '==', 'draft'))));
+  await assertFails(getDocs(query(collection(unauthDb, 'articles'), where('status', '==', 'approved'))));
   await assertFails(getDocs(query(collection(unauthDb, 'articles'), where('status', '==', 'scheduled'))));
   await assertFails(getDocs(query(collection(unauthDb, 'articles'), where('status', '==', 'in_review'))));
   await assertFails(getDocs(query(collection(unauthDb, 'articles'), where('status', '==', 'rejected'))));
+  await assertFails(getDocs(query(collection(unauthDb, 'articles'), where('status', '==', 'archived'))));
   await assertFails(getDocs(query(collection(ordinaryDb, 'articles'), where('status', '==', 'draft'))));
   await assertSucceeds(getDocs(query(collection(unauthDb, 'articles'), where('status', '==', 'published'))));
   await assertSucceeds(getDoc(doc(adminDb, 'articles', 'art-draft')));
@@ -256,36 +282,67 @@ async function testFinalProposedRules() {
   if (artNullAfterIncrement.data()?.views !== 1) {
     throw new Error(`Expected art-null-views to equal 1 after +1 from null, got ${artNullAfterIncrement.data()?.views}`);
   }
+  await assertSucceeds(updateDoc(doc(unauthDb, 'articles', 'art-zero-views'), { views: increment(1) }));
+  await assertSucceeds(setDoc(doc(unauthDb, 'articles', 'art-zero-views'), { views: increment(1) }, { merge: true }));
+  const artZeroAfterIncrements = await getDoc(doc(unauthDb, 'articles', 'art-zero-views'));
+  if (artZeroAfterIncrements.data()?.views !== 2) {
+    throw new Error(`Expected art-zero-views to equal 2 after +1 updateDoc and +1 merge setDoc, got ${artZeroAfterIncrements.data()?.views}`);
+  }
 
   // Tampering attempts by anonymous visitor
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: 0 }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: 1 }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: 2 }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: 9999 }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(2) }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(-1) }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: -1 }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: deleteField() }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: null }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: 2.5 }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: '3' }));
+  await assertFails(setDoc(doc(unauthDb, 'articles', 'art-unauth-create-views'), { id: 'art-unauth-create-views', status: 'published', views: 1 }));
+  await assertFails(setDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), title: 'Merge Hijack' }, { merge: true }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), title: 'Injected' }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), slug: 'hijacked-slug' }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), status: 'draft' }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), contentHtml: '<p>Injected</p>' }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), publishedAt: '2020-01-01T00:00:00Z' }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), updatedAt: '2020-01-01T00:00:00Z' }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), canonicalUrl: 'https://evil.example/hijack' }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), humanReviewed: false }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), reviewedAt: '2020-01-01T00:00:00Z' }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), approval: { reviewerName: 'Spoofed' } }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-001'), { views: increment(1), author: { name: 'Spoofed' } }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-draft'), { views: increment(1) }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-in-approved-status'), { views: increment(1) }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-sched'), { views: increment(1) }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-review'), { views: increment(1) }));
   await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-rejected'), { views: increment(1) }));
+  await assertFails(updateDoc(doc(unauthDb, 'articles', 'art-archived'), { views: increment(1) }));
 
   // Tampering attempts by ordinary authenticated user (must NOT bypass any view restrictions)
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: 0 }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: 1 }));
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: 9999 }));
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: increment(2) }));
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: increment(-1) }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: deleteField() }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: null }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: 2.5 }));
+  await assertFails(setDoc(doc(ordinaryDb, 'articles', 'art-ordinary-create-views'), { id: 'art-ordinary-create-views', status: 'published', views: 1 }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: increment(1), title: 'Ordinary Tamper' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: increment(1), slug: 'ordinary-hijacked-slug' }));
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: increment(1), status: 'draft' }));
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: increment(1), contentHtml: '<p>Tampered</p>' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: increment(1), publishedAt: '2020-01-01T00:00:00Z' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-001'), { views: increment(1), author: { name: 'Ordinary Spoof' } }));
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-draft'), { views: increment(1) }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-in-approved-status'), { views: increment(1) }));
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-sched'), { views: increment(1) }));
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-review'), { views: increment(1) }));
   await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-rejected'), { views: increment(1) }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'articles', 'art-archived'), { views: increment(1) }));
 
   const adminApprovalProof = {
     reviewerUid: 'admin_001',
@@ -358,6 +415,22 @@ async function testFinalProposedRules() {
   const artAdminAfterMerge = await getDoc(doc(adminDb, 'articles', 'art-admin-1'));
   if (artAdminAfterMerge.data()?.views !== 43) {
     throw new Error(`Expected admin merge save omitting views to preserve concurrent views=43, got ${artAdminAfterMerge.data()?.views}`);
+  }
+  // Concurrent visitor increment followed by non-substantive admin merge save (e.g., isFeatured toggle) also preserves views (44)
+  await assertSucceeds(updateDoc(doc(unauthDb, 'articles', 'art-admin-1'), { views: increment(1) }));
+  await assertSucceeds(
+    setDoc(
+      doc(adminDb, 'articles', 'art-admin-1'),
+      {
+        isFeatured: true,
+        updatedAt: '2026-11-15T00:00:00Z'
+      },
+      { merge: true }
+    )
+  );
+  const artAdminAfterNonSubstantiveMerge = await getDoc(doc(adminDb, 'articles', 'art-admin-1'));
+  if (artAdminAfterNonSubstantiveMerge.data()?.views !== 44) {
+    throw new Error(`Expected non-substantive admin merge save omitting views to preserve concurrent views=44, got ${artAdminAfterNonSubstantiveMerge.data()?.views}`);
   }
   await assertSucceeds(deleteDoc(doc(adminDb, 'articles', 'art-admin-1')));
 
@@ -466,15 +539,30 @@ async function testFinalProposedRules() {
   await assertFails(getDoc(doc(unverifiedClaimAdminDb, 'articles', 'art-draft')));
   await assertFails(getDoc(doc(unverifiedClaimAdminDb, 'adMetrics', 'ad-native')));
 
-  // 5. Public adSlots reads allowed; old client / ordinary writes rejected
-  await assertSucceeds(getDoc(doc(unauthDb, 'adSlots', 'ad-native')));
-  await assertSucceeds(getDocs(collection(unauthDb, 'adSlots')));
+  // 5. Public single-doc adSlots reads allowed ONLY on clean 12-field PublicAdSlot docs; unmigrated/extra-field docs, anonymous list scans & non-admin writes rejected
+  const cleanPublicSlotSnap = await assertSucceeds(getDoc(doc(unauthDb, 'adSlots', 'ad-native')));
+  const cleanPublicSlotData = cleanPublicSlotSnap.data() || {};
+  for (const forbiddenMetricKey of ['impressions', 'clicks', 'revenue', 'ctr', 'campaignPerformance', 'internalTracking', 'lastUpdated']) {
+    if (forbiddenMetricKey in cleanPublicSlotData) {
+      throw new Error(`Clean /adSlots doc unexpectedly exposed private key "${forbiddenMetricKey}"`);
+    }
+  }
+  await assertSucceeds(getDoc(doc(unauthDb, 'adSlots', 'ad-no-metrics-doc')));
+  await assertSucceeds(getDoc(doc(ordinaryDb, 'adSlots', 'ad-native')));
+  await assertFails(getDoc(doc(unauthDb, 'adSlots', 'ad-legacy-unmigrated')));
+  await assertFails(getDoc(doc(ordinaryDb, 'adSlots', 'ad-legacy-unmigrated')));
+  await assertFails(getDoc(doc(unauthDb, 'adSlots', 'ad-extra-field')));
+  await assertFails(getDoc(doc(ordinaryDb, 'adSlots', 'ad-extra-field')));
+  await assertFails(getDocs(collection(unauthDb, 'adSlots')));
+  await assertFails(getDocs(collection(ordinaryDb, 'adSlots')));
+  await assertSucceeds(getDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated')));
+  await assertSucceeds(getDocs(collection(adminDb, 'adSlots')));
   await assertFails(setDoc(doc(unauthDb, 'adSlots', 'ad-hack'), validPublicSlot));
   await assertFails(updateDoc(doc(unauthDb, 'adSlots', 'ad-native'), { impressions: 101 }));
   await assertFails(updateDoc(doc(ordinaryDb, 'adSlots', 'ad-native'), { isEnabled: false }));
   await assertFails(deleteDoc(doc(ordinaryDb, 'adSlots', 'ad-native')));
 
-  // 6. Migrated document edit succeeds without losing /adMetrics
+  // 6. Clean adSlot document edits succeed (merge or full overwrite) without touching /adMetrics
   await assertSucceeds(setDoc(doc(adminDb, 'adSlots', 'ad-native'), { ...validPublicSlot, isEnabled: false }));
   await assertSucceeds(updateDoc(doc(adminDb, 'adSlots', 'ad-native'), { isEnabled: true }));
 
@@ -483,13 +571,46 @@ async function testFinalProposedRules() {
   await assertFails(setDoc(doc(adminDb, 'adSlots', 'ad-incomplete'), { id: 'ad-incomplete', isEnabled: true }));
   await assertFails(setDoc(doc(adminDb, 'adSlots', 'ad-bad-type'), { ...validSlotWithoutImage, id: 'ad-bad-type', type: 'popup' }));
 
-  // 8. CRITICAL (Phase 2I): New frontend full replacement OR partial update on UNMIGRATED documents is REJECTED
-  await assertFails(setDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated'), { ...validSlotWithoutImage, id: 'ad-legacy-unmigrated', isEnabled: false }));
-  await assertFails(updateDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated'), { isEnabled: false }));
-  await assertFails(deleteDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated')));
-  await assertFails(setDoc(doc(adminDb, 'adSlots', 'ad-no-metrics-doc'), { ...validSlotWithoutImage, id: 'ad-no-metrics-doc', isEnabled: false }));
+  // 8. Legacy unmigrated /adSlots docs: Admin creative updates & deletes SUCCEED without requiring prior migration,
+  // preserving existing legacy metrics (impressions, clicks, ctr) verbatim, while rejecting legacy field mutation or accidental full-replacement erasure.
+  await assertSucceeds(updateDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated'), { isEnabled: false }));
+  await assertSucceeds(
+    setDoc(
+      doc(adminDb, 'adSlots', 'ad-legacy-unmigrated'),
+      { ...validSlotWithoutImage, id: 'ad-legacy-unmigrated', isEnabled: true },
+      { merge: true }
+    )
+  );
+  const legacyAfterMerge = await assertSucceeds(getDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated')));
+  const legacyData = legacyAfterMerge.data();
+  if (legacyData?.impressions !== 5000 || legacyData?.clicks !== 210 || legacyData?.ctr !== 4.2) {
+    throw new Error(
+      `Expected legacy metrics (5000/210/4.2) preserved after admin creative update, got ${JSON.stringify(legacyData)}`
+    );
+  }
+  // Confirm anonymous and ordinary visitors remain strictly blocked from reading the updated legacy doc
+  await assertFails(getDoc(doc(unauthDb, 'adSlots', 'ad-legacy-unmigrated')));
+  await assertFails(getDoc(doc(ordinaryDb, 'adSlots', 'ad-legacy-unmigrated')));
+  // Non-merge full replacement on a doc containing legacy metrics MUST fail so legacy counters cannot be wiped accidentally
+  await assertFails(
+    setDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated'), {
+      ...validSlotWithoutImage,
+      id: 'ad-legacy-unmigrated',
+      isEnabled: false
+    })
+  );
+  // Deleting or updating creative config on clean doc lacking /adMetrics doc also works safely
+  await assertSucceeds(
+    setDoc(doc(adminDb, 'adSlots', 'ad-no-metrics-doc'), {
+      ...validSlotWithoutImage,
+      id: 'ad-no-metrics-doc',
+      isEnabled: false
+    })
+  );
+  // Admin delete works safely even when legacy impressions/clicks fields remain
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adSlots', 'ad-legacy-deletable')));
 
-  // 9. Every blocked legacy/private field & unknown extra fields rejected even on migrated document
+  // 9. Mutating, injecting, or deleting legacy/private/unknown fields on /adSlots is rejected even for verified Admins
   const prohibitedPayloads = [
     { impressions: 100 },
     { clicks: 10 },
@@ -503,7 +624,9 @@ async function testFinalProposedRules() {
   for (const extra of prohibitedPayloads) {
     await assertFails(setDoc(doc(adminDb, 'adSlots', 'ad-native'), { ...validPublicSlot, ...extra }));
     await assertFails(updateDoc(doc(adminDb, 'adSlots', 'ad-native'), extra));
+    await assertFails(updateDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated'), extra));
   }
+  await assertFails(updateDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated'), { impressions: deleteField() }));
 
   // 10. Admin-only /adMetrics, /adMetricsArchive & /analytics
   await assertFails(getDoc(doc(unauthDb, 'adMetrics', 'ad-native')));
