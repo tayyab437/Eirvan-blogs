@@ -97,16 +97,41 @@ export function normalizeArticleRecord(raw: Article): Article {
   };
 }
 
+function getEmbeddedPublicCatalog(): Article[] {
+  try {
+    if (typeof document === 'undefined') return PUBLIC_SEED_ARTICLES;
+    const el = document.getElementById('__EIRVAN_PUBLIC_CATALOG__');
+    if (!el || !el.textContent) return PUBLIC_SEED_ARTICLES;
+    const parsed = JSON.parse(el.textContent);
+    if (!Array.isArray(parsed) || parsed.length === 0) return PUBLIC_SEED_ARTICLES;
+
+    const valid: Article[] = [];
+    for (const item of parsed) {
+      if (item && item.id) {
+        const normalized = normalizeArticleRecord(item as Article);
+        if (normalized.status === 'published' && validateEditorialApproval(normalized).valid) {
+          valid.push(normalized);
+        }
+      }
+    }
+    return valid.length > 0
+      ? valid.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
+      : PUBLIC_SEED_ARTICLES;
+  } catch {
+    return PUBLIC_SEED_ARTICLES;
+  }
+}
+
 export const StorageService = {
   getArticles(): Article[] {
     try {
       const raw = localStorage.getItem(ARTICLES_KEY);
       if (!raw) {
-        return PUBLIC_SEED_ARTICLES;
+        return getEmbeddedPublicCatalog();
       }
       const stored: Article[] = JSON.parse(raw);
       if (!Array.isArray(stored) || stored.length === 0) {
-        return PUBLIC_SEED_ARTICLES;
+        return getEmbeddedPublicCatalog();
       }
 
       const map = new Map<string, Article>();
@@ -120,11 +145,12 @@ export const StorageService = {
         }
       });
 
-      return Array.from(map.values()).sort(
+      const result = Array.from(map.values()).sort(
         (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
       );
+      return result.length > 0 ? result : getEmbeddedPublicCatalog();
     } catch {
-      return PUBLIC_SEED_ARTICLES;
+      return getEmbeddedPublicCatalog();
     }
   },
 
@@ -357,7 +383,7 @@ export const StorageService = {
     }
   },
 
-  recordPageView(articleId?: string): Promise<void> {
+  recordPageView(articleId?: string, options?: { deferRemote?: boolean }): Promise<void> {
     const analytics = this.getAnalytics();
     analytics.totalPageviews = (analytics.totalPageviews || 0) + 1;
 
@@ -389,9 +415,26 @@ export const StorageService = {
       }
     }
 
-    return import('./firebase-admin')
-      .then(({ FirebaseAdminService }) => FirebaseAdminService.recordTelemetryPageView(articleId))
-      .catch(() => {});
+    const dispatchRemote = () =>
+      import('./firebase-admin')
+        .then(({ FirebaseAdminService }) => FirebaseAdminService.recordTelemetryPageView(articleId))
+        .catch(() => {});
+
+    if (options?.deferRemote && typeof window !== 'undefined') {
+      return new Promise<void>(resolve => {
+        const run = () => {
+          void dispatchRemote().finally(resolve);
+        };
+        const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+        if (typeof ric === 'function') {
+          ric(run, { timeout: 1200 });
+        } else {
+          window.setTimeout(run, 1000);
+        }
+      });
+    }
+
+    return dispatchRemote();
   },
 
   recordDwellTime(seconds: number): void {

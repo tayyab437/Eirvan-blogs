@@ -706,6 +706,7 @@ function injectHeadAndRootHtml(
     homeArticleCount?: number;
     categoryArticleCount?: number;
     authorArticleCount?: number;
+    catalogArticles?: Article[];
   } = {}
 ): string {
   const meta = buildRouteHeadMetadata(route, options);
@@ -755,22 +756,15 @@ ${jsonLdScripts}`;
   html = html.replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, '');
   html = html.replace(/<script[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/gi, '');
 
-  // Cleanly strip any prior injected hero preload tags across reruns
+  // Cleanly strip any prior injected hero preload tags and embedded catalog script across reruns
   html = html.replace(/<link[^>]*data-seo-hero="true"[^>]*>\s*/gi, '');
+  html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_CATALOG__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
 
-  // Preload hero image cleanly on article routes
-  if (route.routeType === 'article' && options.article) {
-    const heroImg = getResponsiveImageSet(options.article.featuredImage);
-    const preloadHref = heroImg.isLocalResponsive
-      ? `${options.article.featuredImage.replace(/-(400|800|1200)\.(avif|webp|jpg)$/, '-800.webp')}`
-      : heroImg.fallbackSrc;
-    html = html.replace(
-      /<\/head>/i,
-      `  <link rel="preload" as="image" href="${escapeHtml(preloadHref)}" fetchpriority="high" data-seo-hero="true" />\n${seoHeadBlock}\n${gaId && /^G-[A-Z0-9]+$/i.test(gaId) ? `  <!-- Google Analytics configured cleanly at runtime via VITE_GA_MEASUREMENT_ID -->` : ''}\n</head>`
-    );
-  } else {
-    html = html.replace(/<\/head>/i, `${seoHeadBlock}\n</head>`);
-  }
+  const gaComment =
+    gaId && /^G-[A-Z0-9]+$/i.test(gaId)
+      ? `\n  <!-- Google Analytics configured cleanly at runtime via VITE_GA_MEASUREMENT_ID -->`
+      : '';
+  html = html.replace(/<\/head>/i, `${seoHeadBlock}${gaComment}\n</head>`);
 
   // Inject static visible semantic HTML into <div id="root"> idempotently
   const ROOT_START = '<!-- __EIRVAN_SSR_ROOT_START__ -->';
@@ -788,6 +782,17 @@ ${jsonLdScripts}`;
   } else {
     throw new Error('Template HTML does not contain an expected #root mount container.');
   }
+
+  // Embed strictly approved public catalog JSON for synchronous cold-load hydration
+  const catalogArticles = (options.catalogArticles || []).map(stripPrivateFields);
+  if (catalogArticles.length > 0) {
+    const safeCatalogJson = JSON.stringify(catalogArticles).replace(/</g, '\\u003c');
+    html = html.replace(
+      /<\/body>/i,
+      `  <script id="__EIRVAN_PUBLIC_CATALOG__" type="application/json">${safeCatalogJson}</script>\n  </body>`
+    );
+  }
+
   return html;
 }
 
@@ -930,14 +935,15 @@ ${previousSlugRedirects.join('\n')}
 
   <FilesMatch "\\.(json|xml|txt)$">
     Header set Access-Control-Allow-Origin "*"
+    Header set Cache-Control "max-age=3600, public"
   </FilesMatch>
 
   <FilesMatch "\\.(html|htm)$">
-    Header set Cache-Control "max-age=0, must-revalidate"
+    Header set Cache-Control "max-age=3600, public, must-revalidate"
   </FilesMatch>
 
   <FilesMatch "\\.(js|css|avif|webp|png|jpg|jpeg|gif|svg|ico|woff|woff2)$">
-    Header set Cache-Control "max-age=31536000, public, immutable"
+    Header set Cache-Control "max-age=3600, public"
   </FilesMatch>
 
   # Placed AFTER generic .js rule so Apache preserves no-cache headers on service worker & manifest files
@@ -1165,7 +1171,8 @@ export async function generateStaticSeoSite(
     const bodyHtml = renderHomepageHtml(indexablePublishedArticles, p, totalHomePages);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       totalPages: totalHomePages,
-      homeArticleCount: indexablePublishedArticles.length
+      homeArticleCount: indexablePublishedArticles.length,
+      catalogArticles: indexablePublishedArticles
     });
     writeRouteFile(p === 1 ? 'index.html' : `page/${p}/index.html`, pageHtml, outDir);
   }
@@ -1182,7 +1189,10 @@ export async function generateStaticSeoSite(
       param: article.slug
     };
     const bodyHtml = renderArticlePageHtml(article, indexablePublishedArticles);
-    const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, { article });
+    const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
+      article,
+      catalogArticles: indexablePublishedArticles
+    });
     writeRouteFile(`articles/${article.slug}/index.html`, pageHtml, outDir);
   }
 
@@ -1225,7 +1235,8 @@ export async function generateStaticSeoSite(
       const bodyHtml = renderCategoryPageHtml(idx, catArticles, p, totalCatPages);
       const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
         totalPages: totalCatPages,
-        categoryArticleCount: catArticles.length
+        categoryArticleCount: catArticles.length,
+        catalogArticles: indexablePublishedArticles
       });
       writeRouteFile(
         p === 1 ? `category/${hub.slug}/index.html` : `category/${hub.slug}/page/${p}/index.html`,
@@ -1252,7 +1263,8 @@ export async function generateStaticSeoSite(
     const bodyHtml = renderAuthorPageHtml(author.slug, indexablePublishedArticles);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       author,
-      authorArticleCount: authoredCount
+      authorArticleCount: authoredCount,
+      catalogArticles: indexablePublishedArticles
     });
     writeRouteFile(`author/${author.slug}/index.html`, pageHtml, outDir);
   }
@@ -1278,7 +1290,9 @@ export async function generateStaticSeoSite(
       routeType: sp.routeType
     };
     const bodyHtml = renderTrustStaticPageHtml(sp.routeType);
-    const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml);
+    const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
+      catalogArticles: sp.routeType === 'not-found' ? undefined : indexablePublishedArticles
+    });
     writeRouteFile(sp.file, pageHtml, outDir);
   }
 

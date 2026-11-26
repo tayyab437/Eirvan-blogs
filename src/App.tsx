@@ -28,22 +28,9 @@ import {
   getCategoryPath
 } from './utils/router';
 import { createVisitTracker, createArticleViewSyncCoordinator } from './utils/visitTracker';
-import { subscribeAdminAuth, logoutAdmin, AdminUser } from './services/auth-service';
+import type { AdminUser } from './services/auth-service';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { getAuthorBySlug, getAuthorByName, AUTHORS } from './data/authors';
-import { SubscribeModal } from './components/SubscribeModal';
-import { CategoryHubPage } from './components/CategoryHubPage';
-import { NotFoundPage } from './components/NotFoundPage';
-import { AboutPage } from './components/AboutPage';
-import { EditorialPolicyPage } from './components/EditorialPolicyPage';
-import { CorrectionsPolicyPage } from './components/CorrectionsPolicyPage';
-import { ContactPage } from './components/ContactPage';
-import { TermsPage } from './components/TermsPage';
-import { PrivacyPage } from './components/PrivacyPage';
-import { ProductsView } from './components/ProductsView';
-import { ProductDetailView } from './components/ProductDetailView';
-import { CheckoutView } from './components/CheckoutView';
-import { AuthorProfilePage } from './components/AuthorProfilePage';
 import { Bookmark, ArrowLeft, ArrowRight, ShieldCheck, BookOpen } from 'lucide-react';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -132,6 +119,45 @@ const SERPPreviewModal = lazyWithRetry(() => import('./components/SERPPreviewMod
 const SearchModal = lazyWithRetry(() => import('./components/SearchModal'));
 const AdminDashboard = lazyWithRetry(() => import('./components/admin/AdminDashboard'));
 const AdminLoginModal = lazyWithRetry(() => import('./components/admin/AdminLoginModal'));
+const SubscribeModal = lazyWithRetry(() =>
+  import('./components/SubscribeModal').then(m => ({ default: m.SubscribeModal }))
+);
+const CategoryHubPage = lazyWithRetry(() =>
+  import('./components/CategoryHubPage').then(m => ({ default: m.CategoryHubPage }))
+);
+const NotFoundPage = lazyWithRetry(() =>
+  import('./components/NotFoundPage').then(m => ({ default: m.NotFoundPage }))
+);
+const AboutPage = lazyWithRetry(() =>
+  import('./components/AboutPage').then(m => ({ default: m.AboutPage }))
+);
+const EditorialPolicyPage = lazyWithRetry(() =>
+  import('./components/EditorialPolicyPage').then(m => ({ default: m.EditorialPolicyPage }))
+);
+const CorrectionsPolicyPage = lazyWithRetry(() =>
+  import('./components/CorrectionsPolicyPage').then(m => ({ default: m.CorrectionsPolicyPage }))
+);
+const ContactPage = lazyWithRetry(() =>
+  import('./components/ContactPage').then(m => ({ default: m.ContactPage }))
+);
+const TermsPage = lazyWithRetry(() =>
+  import('./components/TermsPage').then(m => ({ default: m.TermsPage }))
+);
+const PrivacyPage = lazyWithRetry(() =>
+  import('./components/PrivacyPage').then(m => ({ default: m.PrivacyPage }))
+);
+const ProductsView = lazyWithRetry(() =>
+  import('./components/ProductsView').then(m => ({ default: m.ProductsView }))
+);
+const ProductDetailView = lazyWithRetry(() =>
+  import('./components/ProductDetailView').then(m => ({ default: m.ProductDetailView }))
+);
+const CheckoutView = lazyWithRetry(() =>
+  import('./components/CheckoutView').then(m => ({ default: m.CheckoutView }))
+);
+const AuthorProfilePage = lazyWithRetry(() =>
+  import('./components/AuthorProfilePage').then(m => ({ default: m.AuthorProfilePage }))
+);
 
 const HOME_PAGE_SIZE = 6;
 const appVisitTracker = createVisitTracker();
@@ -151,9 +177,30 @@ export default function App() {
   const [isSubscribeOpen, setIsSubscribeOpen] = useState<boolean>(false);
 
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
-  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [shouldLoadAuth, setShouldLoadAuth] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return (
+        window.location.pathname.startsWith('/admin') ||
+        Boolean(localStorage.getItem('cp_admin_auth'))
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(() => shouldLoadAuth);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
   const [initialArticlesSettled, setInitialArticlesSettled] = useState<boolean>(false);
+  const [initialArticlesFetchSucceeded, setInitialArticlesFetchSucceeded] = useState<boolean>(false);
+  const initialHeadAllowedIndexRef = useRef<boolean>(
+    typeof document !== 'undefined' &&
+      !/\b(?:noindex|none)\b/i.test(
+        document.querySelector('meta[name="robots"]')?.getAttribute('content') || ''
+      ) &&
+      /\bindex\b/i.test(
+        document.querySelector('meta[name="robots"]')?.getAttribute('content') || ''
+      )
+  );
 
   // Strictly enforce published status & schedule release timestamp on all public views
   const publishedArticles = useMemo(() => {
@@ -244,22 +291,23 @@ export default function App() {
     }
   };
 
-  // Immediate initial Firestore sync so cold-load article visits resolve fast without missing counts
+  // Background Firestore article sync (zero 403 probes; deferred after paint when embedded/cached catalog already renders the route)
   useEffect(() => {
     let isMounted = true;
+    let idleHandle: number | null = null;
+    let timerHandle: ReturnType<typeof setTimeout> | null = null;
     appArticleViewSync.beginInitialFetch();
 
-    (async () => {
+    const runSync = async () => {
       try {
-        const { testFirestoreConnection, FirebaseSyncService } = await import('./services/firebase-sync');
-        await testFirestoreConnection();
-
-        const [freshArticles, freshAdSlots] = await Promise.all([
-          FirebaseSyncService.fetchArticlesOnce(),
-          FirebaseSyncService.fetchAdSlotsOnce()
-        ]);
+        const { FirebaseSyncService } = await import('./services/firebase-sync');
+        const freshArticles = await FirebaseSyncService.fetchArticlesOnce();
 
         if (!isMounted) return;
+
+        if (freshArticles !== null) {
+          setInitialArticlesFetchSucceeded(true);
+        }
 
         if (freshArticles && freshArticles.length > 0) {
           const immediateRefreshIds = appArticleViewSync.completeInitialFetch(freshArticles);
@@ -272,10 +320,6 @@ export default function App() {
             void syncAuthoritativeArticleViews(articleId);
           });
         }
-        if (freshAdSlots && freshAdSlots.length > 0) {
-          setAdSlots(freshAdSlots);
-          StorageService.saveAdSlots(freshAdSlots);
-        }
       } catch {
         // Resilient offline/static fallback already hydrated from local catalog
       } finally {
@@ -283,21 +327,74 @@ export default function App() {
           setInitialArticlesSettled(true);
         }
       }
-    })();
+    };
+
+    const hasHydratedForRoute =
+      publishedArticles.length > 0 &&
+      (route.routeType !== 'article' || activeArticle !== null);
+
+    if (hasHydratedForRoute && typeof window !== 'undefined') {
+      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void });
+      if (typeof ric.requestIdleCallback === 'function') {
+        idleHandle = ric.requestIdleCallback(() => {
+          void runSync();
+        }, { timeout: 1200 });
+      } else {
+        timerHandle = setTimeout(() => {
+          void runSync();
+        }, 800);
+      }
+    } else {
+      void runSync();
+    }
 
     return () => {
       isMounted = false;
+      if (idleHandle !== null && typeof window !== 'undefined') {
+        const ric = (window as Window & { cancelIdleCallback?: (id: number) => void });
+        ric.cancelIdleCallback?.(idleHandle);
+      }
+      if (timerHandle !== null) {
+        clearTimeout(timerHandle);
+      }
     };
   }, []);
 
-  // Real-time Firebase Authentication listener
+  // Activate Firebase Authentication subscriber strictly for admin route, login modal, or returning admin session
   useEffect(() => {
-    const unsubscribe = subscribeAdminAuth((user, loading) => {
-      setAdminUser(user);
-      setIsAuthLoading(loading);
-    });
-    return () => unsubscribe();
-  }, []);
+    if (route.routeType === 'admin' || isLoginModalOpen) {
+      setShouldLoadAuth(true);
+    }
+  }, [route.routeType, isLoginModalOpen]);
+
+  useEffect(() => {
+    if (!shouldLoadAuth) {
+      setIsAuthLoading(false);
+      return;
+    }
+
+    let isActive = true;
+    let unsubscribe: (() => void) | null = null;
+    setIsAuthLoading(true);
+
+    import('./services/auth-service')
+      .then(({ subscribeAdminAuth }) => {
+        if (!isActive) return;
+        unsubscribe = subscribeAdminAuth((user, loading) => {
+          if (!isActive) return;
+          setAdminUser(user);
+          setIsAuthLoading(loading);
+        });
+      })
+      .catch(() => {
+        if (isActive) setIsAuthLoading(false);
+      });
+
+    return () => {
+      isActive = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [shouldLoadAuth]);
 
   // Real-time synchronization strictly inside Admin Studio
   useEffect(() => {
@@ -366,6 +463,13 @@ export default function App() {
 
   const isAwaitingColdArticleResolution =
     route.routeType === 'article' && !activeArticle && !initialArticlesSettled;
+  const isAwaitingColdCatalogResolution =
+    !initialArticlesSettled &&
+    publishedArticles.length === 0 &&
+    (route.routeType === 'home' ||
+      route.routeType === 'category' ||
+      route.routeType === 'author' ||
+      route.routeType === 'article');
 
   // Unmatched article or unknown route resolves safely to 404 metadata (only after initial catalog check settles)
   const effectiveRoute = useMemo(() => {
@@ -390,15 +494,21 @@ export default function App() {
     ).length;
   }, [activeAuthor, publishedArticles]);
 
-  // Unified route <head> SEO update (safe to re-run whenever metadata or counts update)
+  // Unified route <head> SEO update (never downgrade static indexability while awaiting or on failed cold Firestore fetch)
   useEffect(() => {
-    if (isAwaitingColdArticleResolution) return;
+    if (isAwaitingColdArticleResolution || isAwaitingColdCatalogResolution) return;
+    const preserveHomeIndex =
+      effectiveRoute.routeType === 'home' &&
+      publishedArticles.length === 0 &&
+      !initialArticlesFetchSucceeded &&
+      initialHeadAllowedIndexRef.current;
+
     updateRouteSEO(effectiveRoute, {
       article: activeArticle,
       author: activeAuthor,
       totalPages:
         effectiveRoute.routeType === 'category' ? totalCategoryPages : totalHomePages,
-      homeArticleCount: publishedArticles.length,
+      homeArticleCount: preserveHomeIndex ? 1 : publishedArticles.length,
       categoryArticleCount: activeCategoryArticles.length,
       authorArticleCount: activeAuthorArticleCount
     });
@@ -411,7 +521,9 @@ export default function App() {
     publishedArticles.length,
     activeCategoryArticles.length,
     activeAuthorArticleCount,
-    isAwaitingColdArticleResolution
+    isAwaitingColdArticleResolution,
+    isAwaitingColdCatalogResolution,
+    initialArticlesFetchSucceeded
   ]);
 
   // Deterministic single-count visit tracking (isolated from SEO/bookmark/re-render updates)
@@ -436,7 +548,9 @@ export default function App() {
       );
     }
 
-    const recordPromise = StorageService.recordPageView(visitedArticleId);
+    const recordPromise = StorageService.recordPageView(visitedArticleId, {
+      deferRemote: (route.visitSeq ?? 1) === 1 && !isAwaitingColdArticleResolution
+    });
     setAnalytics(StorageService.getAnalytics());
     trackRoutePageView(effectiveRoute.pathname);
 
@@ -481,11 +595,13 @@ export default function App() {
     if (adminUser) {
       navigate('/admin');
     } else {
+      setShouldLoadAuth(true);
       setIsLoginModalOpen(true);
     }
   };
 
   const handleAdminLogout = async () => {
+    const { logoutAdmin } = await import('./services/auth-service');
     await logoutAdmin();
     setAdminUser(null);
     navigate('/');
@@ -606,7 +722,9 @@ export default function App() {
               <p className="text-xs font-mono text-stone-500">Loading dispatch...</p>
             </div>
           ) : effectiveRoute.routeType === 'not-found' ? (
-            <NotFoundPage onOpenSearch={() => setIsSearchOpen(true)} />
+            <Suspense fallback={null}>
+              <NotFoundPage onOpenSearch={() => setIsSearchOpen(true)} />
+            </Suspense>
           ) : activeArticle ? (
             <ArticleView
               article={activeArticle}
@@ -617,44 +735,66 @@ export default function App() {
               onToggleBookmark={handleToggleBookmark}
             />
           ) : activeCategoryHub ? (
-            <CategoryHubPage
-              hub={activeCategoryHub}
-              articles={activeCategoryArticles}
-              currentPage={route.page || 1}
-              pageSize={HOME_PAGE_SIZE}
-              onSelectArticle={handleSelectArticle}
-              onToggleBookmark={handleToggleBookmark}
-            />
+            <Suspense fallback={<div className="max-w-7xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading desk...</div>}>
+              <CategoryHubPage
+                hub={activeCategoryHub}
+                articles={activeCategoryArticles}
+                currentPage={route.page || 1}
+                pageSize={HOME_PAGE_SIZE}
+                onSelectArticle={handleSelectArticle}
+                onToggleBookmark={handleToggleBookmark}
+              />
+            </Suspense>
           ) : route.routeType === 'about' ? (
-            <AboutPage onBackToHome={() => navigate('/')} onSelectCategory={handleSelectCategory} />
+            <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
+              <AboutPage onBackToHome={() => navigate('/')} onSelectCategory={handleSelectCategory} />
+            </Suspense>
           ) : route.routeType === 'editorial-policy' ? (
-            <EditorialPolicyPage onBackToHome={() => navigate('/')} />
+            <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
+              <EditorialPolicyPage onBackToHome={() => navigate('/')} />
+            </Suspense>
           ) : route.routeType === 'corrections-policy' ? (
-            <CorrectionsPolicyPage onBackToHome={() => navigate('/')} />
+            <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
+              <CorrectionsPolicyPage onBackToHome={() => navigate('/')} />
+            </Suspense>
           ) : route.routeType === 'contact' ? (
-            <ContactPage onBackToHome={() => navigate('/')} />
+            <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
+              <ContactPage onBackToHome={() => navigate('/')} />
+            </Suspense>
           ) : route.routeType === 'terms' ? (
-            <TermsPage onBackToHome={() => navigate('/')} />
+            <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
+              <TermsPage onBackToHome={() => navigate('/')} />
+            </Suspense>
           ) : route.routeType === 'privacy' ? (
-            <PrivacyPage onBackToHome={() => navigate('/')} />
+            <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
+              <PrivacyPage onBackToHome={() => navigate('/')} />
+            </Suspense>
           ) : isProductsCatalogView ? (
-            <ProductsView onSelectProduct={handleSelectProduct} onInitiateCheckout={handleInitiateCheckout} />
+            <Suspense fallback={<div className="max-w-6xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading catalog...</div>}>
+              <ProductsView onSelectProduct={handleSelectProduct} onInitiateCheckout={handleInitiateCheckout} />
+            </Suspense>
           ) : isProductDetailView && activeProduct ? (
-            <ProductDetailView
-              product={activeProduct}
-              onInitiateCheckout={handleInitiateCheckout}
-              onBack={() => navigate('/products')}
-            />
+            <Suspense fallback={<div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading monograph...</div>}>
+              <ProductDetailView
+                product={activeProduct}
+                onInitiateCheckout={handleInitiateCheckout}
+                onBack={() => navigate('/products')}
+              />
+            </Suspense>
           ) : isCheckoutView ? (
-            <CheckoutView initialStep={checkoutStep} selectedProductSlug={route.queryParams.product} />
+            <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading checkout...</div>}>
+              <CheckoutView initialStep={checkoutStep} selectedProductSlug={route.queryParams.product} />
+            </Suspense>
           ) : route.routeType === 'author' && activeAuthor ? (
-            <AuthorProfilePage
-              author={activeAuthor}
-              articles={publishedArticles}
-              onSelectArticle={handleSelectArticle}
-              onToggleBookmark={handleToggleBookmark}
-              onGoHome={() => navigate('/')}
-            />
+            <Suspense fallback={<div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading author profile...</div>}>
+              <AuthorProfilePage
+                author={activeAuthor}
+                articles={publishedArticles}
+                onSelectArticle={handleSelectArticle}
+                onToggleBookmark={handleToggleBookmark}
+                onGoHome={() => navigate('/')}
+              />
+            </Suspense>
           ) : isBookmarksView ? (
             <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
               <header className="border-b border-stone-200 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">

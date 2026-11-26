@@ -71,14 +71,15 @@ ErrorDocument 404 /404.html
 
   <FilesMatch "\.(json|xml|txt)$">
     Header set Access-Control-Allow-Origin "*"
+    Header set Cache-Control "max-age=3600, public"
   </FilesMatch>
 
   <FilesMatch "\.(html|htm)$">
-    Header set Cache-Control "max-age=0, must-revalidate"
+    Header set Cache-Control "max-age=3600, public, must-revalidate"
   </FilesMatch>
 
   <FilesMatch "\.(js|css|avif|webp|png|jpg|jpeg|gif|svg|ico|woff|woff2)$">
-    Header set Cache-Control "max-age=31536000, public, immutable"
+    Header set Cache-Control "max-age=3600, public"
   </FilesMatch>
 
   # Placed AFTER generic .js rule so Apache preserves no-cache headers on service worker & manifest files

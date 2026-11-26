@@ -1,12 +1,3 @@
-import {
-  doc,
-  getDocFromServer,
-  setDoc,
-  deleteDoc,
-  updateDoc,
-  increment,
-  deleteField
-} from 'firebase/firestore';
 import { getFirebaseAuth, getFirebaseDB } from './firebase-config';
 import { Article, PublicAdSlot, AdMetrics, AdSlotConfig } from '../types/blog';
 import { handleFirestoreError } from './firebase-sync';
@@ -29,7 +20,10 @@ export const FirebaseAdminService = {
       if (!auth?.currentUser || !auth.currentUser.emailVerified) {
         return { status: 'error', editorialNotes: '' };
       }
-      const db = await getFirebaseDB();
+      const [db, { doc, getDocFromServer }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       const snap = await getDocFromServer(doc(db, 'articlePrivate', articleId));
       if (!snap.exists()) {
         return { status: 'missing', editorialNotes: '' };
@@ -100,7 +94,10 @@ export const FirebaseAdminService = {
       }
     }
     try {
-      const db = await getFirebaseDB();
+      const [db, { doc, setDoc, deleteDoc, deleteField }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       const { editorialNotes, views: rawViews, ...publicFields } = normalizedInput;
       const approvalCleared =
         !normalizedInput.approval &&
@@ -152,7 +149,10 @@ export const FirebaseAdminService = {
 
   async deleteArticle(articleId: string): Promise<void> {
     try {
-      const db = await getFirebaseDB();
+      const [db, { doc, deleteDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       await deleteDoc(doc(db, 'articles', articleId));
       await deleteDoc(doc(db, 'articlePrivate', articleId)).catch(privErr => {
         handleFirestoreError(privErr, 'DELETE', `articlePrivate/${articleId}`);
@@ -174,7 +174,10 @@ export const FirebaseAdminService = {
 
   async recordTelemetryPageView(articleId?: string): Promise<void> {
     try {
-      const db = await getFirebaseDB();
+      const [db, { doc, setDoc, updateDoc, increment }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
 
       if (articleId) {
         const artRef = doc(db, 'articles', articleId);
@@ -210,7 +213,10 @@ export const FirebaseAdminService = {
 
   async resetAllTelemetry(articleIds: string[]): Promise<void> {
     try {
-      const db = await getFirebaseDB();
+      const [db, { doc, setDoc, updateDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       // Reset main analytics doc
       const telemetryRef = doc(db, 'analytics', 'live_telemetry');
       await setDoc(telemetryRef, {
@@ -235,7 +241,10 @@ export const FirebaseAdminService = {
    */
   async savePublicAdSlot(slot: PublicAdSlot): Promise<void> {
     try {
-      const db = await getFirebaseDB();
+      const [db, { doc, setDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       const publicConfig = toPublicAdSlot(slot);
       await setDoc(doc(db, 'adSlots', slot.id), publicConfig, { merge: true });
     } catch (e) {
@@ -249,7 +258,10 @@ export const FirebaseAdminService = {
    */
   async saveAdMetrics(metrics: AdMetrics): Promise<void> {
     try {
-      const db = await getFirebaseDB();
+      const [db, { doc, setDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       const hasImpressions = typeof metrics.impressions === 'number';
       const hasClicks = typeof metrics.clicks === 'number';
       const hasRevenue = typeof metrics.revenue === 'number';

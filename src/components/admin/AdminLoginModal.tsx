@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import { getFirebaseAuth } from '../../services/firebase-config';
 import { verifyAdminStatus } from '../../services/auth-service';
-import { signInWithPopup, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 
 interface AdminLoginModalProps {
   isOpen: boolean;
@@ -40,7 +39,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setLoading(true);
 
     try {
-      const { auth } = await getFirebaseAuth();
+      const [{ auth }, { signInWithEmailAndPassword, signOut }] = await Promise.all([
+        getFirebaseAuth(),
+        import('firebase/auth')
+      ]);
       const userCred = await signInWithEmailAndPassword(auth, email.trim(), password);
 
       if (!userCred.user.emailVerified) {
@@ -80,7 +82,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setLoading(true);
 
     try {
-      const { auth, googleProvider } = await getFirebaseAuth();
+      const [{ auth, googleProvider }, { signInWithPopup, signOut }] = await Promise.all([
+        getFirebaseAuth(),
+        import('firebase/auth')
+      ]);
       const res = await signInWithPopup(auth, googleProvider);
 
       if (!res.user) {

@@ -325,20 +325,21 @@ ${text}`;
   } else {
     app.use(express.static(path.resolve(__dirname, "dist"), {
       dotfiles: "allow",
-      maxAge: "1y",
-      // Default for hashed assets
-      setHeaders: (res, path2) => {
-        if (path2.endsWith(".html") || path2.endsWith("registerSW.js") || path2.endsWith("sw.js")) {
-          res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
-        } else if (path2.includes("/assets/")) {
-          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      maxAge: 3600 * 1e3,
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith("registerSW.js") || filePath.endsWith("sw.js") || filePath.endsWith("manifest.webmanifest")) {
+          res.setHeader("Cache-Control", "public, max-age=0, no-cache, no-store, must-revalidate");
+        } else if (filePath.endsWith(".html")) {
+          res.setHeader("Cache-Control", "public, max-age=3600, must-revalidate");
+        } else {
+          res.setHeader("Cache-Control", "public, max-age=3600");
         }
       }
     }));
     app.get("*", (req, res) => {
       res.sendFile(path.resolve(__dirname, "dist", "index.html"), {
         headers: {
-          "Cache-Control": "public, max-age=0, must-revalidate"
+          "Cache-Control": "public, max-age=3600, must-revalidate"
         }
       });
     });

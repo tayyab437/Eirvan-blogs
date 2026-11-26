@@ -1,13 +1,3 @@
-import {
-  doc,
-  getDoc,
-  getDocFromServer,
-  collection,
-  getDocs,
-  query,
-  where,
-  onSnapshot,
-} from 'firebase/firestore';
 import { getFirebaseDB } from './firebase-config';
 import { Article, PublicAdSlot, AdMetrics, VisitorAnalytics } from '../types/blog';
 import { PUBLIC_SEED_ARTICLES, DEFAULT_AD_SLOTS } from '../data/publicCatalog';
@@ -25,7 +15,8 @@ export function handleFirestoreError(error: unknown, operationType: string, path
     errMsg.includes('ERR_TIMED_OUT') ||
     errMsg.includes('unavailable') ||
     errMsg.includes('deadline-exceeded') ||
-    errMsg.includes('permission-denied')
+    errMsg.includes('permission-denied') ||
+    errMsg.includes('Failed to fetch')
   ) {
     return;
   }
@@ -37,12 +28,14 @@ export function handleFirestoreError(error: unknown, operationType: string, path
  */
 export async function testFirestoreConnection(): Promise<boolean> {
   try {
-    const db = await getFirebaseDB();
+    const [db, { doc, getDocFromServer }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firebase client appears offline, operating in cached mode.');
       return false;
     }
     return true;
@@ -56,7 +49,10 @@ export const FirebaseSyncService = {
    */
   async fetchArticlesOnce(): Promise<Article[] | null> {
     try {
-      const db = await getFirebaseDB();
+      const [db, { collection, getDocs, query, where }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       const snapshot = await getDocs(
         query(collection(db, 'articles'), where('status', '==', 'published'))
       );
@@ -87,7 +83,10 @@ export const FirebaseSyncService = {
   async fetchArticleByIdOnce(articleId: string): Promise<Article | null> {
     if (!articleId) return null;
     try {
-      const db = await getFirebaseDB();
+      const [db, { doc, getDocFromServer }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       const snap = await getDocFromServer(doc(db, 'articles', articleId));
       if (!snap.exists()) return null;
       const data = snap.data() as Article;
@@ -103,7 +102,10 @@ export const FirebaseSyncService = {
    * Real-time subscription for authenticated Admin Studio sessions only
    */
   async subscribeArticles(onUpdate: (articles: Article[]) => void): Promise<() => void> {
-    const db = await getFirebaseDB();
+    const [db, { collection, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
     const articlesCol = collection(db, 'articles');
     return onSnapshot(
       articlesCol,
@@ -131,7 +133,10 @@ export const FirebaseSyncService = {
 
   async fetchAdSlotsOnce(): Promise<PublicAdSlot[] | null> {
     try {
-      const db = await getFirebaseDB();
+      const [db, { doc, getDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       const results = await Promise.allSettled(
         DEFAULT_AD_SLOTS.map(def => getDoc(doc(db, 'adSlots', def.id)))
       );
@@ -162,7 +167,10 @@ export const FirebaseSyncService = {
   },
 
   async subscribeAdSlots(onUpdate: (slots: PublicAdSlot[]) => void): Promise<() => void> {
-    const db = await getFirebaseDB();
+    const [db, { collection, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
     const adSlotsCol = collection(db, 'adSlots');
     return onSnapshot(
       adSlotsCol,
@@ -200,7 +208,10 @@ export const FirebaseSyncService = {
     errorMessage?: string;
   }> {
     try {
-      const db = await getFirebaseDB();
+      const [db, { collection, getDocs }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
       const snapshot = await getDocs(collection(db, 'adMetrics'));
       const metricsMap: Record<string, AdMetrics> = {};
       snapshot.forEach(docSnap => {
@@ -254,7 +265,10 @@ export const FirebaseSyncService = {
     onUpdate: (metrics: Record<string, AdMetrics>) => void,
     onStatusChange?: (status: 'ready' | 'permission-denied' | 'unavailable', errorMessage?: string) => void
   ): Promise<() => void> {
-    const db = await getFirebaseDB();
+    const [db, { collection, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
     const adMetricsCol = collection(db, 'adMetrics');
     return onSnapshot(
       adMetricsCol,
@@ -303,7 +317,10 @@ export const FirebaseSyncService = {
   },
 
   async subscribeAnalytics(onUpdate: (analytics: VisitorAnalytics) => void): Promise<() => void> {
-    const db = await getFirebaseDB();
+    const [db, { doc, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
     const docRef = doc(db, 'analytics', 'live_telemetry');
     return onSnapshot(
       docRef,

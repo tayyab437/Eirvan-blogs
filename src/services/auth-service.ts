@@ -1,6 +1,5 @@
 import { getFirebaseAuth, getFirebaseDB } from './firebase-config';
-import { onAuthStateChanged, signOut, User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import type { User } from 'firebase/auth';
 
 export interface AdminUser {
   uid: string;
@@ -89,7 +88,10 @@ export async function verifyAdminStatus(user: User | null): Promise<AdminUser | 
 
   // 3. Database whitelist lookup in /admins/{uid}
   try {
-    const db = await getFirebaseDB();
+    const [db, { doc, getDoc }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
     const adminDoc = await getDoc(doc(db, 'admins', user.uid));
     if (adminDoc.exists()) {
       const data = adminDoc.data();
@@ -123,40 +125,41 @@ export function subscribeAdminAuth(
   let isMounted = true;
   let unsubscribeAuth: (() => void) | null = null;
 
-  getFirebaseAuth().then(({ auth }) => {
-    if (!isMounted) return;
-
-    unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+  Promise.all([getFirebaseAuth(), import('firebase/auth')])
+    .then(([{ auth }, { onAuthStateChanged }]) => {
       if (!isMounted) return;
 
-      if (!firebaseUser) {
-        localStorage.removeItem('cp_admin_auth');
-        onStateChange(null, false);
-        return;
-      }
+      unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+        if (!isMounted) return;
 
-      const adminUser = await verifyAdminStatus(firebaseUser);
-      if (!isMounted) return;
+        if (!firebaseUser) {
+          localStorage.removeItem('cp_admin_auth');
+          onStateChange(null, false);
+          return;
+        }
 
-      if (adminUser) {
-        // Cache basic profile for UI hints only; never as proof of authorization
-        localStorage.setItem('cp_admin_auth', JSON.stringify({
-          email: adminUser.email,
-          uid: adminUser.uid,
-          role: adminUser.role,
-          isSuperAdmin: Boolean(adminUser.isSuperAdmin)
-        }));
-        onStateChange(adminUser, false);
-      } else {
-        // Authenticated as regular non-admin user; deny admin privileges
-        localStorage.removeItem('cp_admin_auth');
-        onStateChange(null, false);
-      }
+        const adminUser = await verifyAdminStatus(firebaseUser);
+        if (!isMounted) return;
+
+        if (adminUser) {
+          // Cache basic profile for UI hints only; never as proof of authorization
+          localStorage.setItem('cp_admin_auth', JSON.stringify({
+            email: adminUser.email,
+            uid: adminUser.uid,
+            role: adminUser.role,
+            isSuperAdmin: Boolean(adminUser.isSuperAdmin)
+          }));
+          onStateChange(adminUser, false);
+        } else {
+          // Authenticated as regular non-admin user; deny admin privileges
+          localStorage.removeItem('cp_admin_auth');
+          onStateChange(null, false);
+        }
+      });
+    })
+    .catch(() => {
+      if (isMounted) onStateChange(null, false);
     });
-  }).catch((err) => {
-    console.warn('Failed to initialize Firebase Auth subscriber:', err);
-    if (isMounted) onStateChange(null, false);
-  });
 
   return () => {
     isMounted = false;
@@ -170,9 +173,12 @@ export function subscribeAdminAuth(
 export async function logoutAdmin(): Promise<void> {
   localStorage.removeItem('cp_admin_auth');
   try {
-    const { auth } = await getFirebaseAuth();
+    const [{ auth }, { signOut }] = await Promise.all([
+      getFirebaseAuth(),
+      import('firebase/auth')
+    ]);
     await signOut(auth);
-  } catch (err) {
-    console.warn('Logout signOut error:', err);
+  } catch {
+    // Session cleared locally
   }
 }

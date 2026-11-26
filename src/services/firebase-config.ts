@@ -1,4 +1,4 @@
-import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import type { FirebaseApp } from 'firebase/app';
 import type { Firestore } from 'firebase/firestore';
 import type { Auth, GoogleAuthProvider } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -8,8 +8,9 @@ let _db: Firestore | null = null;
 let _auth: Auth | null = null;
 let _googleProvider: GoogleAuthProvider | null = null;
 
-export function getFirebaseApp(): FirebaseApp {
+export async function getFirebaseApp(): Promise<FirebaseApp> {
   if (!_app) {
+    const { initializeApp, getApps, getApp } = await import('firebase/app');
     _app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
   }
   return _app;
@@ -17,10 +18,12 @@ export function getFirebaseApp(): FirebaseApp {
 
 export async function getFirebaseDB(): Promise<Firestore> {
   if (!_db) {
-    const { initializeFirestore } = await import('firebase/firestore');
-    // Using initializeFirestore with auto-detect long polling to prevent persistent WebChannel timeouts (ERR_TIMED_OUT)
-    // in restricted network environments like iframes.
-    _db = initializeFirestore(getFirebaseApp(), {
+    const [app, { initializeFirestore }] = await Promise.all([
+      getFirebaseApp(),
+      import('firebase/firestore')
+    ]);
+    // Auto-detect long polling prevents WebChannel hangs inside constrained frames/proxies
+    _db = initializeFirestore(app, {
       experimentalAutoDetectLongPolling: true,
     }, firebaseConfig.firestoreDatabaseId);
   }
@@ -29,8 +32,11 @@ export async function getFirebaseDB(): Promise<Firestore> {
 
 export async function getFirebaseAuth(): Promise<{ auth: Auth; googleProvider: GoogleAuthProvider }> {
   if (!_auth || !_googleProvider) {
-    const { getAuth, GoogleAuthProvider } = await import('firebase/auth');
-    _auth = getAuth(getFirebaseApp());
+    const [app, { getAuth, GoogleAuthProvider }] = await Promise.all([
+      getFirebaseApp(),
+      import('firebase/auth')
+    ]);
+    _auth = getAuth(app);
     _googleProvider = new GoogleAuthProvider();
   }
   return { auth: _auth, googleProvider: _googleProvider };

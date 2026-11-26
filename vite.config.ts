@@ -56,7 +56,7 @@ export default defineConfig(() => {
                 cacheName: 'google-fonts-cache',
                 expiration: {
                   maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365
+                  maxAgeSeconds: 60 * 60
                 },
                 cacheableResponse: {
                   statuses: [0, 200]
@@ -70,7 +70,7 @@ export default defineConfig(() => {
                 cacheName: 'gstatic-fonts-cache',
                 expiration: {
                   maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365
+                  maxAgeSeconds: 60 * 60
                 },
                 cacheableResponse: {
                   statuses: [0, 200]
@@ -84,7 +84,7 @@ export default defineConfig(() => {
                 cacheName: 'eirvan-local-images',
                 expiration: {
                   maxEntries: 80,
-                  maxAgeSeconds: 60 * 60 * 24 * 30
+                  maxAgeSeconds: 60 * 60
                 }
               }
             }
@@ -114,8 +114,20 @@ export default defineConfig(() => {
         output: {
           manualChunks(id) {
             if (id.includes('node_modules')) {
+              if (id.includes('@firebase/auth') || id.includes('firebase/auth')) {
+                return 'firebase-auth';
+              }
+              if (id.includes('@firebase/firestore') || id.includes('firebase/firestore')) {
+                return 'firebase-firestore';
+              }
+              if (id.includes('firebase') || id.includes('@firebase')) {
+                return 'firebase-app';
+              }
               if (id.includes('lucide-react')) {
                 return 'icons-vendor';
+              }
+              if (id.includes('dompurify')) {
+                return 'sanitize-vendor';
               }
               if (id.includes('react') || id.includes('react-dom')) {
                 return 'react-core';
@@ -124,7 +136,7 @@ export default defineConfig(() => {
           }
         }
       },
-      chunkSizeWarningLimit: 1000
+      chunkSizeWarningLimit: 600
     },
     server: {
       hmr: false,
