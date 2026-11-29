@@ -19,7 +19,7 @@ const SANITIZE_CONFIG: Config = {
     // Links
     'a',
     // Media & Figures
-    'picture', 'source', 'figure', 'figcaption', 'img',
+    'picture', 'source', 'figure', 'figcaption', 'img', 'video',
     // Tables
     'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption', 'colgroup', 'col',
     // Interactive disclosures
@@ -32,7 +32,7 @@ const SANITIZE_CONFIG: Config = {
     'title',        // Tooltips & accessible descriptions
     'target',       // Target window
     'rel',          // Link relationships (rel="noopener noreferrer")
-    'src',          // Image sources
+    'src',          // Image/video sources
     'alt',          // Image accessibility text
     'width',        // Dimensions
     'height',       // Dimensions
@@ -42,6 +42,12 @@ const SANITIZE_CONFIG: Config = {
     'sizes',        // Responsive sizing
     'type',         // Source MIME type
     'media',        // Source media query
+    'controls',     // Video controls
+    'preload',      // Video preload hint
+    'poster',       // Video poster image
+    'playsinline',  // Mobile inline video playback
+    'muted',        // Video muted option
+    'loop',         // Video loop option
     'colspan',      // Table cell span
     'rowspan',      // Table cell span
     'scope',        // Table header scope

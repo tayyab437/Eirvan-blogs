@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { getCategoryHubBySlug, getCategoryHubByName, LEGACY_CATEGORY_ALIASES } from '../data/categories';
+import { CATEGORY_HUBS, getCategoryHubBySlug, getCategoryHubByName, LEGACY_CATEGORY_ALIASES } from '../data/categories';
 
 export interface RouteState {
   path: string;
@@ -64,6 +64,11 @@ export function getCategoryPath(category: string, page = 1): string {
 
 export function categoryToSlug(category: string): string {
   if (!category || category.toLowerCase() === 'all') return 'all';
+  const clean = category.trim().toLowerCase();
+  const active = CATEGORY_HUBS.find(
+    c => c.name.toLowerCase() === clean || c.slug.toLowerCase() === clean
+  );
+  if (active) return active.slug;
   if (REVERSE_CATEGORY_MAP[category]) return REVERSE_CATEGORY_MAP[category];
   return getCategoryHubByName(category).slug;
 }

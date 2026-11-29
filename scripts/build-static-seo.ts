@@ -1,10 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Article } from '../src/types/blog';
+import { Article, CategoryHubConfig } from '../src/types/blog';
+import { AuthorProfile } from '../src/types/author';
 import { SEED_ARTICLES } from '../src/data/seedArticles';
-import { AUTHORS, EDITORIAL_DESK_PROFILE, getAuthorByName } from '../src/data/authors';
-import { CATEGORY_HUBS, getCategoryHubByName } from '../src/data/categories';
+import {
+  AUTHORS,
+  DEFAULT_AUTHORS,
+  EDITORIAL_DESK_PROFILE,
+  getAuthorByName,
+  sanitizeAuthorProfile,
+  setActiveAuthors
+} from '../src/data/authors';
+import {
+  CATEGORY_HUBS,
+  DEFAULT_CATEGORY_HUBS,
+  getCategoryHubByName,
+  sanitizeCategoryHub,
+  setActiveCategoryHubs
+} from '../src/data/categories';
 import { getArticlePath, getCategoryPath, RouteState } from '../src/utils/router';
 import {
   SITE_URL,
@@ -282,6 +296,214 @@ async function loadArticlesForBuild(): Promise<{
     }
     const msg = err instanceof Error ? err.message : String(err);
     return buildReportFallback(msg);
+  }
+}
+
+async function fetchCategoriesViaRunQuery(
+  projectId: string,
+  dbId: string,
+  apiKey: string
+): Promise<{ docs: Record<string, any>[]; status: number }> {
+  const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetchJsonWithTimeout(runQueryUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'categories' }],
+        limit: 200
+      }
+    })
+  });
+  if (!res.ok) {
+    return { docs: [], status: res.status };
+  }
+  const rows = (await res.json()) as Array<{ document?: Record<string, any> }>;
+  const docs = Array.isArray(rows)
+    ? rows.map(r => r.document).filter((d): d is Record<string, any> => Boolean(d))
+    : [];
+  return { docs, status: res.status };
+}
+
+async function loadCategoriesForBuild(): Promise<{
+  categories: CategoryHubConfig[];
+  source: string;
+}> {
+  const configPath = path.join(ROOT_DIR, 'firebase-applet-config.json');
+  if (!fs.existsSync(configPath)) {
+    return { categories: DEFAULT_CATEGORY_HUBS, source: 'default_category_hubs' };
+  }
+  try {
+    const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8')) as FirebaseClientConfig;
+    if (!cfg.projectId || !cfg.apiKey) {
+      return { categories: DEFAULT_CATEGORY_HUBS, source: 'default_category_hubs' };
+    }
+    const dbId = cfg.firestoreDatabaseId || '(default)';
+    const baseListUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(dbId)}/documents/categories?key=${encodeURIComponent(cfg.apiKey)}&pageSize=100`;
+
+    const allDocs: Record<string, any>[] = [];
+    let pageToken: string | undefined;
+    let listErrorStatus: number | null = null;
+    let transportSource = 'firestore_rest_categories';
+
+    do {
+      const pagedUrl = pageToken ? `${baseListUrl}&pageToken=${encodeURIComponent(pageToken)}` : baseListUrl;
+      const res = await fetchJsonWithTimeout(pagedUrl);
+      if (!res.ok) {
+        listErrorStatus = res.status;
+        break;
+      }
+      const data = (await res.json()) as { documents?: Record<string, any>[]; nextPageToken?: string };
+      if (Array.isArray(data.documents)) {
+        allDocs.push(...data.documents);
+      }
+      pageToken = data.nextPageToken;
+    } while (pageToken);
+
+    if (listErrorStatus !== null && allDocs.length === 0) {
+      const rq = await fetchCategoriesViaRunQuery(cfg.projectId, dbId, cfg.apiKey);
+      if (rq.status >= 200 && rq.status < 300) {
+        allDocs.push(...rq.docs);
+        transportSource = 'firestore_rest_runQuery(categories)';
+      } else {
+        return {
+          categories: DEFAULT_CATEGORY_HUBS,
+          source: `default_category_hubs (LIST HTTP ${listErrorStatus}, :runQuery HTTP ${rq.status})`
+        };
+      }
+    }
+
+    const parsed: CategoryHubConfig[] = [];
+    allDocs.forEach((doc, idx) => {
+      const fields = doc.fields || {};
+      const obj: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(fields)) {
+        obj[k] = decodeFirestoreValue(v as Record<string, any>);
+      }
+      if (!obj.id && typeof doc.name === 'string') {
+        obj.id = doc.name.split('/').pop();
+      }
+      const clean = sanitizeCategoryHub(obj as Partial<CategoryHubConfig>, idx);
+      if (clean) parsed.push(clean);
+    });
+
+    if (parsed.length > 0) {
+      return {
+        categories: parsed,
+        source: `${transportSource} (${parsed.length} remote hubs)`
+      };
+    }
+    return {
+      categories: DEFAULT_CATEGORY_HUBS,
+      source: `default_category_hubs (0 remote docs via ${transportSource})`
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { categories: DEFAULT_CATEGORY_HUBS, source: `default_category_hubs (${msg})` };
+  }
+}
+
+async function fetchAuthorsViaRunQuery(
+  projectId: string,
+  dbId: string,
+  apiKey: string
+): Promise<{ docs: Record<string, any>[]; status: number }> {
+  const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetchJsonWithTimeout(runQueryUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'authors' }],
+        limit: 200
+      }
+    })
+  });
+  if (!res.ok) {
+    return { docs: [], status: res.status };
+  }
+  const rows = (await res.json()) as Array<{ document?: Record<string, any> }>;
+  const docs = Array.isArray(rows)
+    ? rows.map(r => r.document).filter((d): d is Record<string, any> => Boolean(d))
+    : [];
+  return { docs, status: res.status };
+}
+
+async function loadAuthorsForBuild(): Promise<{
+  authors: AuthorProfile[];
+  source: string;
+}> {
+  const configPath = path.join(ROOT_DIR, 'firebase-applet-config.json');
+  if (!fs.existsSync(configPath)) {
+    return { authors: DEFAULT_AUTHORS, source: 'default_authors' };
+  }
+  try {
+    const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8')) as FirebaseClientConfig;
+    if (!cfg.projectId || !cfg.apiKey) {
+      return { authors: DEFAULT_AUTHORS, source: 'default_authors' };
+    }
+    const dbId = cfg.firestoreDatabaseId || '(default)';
+    const baseListUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(dbId)}/documents/authors?key=${encodeURIComponent(cfg.apiKey)}&pageSize=100`;
+
+    const allDocs: Record<string, any>[] = [];
+    let pageToken: string | undefined;
+    let listErrorStatus: number | null = null;
+    let transportSource = 'firestore_rest_authors';
+
+    do {
+      const pagedUrl = pageToken ? `${baseListUrl}&pageToken=${encodeURIComponent(pageToken)}` : baseListUrl;
+      const res = await fetchJsonWithTimeout(pagedUrl);
+      if (!res.ok) {
+        listErrorStatus = res.status;
+        break;
+      }
+      const data = (await res.json()) as { documents?: Record<string, any>[]; nextPageToken?: string };
+      if (Array.isArray(data.documents)) {
+        allDocs.push(...data.documents);
+      }
+      pageToken = data.nextPageToken;
+    } while (pageToken);
+
+    if (listErrorStatus !== null && allDocs.length === 0) {
+      const rq = await fetchAuthorsViaRunQuery(cfg.projectId, dbId, cfg.apiKey);
+      if (rq.status >= 200 && rq.status < 300) {
+        allDocs.push(...rq.docs);
+        transportSource = 'firestore_rest_runQuery(authors)';
+      } else {
+        return {
+          authors: DEFAULT_AUTHORS,
+          source: `default_authors (LIST HTTP ${listErrorStatus}, :runQuery HTTP ${rq.status})`
+        };
+      }
+    }
+
+    const parsed: AuthorProfile[] = [];
+    allDocs.forEach((doc, idx) => {
+      const fields = doc.fields || {};
+      const obj: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(fields)) {
+        obj[k] = decodeFirestoreValue(v as Record<string, any>);
+      }
+      if (!obj.id && typeof doc.name === 'string') {
+        obj.id = doc.name.split('/').pop();
+      }
+      const clean = sanitizeAuthorProfile(obj as Partial<AuthorProfile>, idx);
+      if (clean) parsed.push(clean);
+    });
+
+    if (parsed.length > 0) {
+      return {
+        authors: parsed,
+        source: `${transportSource} (${parsed.length} remote authors)`
+      };
+    }
+    return {
+      authors: DEFAULT_AUTHORS,
+      source: `default_authors (0 remote docs via ${transportSource})`
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { authors: DEFAULT_AUTHORS, source: `default_authors (${msg})` };
   }
 }
 
@@ -601,7 +823,7 @@ ${renderSiteFooterHtml()}
 }
 
 function renderAuthorPageHtml(authorSlug: string, publishedArticles: Article[]): string {
-  const author = AUTHORS.find(a => a.slug === authorSlug) || AUTHORS[0];
+  const author = AUTHORS.find(a => a.slug === authorSlug) || AUTHORS[0] || DEFAULT_AUTHORS[0];
   const authored = publishedArticles.filter(
     a => a.author?.slug === author.slug || getAuthorByName(a.author?.name || '').slug === author.slug
   );
@@ -707,6 +929,8 @@ function injectHeadAndRootHtml(
     categoryArticleCount?: number;
     authorArticleCount?: number;
     catalogArticles?: Article[];
+    catalogCategories?: CategoryHubConfig[];
+    catalogAuthors?: AuthorProfile[];
   } = {}
 ): string {
   const meta = buildRouteHeadMetadata(route, options);
@@ -756,9 +980,11 @@ ${jsonLdScripts}`;
   html = html.replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, '');
   html = html.replace(/<script[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/gi, '');
 
-  // Cleanly strip any prior injected hero preload tags and embedded catalog script across reruns
+  // Cleanly strip any prior injected hero preload tags and embedded catalog scripts across reruns
   html = html.replace(/<link[^>]*data-seo-hero="true"[^>]*>\s*/gi, '');
   html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_CATALOG__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
+  html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_CATEGORIES__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
+  html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_AUTHORS__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
 
   const gaComment =
     gaId && /^G-[A-Z0-9]+$/i.test(gaId)
@@ -783,13 +1009,29 @@ ${jsonLdScripts}`;
     throw new Error('Template HTML does not contain an expected #root mount container.');
   }
 
-  // Embed strictly approved public catalog JSON for synchronous cold-load hydration
+  // Embed strictly approved public catalog & categories JSON for synchronous cold-load hydration
   const catalogArticles = (options.catalogArticles || []).map(stripPrivateFields);
   if (catalogArticles.length > 0) {
     const safeCatalogJson = JSON.stringify(catalogArticles).replace(/</g, '\\u003c');
     html = html.replace(
       /<\/body>/i,
       `  <script id="__EIRVAN_PUBLIC_CATALOG__" type="application/json">${safeCatalogJson}</script>\n  </body>`
+    );
+  }
+  const catalogCategories = options.catalogCategories || [];
+  if (catalogCategories.length > 0) {
+    const safeCatsJson = JSON.stringify(catalogCategories).replace(/</g, '\\u003c');
+    html = html.replace(
+      /<\/body>/i,
+      `  <script id="__EIRVAN_PUBLIC_CATEGORIES__" type="application/json">${safeCatsJson}</script>\n  </body>`
+    );
+  }
+  const catalogAuthors = options.catalogAuthors || [];
+  if (catalogAuthors.length > 0) {
+    const safeAuthorsJson = JSON.stringify(catalogAuthors).replace(/</g, '\\u003c');
+    html = html.replace(
+      /<\/body>/i,
+      `  <script id="__EIRVAN_PUBLIC_AUTHORS__" type="application/json">${safeAuthorsJson}</script>\n  </body>`
     );
   }
 
@@ -928,10 +1170,11 @@ ${previousSlugRedirects.join('\n')}
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Cross-Origin-Opener-Policy "same-origin-allow-popups"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 
-  Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com https://www.google-analytics.com; connect-src 'self' https://firestore.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0804123492.firebaseapp.com https://www.googleapis.com https://www.google-analytics.com https://analytics.google.com; frame-src 'self' https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self';"
+  Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://firestore.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://www.googleapis.com https://www.google-analytics.com https://analytics.google.com; frame-src 'self' https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self';"
 
   <FilesMatch "\\.(json|xml|txt)$">
     Header set Access-Control-Allow-Origin "*"
@@ -943,6 +1186,10 @@ ${previousSlugRedirects.join('\n')}
   </FilesMatch>
 
   <FilesMatch "\\.(js|css|avif|webp|png|jpg|jpeg|gif|svg|ico|woff|woff2)$">
+    Header set Cache-Control "max-age=3600, public"
+  </FilesMatch>
+
+  <FilesMatch "\\.(mp4|webm|mov|ogv)$">
     Header set Cache-Control "max-age=3600, public"
   </FilesMatch>
 
@@ -960,6 +1207,10 @@ ${previousSlugRedirects.join('\n')}
   AddType image/svg+xml .svg
   AddType image/avif .avif
   AddType image/webp .webp
+  AddType video/mp4 .mp4
+  AddType video/webm .webm
+  AddType video/quicktime .mov
+  AddType video/ogg .ogv
 </IfModule>
 
 <IfModule mod_deflate.c>
@@ -1091,6 +1342,8 @@ export interface StaticSeoBuildOptions {
   outDir?: string;
   templateHtml?: string;
   articles?: Article[];
+  categories?: CategoryHubConfig[];
+  authors?: AuthorProfile[];
   stagingArticles?: Article[];
   syncPublicDir?: boolean;
   sourceLabel?: string;
@@ -1119,12 +1372,36 @@ export async function generateStaticSeoSite(
     templateHtml = fs.readFileSync(templatePath, 'utf8');
   }
 
-  // Always wipe any stale articles directory before strict public release generation
+  // Always wipe stale articles, category, and author directories before strict public release generation
   fs.rmSync(path.join(outDir, 'articles'), { recursive: true, force: true });
+  fs.rmSync(path.join(outDir, 'category'), { recursive: true, force: true });
+  fs.rmSync(path.join(outDir, 'author'), { recursive: true, force: true });
 
   let allArticles: Article[];
   let stagingArticles: Article[];
   let source: string;
+
+  if (options.categories) {
+    setActiveCategoryHubs(options.categories);
+  } else if (options.articles) {
+    setActiveCategoryHubs(CATEGORY_HUBS);
+  } else {
+    const catLoaded = await loadCategoriesForBuild();
+    setActiveCategoryHubs(catLoaded.categories);
+    console.log(`[STATIC-SEO] Categories: ${catLoaded.source}`);
+  }
+  const activeCategories = [...CATEGORY_HUBS];
+
+  if (options.authors) {
+    setActiveAuthors(options.authors);
+  } else if (options.articles) {
+    setActiveAuthors(AUTHORS);
+  } else {
+    const authLoaded = await loadAuthorsForBuild();
+    setActiveAuthors(authLoaded.authors);
+    console.log(`[STATIC-SEO] Authors: ${authLoaded.source}`);
+  }
+  const activeAuthors = [...AUTHORS];
 
   if (options.articles) {
     allArticles = options.articles.map(stripPrivateFields);
@@ -1172,7 +1449,9 @@ export async function generateStaticSeoSite(
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       totalPages: totalHomePages,
       homeArticleCount: indexablePublishedArticles.length,
-      catalogArticles: indexablePublishedArticles
+      catalogArticles: indexablePublishedArticles,
+      catalogCategories: activeCategories,
+      catalogAuthors: activeAuthors
     });
     writeRouteFile(p === 1 ? 'index.html' : `page/${p}/index.html`, pageHtml, outDir);
   }
@@ -1191,7 +1470,9 @@ export async function generateStaticSeoSite(
     const bodyHtml = renderArticlePageHtml(article, indexablePublishedArticles);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       article,
-      catalogArticles: indexablePublishedArticles
+      catalogArticles: indexablePublishedArticles,
+      catalogCategories: activeCategories,
+      catalogAuthors: activeAuthors
     });
     writeRouteFile(`articles/${article.slug}/index.html`, pageHtml, outDir);
   }
@@ -1210,7 +1491,11 @@ export async function generateStaticSeoSite(
         param: draft.slug
       };
       const bodyHtml = renderArticlePageHtml(draft, indexablePublishedArticles);
-      const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, { article: draft });
+      const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
+        article: draft,
+        catalogCategories: activeCategories,
+        catalogAuthors: activeAuthors
+      });
       writeRouteFile(`articles/${draft.slug}/index.html`, pageHtml, LOCAL_PREVIEW_DIR);
     }
   }
@@ -1236,7 +1521,9 @@ export async function generateStaticSeoSite(
       const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
         totalPages: totalCatPages,
         categoryArticleCount: catArticles.length,
-        catalogArticles: indexablePublishedArticles
+        catalogArticles: indexablePublishedArticles,
+        catalogCategories: activeCategories,
+        catalogAuthors: activeAuthors
       });
       writeRouteFile(
         p === 1 ? `category/${hub.slug}/index.html` : `category/${hub.slug}/page/${p}/index.html`,
@@ -1264,7 +1551,9 @@ export async function generateStaticSeoSite(
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       author,
       authorArticleCount: authoredCount,
-      catalogArticles: indexablePublishedArticles
+      catalogArticles: indexablePublishedArticles,
+      catalogCategories: activeCategories,
+      catalogAuthors: activeAuthors
     });
     writeRouteFile(`author/${author.slug}/index.html`, pageHtml, outDir);
   }
@@ -1291,7 +1580,9 @@ export async function generateStaticSeoSite(
     };
     const bodyHtml = renderTrustStaticPageHtml(sp.routeType);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
-      catalogArticles: sp.routeType === 'not-found' ? undefined : indexablePublishedArticles
+      catalogArticles: sp.routeType === 'not-found' ? undefined : indexablePublishedArticles,
+      catalogCategories: sp.routeType === 'not-found' ? undefined : activeCategories,
+      catalogAuthors: sp.routeType === 'not-found' ? undefined : activeAuthors
     });
     writeRouteFile(sp.file, pageHtml, outDir);
   }

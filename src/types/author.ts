@@ -22,4 +22,6 @@ export interface AuthorProfile {
   socialLinks: AuthorSocialLinks;
   verified: boolean;
   featuredArticleSlug?: string;
+  order?: number;
+  updatedAt?: string;
 }

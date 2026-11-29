@@ -1,6 +1,9 @@
 import { getFirebaseDB } from './firebase-config';
-import { Article, PublicAdSlot, AdMetrics, VisitorAnalytics } from '../types/blog';
+import { Article, PublicAdSlot, AdMetrics, VisitorAnalytics, MediaAsset, CategoryHubConfig } from '../types/blog';
+import { AuthorProfile } from '../types/author';
 import { PUBLIC_SEED_ARTICLES, DEFAULT_AD_SLOTS } from '../data/publicCatalog';
+import { DEFAULT_CATEGORY_HUBS, sanitizeCategoryHub, setActiveCategoryHubs } from '../data/categories';
+import { DEFAULT_AUTHORS, sanitizeAuthorProfile, setActiveAuthors } from '../data/authors';
 import { StorageService, toPublicAdSlot, normalizeArticleRecord } from './storage';
 
 export enum OperationType {
@@ -340,6 +343,158 @@ export const FirebaseSyncService = {
       },
       (error) => {
         handleFirestoreError(error, 'GET', 'analytics/live_telemetry');
+      }
+    );
+  },
+
+  async subscribeMedia(onUpdate: (items: MediaAsset[]) => void): Promise<() => void> {
+    const [db, { collection, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
+    const mediaCol = collection(db, 'media');
+    return onSnapshot(
+      mediaCol,
+      (snapshot) => {
+        const list: MediaAsset[] = [];
+        snapshot.forEach(docSnap => {
+          const data = docSnap.data() as Partial<MediaAsset>;
+          if (data && typeof data.url === 'string' && data.url.length > 0) {
+            list.push({
+              id: data.id || docSnap.id,
+              name: String(data.name || docSnap.id),
+              url: data.url,
+              mediaType: data.mediaType === 'video' ? 'video' : 'image',
+              mimeType: String(data.mimeType || (data.mediaType === 'video' ? 'video/mp4' : 'image/webp')),
+              sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : 0,
+              ...(typeof data.alt === 'string' ? { alt: data.alt } : {}),
+              ...(typeof data.width === 'number' ? { width: data.width } : {}),
+              ...(typeof data.height === 'number' ? { height: data.height } : {}),
+              createdAt: String(data.createdAt || new Date().toISOString()),
+              uploadedByUid: String(data.uploadedByUid || ''),
+              uploadedByEmail: String(data.uploadedByEmail || '')
+            });
+          }
+        });
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        onUpdate(list);
+      },
+      (error) => {
+        handleFirestoreError(error, 'LIST', 'media');
+      }
+    );
+  },
+
+  async fetchCategoriesOnce(): Promise<CategoryHubConfig[] | null> {
+    try {
+      const [db, { collection, getDocs }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      const snapshot = await getDocs(collection(db, 'categories'));
+      if (snapshot.empty) {
+        return null;
+      }
+      const list: CategoryHubConfig[] = [];
+      let idx = 0;
+      snapshot.forEach(docSnap => {
+        const data = docSnap.data() as Partial<CategoryHubConfig>;
+        const clean = sanitizeCategoryHub({ ...data, id: data?.id || docSnap.id }, idx);
+        if (clean) list.push(clean);
+        idx += 1;
+      });
+      if (list.length === 0) return null;
+      return setActiveCategoryHubs(list);
+    } catch (e) {
+      handleFirestoreError(e, 'LIST', 'categories');
+      return null;
+    }
+  },
+
+  async subscribeCategories(
+    onUpdate: (categories: CategoryHubConfig[], meta: { fromFirestore: boolean }) => void
+  ): Promise<() => void> {
+    const [db, { collection, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
+    const catCol = collection(db, 'categories');
+    return onSnapshot(
+      catCol,
+      (snapshot) => {
+        if (snapshot.empty) {
+          onUpdate(setActiveCategoryHubs(DEFAULT_CATEGORY_HUBS), { fromFirestore: false });
+          return;
+        }
+        const list: CategoryHubConfig[] = [];
+        let idx = 0;
+        snapshot.forEach(docSnap => {
+          const data = docSnap.data() as Partial<CategoryHubConfig>;
+          const clean = sanitizeCategoryHub({ ...data, id: data?.id || docSnap.id }, idx);
+          if (clean) list.push(clean);
+          idx += 1;
+        });
+        onUpdate(setActiveCategoryHubs(list), { fromFirestore: list.length > 0 });
+      },
+      (error) => {
+        handleFirestoreError(error, 'LIST', 'categories');
+      }
+    );
+  },
+
+  async fetchAuthorsOnce(): Promise<AuthorProfile[] | null> {
+    try {
+      const [db, { collection, getDocs }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      const snapshot = await getDocs(collection(db, 'authors'));
+      if (snapshot.empty) {
+        return null;
+      }
+      const list: AuthorProfile[] = [];
+      let idx = 0;
+      snapshot.forEach(docSnap => {
+        const data = docSnap.data() as Partial<AuthorProfile>;
+        const clean = sanitizeAuthorProfile({ ...data, id: data?.id || docSnap.id }, idx);
+        if (clean) list.push(clean);
+        idx += 1;
+      });
+      if (list.length === 0) return null;
+      return setActiveAuthors(list);
+    } catch (e) {
+      handleFirestoreError(e, 'LIST', 'authors');
+      return null;
+    }
+  },
+
+  async subscribeAuthors(
+    onUpdate: (authors: AuthorProfile[], meta: { fromFirestore: boolean }) => void
+  ): Promise<() => void> {
+    const [db, { collection, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
+    const authorsCol = collection(db, 'authors');
+    return onSnapshot(
+      authorsCol,
+      (snapshot) => {
+        if (snapshot.empty) {
+          onUpdate(setActiveAuthors(DEFAULT_AUTHORS), { fromFirestore: false });
+          return;
+        }
+        const list: AuthorProfile[] = [];
+        let idx = 0;
+        snapshot.forEach(docSnap => {
+          const data = docSnap.data() as Partial<AuthorProfile>;
+          const clean = sanitizeAuthorProfile({ ...data, id: data?.id || docSnap.id }, idx);
+          if (clean) list.push(clean);
+          idx += 1;
+        });
+        onUpdate(setActiveAuthors(list), { fromFirestore: list.length > 0 });
+      },
+      (error) => {
+        handleFirestoreError(error, 'LIST', 'authors');
       }
     );
   }

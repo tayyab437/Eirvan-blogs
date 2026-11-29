@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { HelpCircle, Search, ChevronDown, ArrowRight } from 'lucide-react';
-import { Article, FAQItem } from '../types/blog';
+import { Article, FAQItem, CategoryHubConfig } from '../types/blog';
 import { CATEGORY_HUBS, getCategoryHubByName } from '../data/categories';
 import { Link, getArticlePath } from '../utils/router';
 
@@ -14,9 +14,11 @@ interface ExtendedFAQItem extends FAQItem {
 interface FAQSectionProps {
   articles: Article[];
   onSelectArticle?: (article: Article) => void;
+  categories?: CategoryHubConfig[];
 }
 
-export const FAQSection: React.FC<FAQSectionProps> = ({ articles, onSelectArticle }) => {
+export const FAQSection: React.FC<FAQSectionProps> = ({ articles, onSelectArticle, categories: categoryHubsProp }) => {
+  const activeHubs = categoryHubsProp && categoryHubsProp.length > 0 ? categoryHubsProp : CATEGORY_HUBS;
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [openIndex, setOpenIndex] = useState<number | null>(0);
@@ -43,7 +45,7 @@ export const FAQSection: React.FC<FAQSectionProps> = ({ articles, onSelectArticl
 
   const categories = [
     { label: 'All Topics', value: 'all', count: allFaqs.length },
-    ...CATEGORY_HUBS.map(hub => ({
+    ...activeHubs.map(hub => ({
       label: hub.shortLabel,
       value: hub.name,
       count: allFaqs.filter(f => f.category === hub.name).length

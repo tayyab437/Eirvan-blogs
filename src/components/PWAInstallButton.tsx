@@ -32,9 +32,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     }
   };
 
-  // If not installable and not iOS (e.g. standard browser that doesn't trigger prompt yet),
-  // we still display a helpful button in footer or sidebar that explains how to install or pins the app.
-  if (!isInstallable && !isIOS && variant === 'navbar') {
+  // Render install button only when Chromium prompt is ready or on iOS Safari
+  if (!isInstallable && !isIOS) {
     return null;
   }
 

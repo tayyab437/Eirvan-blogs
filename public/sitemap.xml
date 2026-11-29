@@ -3,15 +3,32 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://eirvan.com/</loc>
-    <lastmod>2026-11-22T11:25:21.433Z</lastmod>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://eirvan.com/category/lifestyle</loc>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.85</priority>
   </url>
   <url>
     <loc>https://eirvan.com/category/education</loc>
     <lastmod>2026-11-22T11:25:21.433Z</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://eirvan.com/articles/what-is-spirituality-meaning-practices-how-to-begin</loc>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://eirvan.com/uploads/media/images-1795945727578-cbcc0e.jpg</image:loc>
+      <image:title>What Is Spirituality? Meaning, Practices, and How to Begin</image:title>
+      <image:caption>What Is Spirituality? Meaning, Practices, and How to Begin</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>https://eirvan.com/articles/online-courses-uk-choose-check-accreditation-funding</loc>
@@ -26,49 +43,49 @@
   </url>
   <url>
     <loc>https://eirvan.com/author/editorial-desk</loc>
-    <lastmod>2026-11-22T11:25:21.433Z</lastmod>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://eirvan.com/about</loc>
-    <lastmod>2026-11-22T11:25:21.433Z</lastmod>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://eirvan.com/editorial-policy</loc>
-    <lastmod>2026-11-22T11:25:21.433Z</lastmod>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/corrections-policy</loc>
-    <lastmod>2026-11-22T11:25:21.433Z</lastmod>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/contact</loc>
-    <lastmod>2026-11-22T11:25:21.433Z</lastmod>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/products</loc>
-    <lastmod>2026-11-22T11:25:21.433Z</lastmod>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
   </url>
   <url>
     <loc>https://eirvan.com/privacy</loc>
-    <lastmod>2026-11-22T11:25:21.433Z</lastmod>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>
   <url>
     <loc>https://eirvan.com/terms</loc>
-    <lastmod>2026-11-22T11:25:21.433Z</lastmod>
+    <lastmod>2026-11-29T09:49:19.581Z</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>

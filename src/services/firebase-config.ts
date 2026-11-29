@@ -1,12 +1,14 @@
 import type { FirebaseApp } from 'firebase/app';
 import type { Firestore } from 'firebase/firestore';
 import type { Auth, GoogleAuthProvider } from 'firebase/auth';
+import type { FirebaseStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 let _app: FirebaseApp | null = null;
 let _db: Firestore | null = null;
 let _auth: Auth | null = null;
 let _googleProvider: GoogleAuthProvider | null = null;
+let _storage: FirebaseStorage | null = null;
 
 export async function getFirebaseApp(): Promise<FirebaseApp> {
   if (!_app) {
@@ -40,4 +42,15 @@ export async function getFirebaseAuth(): Promise<{ auth: Auth; googleProvider: G
     _googleProvider = new GoogleAuthProvider();
   }
   return { auth: _auth, googleProvider: _googleProvider };
+}
+
+export async function getFirebaseStorage(): Promise<FirebaseStorage> {
+  if (!_storage) {
+    const [app, { getStorage }] = await Promise.all([
+      getFirebaseApp(),
+      import('firebase/storage')
+    ]);
+    _storage = getStorage(app);
+  }
+  return _storage;
 }

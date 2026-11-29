@@ -9,7 +9,7 @@ import {
   RobotsDirective,
   SearchIntent
 } from '../types/blog';
-import { AUTHORS } from '../data/authors';
+import { AUTHORS, DEFAULT_AUTHORS } from '../data/authors';
 import { CATEGORY_HUBS } from '../data/categories';
 import { sanitizeArticleHtml } from './sanitize';
 
@@ -262,11 +262,12 @@ export function parseAndMapArticleJson(
     warnings.push(`Normalized "canonicalUrl" to "${canonicalUrl}" to match the canonical /articles/${slug} path.`);
   }
 
-  // 3. Category Hub Selector (strictly 1 of the 5 hubs)
-  let categoryName: (typeof VALID_CATEGORY_NAMES)[number] = CATEGORY_HUBS[0].name;
+  // 3. Category Hub Selector
+  const activeCategoryNames = CATEGORY_HUBS.map(h => h.name);
+  let categoryName: string = CATEGORY_HUBS[0]?.name || 'Technology';
   if (raw.category !== undefined) {
     if (typeof raw.category !== 'string' || !raw.category.trim()) {
-      errors.push(`"category" must be one of: ${VALID_CATEGORY_NAMES.join(', ')}.`);
+      errors.push(`"category" must be one of: ${activeCategoryNames.join(', ')}.`);
     } else {
       const candidate = raw.category.trim().toLowerCase();
       const matchedHub = CATEGORY_HUBS.find(
@@ -274,7 +275,7 @@ export function parseAndMapArticleJson(
       );
       if (!matchedHub) {
         errors.push(
-          `Invalid "category": "${raw.category}". Allowed Story Composer options are strictly: ${VALID_CATEGORY_NAMES.join(', ')}.`
+          `Invalid "category": "${raw.category}". Allowed Story Composer options are strictly: ${activeCategoryNames.join(', ')}.`
         );
       } else {
         categoryName = matchedHub.name;
@@ -286,8 +287,8 @@ export function parseAndMapArticleJson(
 
   const selectedHub = CATEGORY_HUBS.find(h => h.name === categoryName) || CATEGORY_HUBS[0];
 
-  // 4. Topic Cluster Selector (strictly 1 of the 3 clusters for the chosen Category Hub)
-  let topicCluster = selectedHub.clusters[0];
+  // 4. Topic Cluster Selector
+  let topicCluster = selectedHub.clusters[0] || 'General Coverage';
   if (raw.topicCluster !== undefined) {
     if (typeof raw.topicCluster !== 'string' || !raw.topicCluster.trim()) {
       errors.push(
@@ -308,8 +309,9 @@ export function parseAndMapArticleJson(
     warnings.push(`"topicCluster" omitted; defaulted to "${topicCluster}" for "${selectedHub.name}".`);
   }
 
-  // 5. Author Selector (strictly 1 of the 6 masthead authors in AUTHORS)
-  let selectedAuthor = AUTHORS[0];
+  // 5. Author Selector (strictly 1 of the active masthead authors in AUTHORS)
+  const activeAuthorPool = AUTHORS.length > 0 ? AUTHORS : DEFAULT_AUTHORS;
+  let selectedAuthor = activeAuthorPool[0];
   if (raw.author !== undefined) {
     let lookupKey = '';
     if (typeof raw.author === 'string') {
@@ -322,7 +324,7 @@ export function parseAndMapArticleJson(
       }
     }
 
-    const matchedAuthor = AUTHORS.find(
+    const matchedAuthor = activeAuthorPool.find(
       a =>
         a.name.toLowerCase() === lookupKey ||
         a.slug.toLowerCase() === lookupKey ||
@@ -331,7 +333,7 @@ export function parseAndMapArticleJson(
 
     if (!matchedAuthor) {
       errors.push(
-        `Invalid "author". Allowed Story Composer options are strictly the 6 masthead authors: ${AUTHORS.map(
+        `Invalid "author". Allowed Story Composer options are strictly the ${activeAuthorPool.length} masthead authors: ${activeAuthorPool.map(
           a => `"${a.name}" (or "${a.slug}")`
         ).join(', ')}.`
       );

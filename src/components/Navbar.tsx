@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Link } from '../utils/router';
 import { CATEGORY_HUBS, getCategoryHubByName } from '../data/categories';
+import { CategoryHubConfig } from '../types/blog';
 import { LanguageSelector } from './LanguageSelector';
 
 interface NavbarProps {
@@ -26,6 +27,7 @@ interface NavbarProps {
   isProductsView?: boolean;
   isAboutView?: boolean;
   onOpenAbout?: () => void;
+  categories?: CategoryHubConfig[];
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -41,7 +43,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   isBookmarksView,
   isProductsView,
   isAboutView,
-  onOpenAbout
+  onOpenAbout,
+  categories
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
@@ -60,8 +63,10 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  const activeCategories = categories && categories.length > 0 ? categories : CATEGORY_HUBS;
+
   const navItems = [
-    ...CATEGORY_HUBS.map(hub => ({
+    ...activeCategories.map(hub => ({
       label: hub.shortLabel,
       value: hub.name,
       url: `/category/${hub.slug}`

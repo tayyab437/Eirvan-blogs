@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Mail, Check, ArrowRight, Rss } from 'lucide-react';
 import { Link } from '../utils/router';
 import { CATEGORY_HUBS } from '../data/categories';
+import { CategoryHubConfig } from '../types/blog';
 import { StorageService } from '../services/storage';
 import { PWAInstallButton } from './PWAInstallButton';
 import { LanguageSelector } from './LanguageSelector';
@@ -12,6 +13,7 @@ interface FooterProps {
   onOpenAbout?: () => void;
   onOpenTerms?: () => void;
   onOpenPrivacy?: () => void;
+  categories?: CategoryHubConfig[];
 }
 
 export const Footer: React.FC<FooterProps> = ({
@@ -19,8 +21,10 @@ export const Footer: React.FC<FooterProps> = ({
   onOpenAdmin,
   onOpenAbout,
   onOpenTerms,
-  onOpenPrivacy
+  onOpenPrivacy,
+  categories
 }) => {
+  const activeCategories = categories && categories.length > 0 ? categories : CATEGORY_HUBS;
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
 
@@ -67,7 +71,7 @@ export const Footer: React.FC<FooterProps> = ({
               Editorial Sections
             </span>
             <ul className="space-y-2.5 text-xs font-medium">
-              {CATEGORY_HUBS.map(hub => (
+              {activeCategories.map(hub => (
                 <li key={hub.slug}>
                   <Link
                     href={`/category/${hub.slug}`}

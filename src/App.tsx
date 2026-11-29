@@ -13,7 +13,9 @@ import {
   AdMetrics,
   AdMetricsLoadStatus,
   AdSlotConfig,
-  VisitorAnalytics
+  VisitorAnalytics,
+  MediaAsset,
+  CategoryHubConfig
 } from './types/blog';
 import { isPublicPublishedArticle, updateRouteSEO } from './utils/seo';
 import { initOptionalAnalytics, trackRoutePageView } from './utils/analytics';
@@ -30,7 +32,8 @@ import {
 import { createVisitTracker, createArticleViewSyncCoordinator } from './utils/visitTracker';
 import type { AdminUser } from './services/auth-service';
 import { LanguageProvider } from './i18n/LanguageContext';
-import { getAuthorBySlug, getAuthorByName, AUTHORS } from './data/authors';
+import type { AuthorProfile } from './types/author';
+import { getAuthorBySlug, getAuthorByName, AUTHORS, DEFAULT_AUTHORS } from './data/authors';
 import { Bookmark, ArrowLeft, ArrowRight, ShieldCheck, BookOpen } from 'lucide-react';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -171,6 +174,11 @@ export default function App() {
   const [adMetrics, setAdMetrics] = useState<Record<string, AdMetrics>>({});
   const [adMetricsLoadStatus, setAdMetricsLoadStatus] = useState<AdMetricsLoadStatus>('loading');
   const [analytics, setAnalytics] = useState<VisitorAnalytics>(() => StorageService.getAnalytics());
+  const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>(() => StorageService.getMedia());
+  const [categories, setCategories] = useState<CategoryHubConfig[]>(() => StorageService.getCategories());
+  const [categoriesSeededInFirestore, setCategoriesSeededInFirestore] = useState<boolean>(false);
+  const [authors, setAuthors] = useState<AuthorProfile[]>(() => StorageService.getAuthors());
+  const [authorsSeededInFirestore, setAuthorsSeededInFirestore] = useState<boolean>(false);
 
   const [serpPreviewArticle, setSerpPreviewArticle] = useState<Article | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
@@ -239,7 +247,7 @@ export default function App() {
   const activeCategoryHub = useMemo(() => {
     if (route.routeType !== 'category' || !route.param) return null;
     return getCategoryHubBySlug(route.param) || null;
-  }, [route.routeType, route.param]);
+  }, [route.routeType, route.param, categories]);
 
   const activeProduct = useMemo(() => {
     if (route.routeType !== 'product' || !route.param) return null;
@@ -248,8 +256,15 @@ export default function App() {
 
   const activeAuthor = useMemo(() => {
     if (route.routeType !== 'author' || !route.param) return null;
-    return getAuthorBySlug(route.param) || AUTHORS[0];
-  }, [route.routeType, route.param]);
+    const clean = route.param.toLowerCase().replace(/^\/author\//, '').replace(/\/$/, '').trim();
+    return (
+      authors.find(a => a.slug === clean || clean.includes(a.slug)) ||
+      getAuthorBySlug(route.param) ||
+      authors[0] ||
+      AUTHORS[0] ||
+      DEFAULT_AUTHORS[0]
+    );
+  }, [route.routeType, route.param, authors]);
 
   const isBookmarksView = route.routeType === 'bookmarks';
   const isAdminView = route.routeType === 'admin' && adminUser !== null;
@@ -301,9 +316,25 @@ export default function App() {
     const runSync = async () => {
       try {
         const { FirebaseSyncService } = await import('./services/firebase-sync');
-        const freshArticles = await FirebaseSyncService.fetchArticlesOnce();
+        const [freshArticles, freshCategories, freshAuthors] = await Promise.all([
+          FirebaseSyncService.fetchArticlesOnce(),
+          FirebaseSyncService.fetchCategoriesOnce(),
+          FirebaseSyncService.fetchAuthorsOnce()
+        ]);
 
         if (!isMounted) return;
+
+        if (freshCategories && freshCategories.length > 0) {
+          const savedCats = StorageService.saveCategories(freshCategories);
+          setCategories(savedCats);
+          setCategoriesSeededInFirestore(true);
+        }
+
+        if (freshAuthors && freshAuthors.length > 0) {
+          const savedAuthors = StorageService.saveAuthors(freshAuthors);
+          setAuthors(savedAuthors);
+          setAuthorsSeededInFirestore(true);
+        }
 
         if (freshArticles !== null) {
           setInitialArticlesFetchSucceeded(true);
@@ -406,7 +437,7 @@ export default function App() {
     import('./services/firebase-sync').then(async ({ FirebaseSyncService }) => {
       if (!isActive) return;
 
-      const [unsubArt, unsubAna, unsubAds, unsubAdMetrics] = await Promise.all([
+      const [unsubArt, unsubAna, unsubAds, unsubAdMetrics, unsubMedia, unsubCategories, unsubAuthors] = await Promise.all([
         FirebaseSyncService.subscribeArticles(freshArticles => {
           setArticles(freshArticles);
           StorageService.saveArticles(freshArticles);
@@ -427,10 +458,35 @@ export default function App() {
           status => {
             setAdMetricsLoadStatus(status);
           }
-        )
+        ),
+        FirebaseSyncService.subscribeMedia(freshMedia => {
+          setMediaAssets(freshMedia);
+          StorageService.saveMedia(freshMedia);
+        }),
+        FirebaseSyncService.subscribeCategories((freshCategories, meta) => {
+          const saved = StorageService.saveCategories(freshCategories);
+          setCategories(saved);
+          setCategoriesSeededInFirestore(meta.fromFirestore);
+        }),
+        FirebaseSyncService.subscribeAuthors((freshAuthors, meta) => {
+          const saved = StorageService.saveAuthors(freshAuthors);
+          setAuthors(saved);
+          setAuthorsSeededInFirestore(meta.fromFirestore);
+        })
       ]);
 
-      unsubs.push(unsubArt, unsubAna, unsubAds, unsubAdMetrics);
+      if (!isActive) {
+        unsubArt();
+        unsubAna();
+        unsubAds();
+        unsubAdMetrics();
+        unsubMedia();
+        unsubCategories();
+        unsubAuthors();
+        return;
+      }
+
+      unsubs.push(unsubArt, unsubAna, unsubAds, unsubAdMetrics, unsubMedia, unsubCategories, unsubAuthors);
     });
 
     return () => {
@@ -445,6 +501,9 @@ export default function App() {
     }
     setAdSlots(StorageService.getAdSlots());
     setAnalytics(StorageService.getAnalytics());
+    setMediaAssets(StorageService.getMedia());
+    setCategories(StorageService.getCategories());
+    setAuthors(StorageService.getAuthors());
   };
 
   // Combine PublicAdSlot + protected AdMetrics ONLY for authenticated Admin Studio view
@@ -666,6 +725,7 @@ export default function App() {
           isProductsView={isProductsCatalogView || isProductDetailView}
           isAboutView={route.routeType === 'about'}
           onOpenAbout={() => navigate('/about')}
+          categories={categories}
         />
 
         <main className="flex-1">
@@ -691,6 +751,23 @@ export default function App() {
                     adSlots={adminAdSlots}
                     adMetricsStatus={adMetricsLoadStatus}
                     analytics={analytics}
+                    mediaAssets={mediaAssets}
+                    onMediaChange={(nextMedia: MediaAsset[]) => {
+                      setMediaAssets(nextMedia);
+                      StorageService.saveMedia(nextMedia);
+                    }}
+                    categories={categories}
+                    categoriesSeededInFirestore={categoriesSeededInFirestore}
+                    onCategoriesChange={(nextCategories: CategoryHubConfig[]) => {
+                      const saved = StorageService.saveCategories(nextCategories);
+                      setCategories(saved);
+                    }}
+                    authors={authors}
+                    authorsSeededInFirestore={authorsSeededInFirestore}
+                    onAuthorsChange={(nextAuthors: AuthorProfile[]) => {
+                      const saved = StorageService.saveAuthors(nextAuthors);
+                      setAuthors(saved);
+                    }}
                     onRefreshData={refreshData}
                     onPreviewSERP={(art: Article) => setSerpPreviewArticle(art)}
                     onExitAdmin={() => navigate('/')}
@@ -747,7 +824,11 @@ export default function App() {
             </Suspense>
           ) : route.routeType === 'about' ? (
             <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
-              <AboutPage onBackToHome={() => navigate('/')} onSelectCategory={handleSelectCategory} />
+              <AboutPage
+                onBackToHome={() => navigate('/')}
+                onSelectCategory={handleSelectCategory}
+                authors={authors}
+              />
             </Suspense>
           ) : route.routeType === 'editorial-policy' ? (
             <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
@@ -886,7 +967,7 @@ export default function App() {
                     >
                       {publishedArticles.length > 0 ? `All (${publishedArticles.length})` : 'All Desks'}
                     </Link>
-                    {CATEGORY_HUBS.map(hub => {
+                    {categories.map(hub => {
                       const count = publishedArticles.filter(
                         a => getCategoryHubByName(a.category).slug === hub.slug
                       ).length;
@@ -954,7 +1035,7 @@ export default function App() {
                   <section aria-label="Coverage by Editorial Desk" className="space-y-12">
                     <div className="border-b border-stone-200 pb-3">
                       <span className="text-xs font-mono uppercase tracking-widest text-stone-500 block">
-                        Five Editorial Desks
+                        Editorial Desks
                       </span>
                       <h2 className="text-2xl font-serif font-bold text-stone-900 mt-1">
                         Explore by Subject Area
@@ -962,7 +1043,7 @@ export default function App() {
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                      {CATEGORY_HUBS.map(hub => {
+                      {categories.map(hub => {
                         const catArts = publishedArticles
                           .filter(a => getCategoryHubByName(a.category).slug === hub.slug)
                           .slice(0, 2);
@@ -1151,7 +1232,7 @@ export default function App() {
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {CATEGORY_HUBS.map(hub => (
+                    {categories.map(hub => (
                       <Link
                         key={hub.slug}
                         href={`/category/${hub.slug}`}
@@ -1172,7 +1253,7 @@ export default function App() {
                 </section>
 
                 {/* SECTION 8: FAQ KNOWLEDGE HUB */}
-                <FAQSection articles={publishedArticles} onSelectArticle={handleSelectArticle} />
+                <FAQSection articles={publishedArticles} onSelectArticle={handleSelectArticle} categories={categories} />
 
                 {/* SECTION 9: READER DISPATCH INVITATION */}
                 <section
@@ -1277,6 +1358,7 @@ export default function App() {
             onOpenAbout={() => navigate('/about')}
             onOpenTerms={() => navigate('/terms')}
             onOpenPrivacy={() => navigate('/privacy')}
+            categories={categories}
           />
         )}
 
@@ -1301,6 +1383,7 @@ export default function App() {
               <SubscribeModal
                 isOpen={isSubscribeOpen}
                 onClose={() => setIsSubscribeOpen(false)}
+                categories={categories}
               />
             )}
             {isLoginModalOpen && (

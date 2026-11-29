@@ -1,11 +1,12 @@
 import { CategoryHubConfig } from '../types/blog';
 
-export const CATEGORY_HUBS: CategoryHubConfig[] = [
+export const DEFAULT_CATEGORY_HUBS: CategoryHubConfig[] = [
   {
     id: 'cat-tech',
     slug: 'technology',
     name: 'Technology',
     shortLabel: 'Technology',
+    order: 0,
     kicker: 'Deep Computing · Silicon · Photonics',
     headline: 'Hardware Physics & Frontier Computing',
     description:
@@ -33,6 +34,7 @@ export const CATEGORY_HUBS: CategoryHubConfig[] = [
     slug: 'business',
     name: 'Business',
     shortLabel: 'Business',
+    order: 1,
     kicker: 'Quantitative Markets · Capital · Microstructure',
     headline: 'Capital Allocation & Market Infrastructure',
     description:
@@ -60,6 +62,7 @@ export const CATEGORY_HUBS: CategoryHubConfig[] = [
     slug: 'lifestyle',
     name: 'Lifestyle',
     shortLabel: 'Lifestyle',
+    order: 2,
     kicker: 'Longevity Science · Preventive Medicine · Biology',
     headline: 'Preventive Health & Biological Longevity',
     description:
@@ -87,6 +90,7 @@ export const CATEGORY_HUBS: CategoryHubConfig[] = [
     slug: 'education',
     name: 'Education',
     shortLabel: 'Education',
+    order: 3,
     kicker: 'Cognitive Science · Deep Work · Learning Systems',
     headline: 'Cognitive Ergonomics & Deliberate Mastery',
     description:
@@ -114,6 +118,7 @@ export const CATEGORY_HUBS: CategoryHubConfig[] = [
     slug: 'news',
     name: 'News',
     shortLabel: 'News',
+    order: 4,
     kicker: 'Briefings · Standards · Regulatory Dispatches',
     headline: 'Policy, Foundry & Infrastructure Dispatches',
     description:
@@ -138,7 +143,13 @@ export const CATEGORY_HUBS: CategoryHubConfig[] = [
   }
 ];
 
-export const LEGACY_CATEGORY_ALIASES: Record<string, CategoryHubConfig['name']> = {
+export const CATEGORY_HUBS: CategoryHubConfig[] = DEFAULT_CATEGORY_HUBS.map(hub => ({
+  ...hub,
+  clusters: [...hub.clusters],
+  faqs: hub.faqs.map(f => ({ ...f }))
+}));
+
+export const LEGACY_CATEGORY_ALIASES: Record<string, string> = {
   'technology & ai': 'Technology',
   'technology-ai': 'Technology',
   'technology': 'Technology',
@@ -160,23 +171,176 @@ export const LEGACY_CATEGORY_ALIASES: Record<string, CategoryHubConfig['name']> 
   'news': 'News'
 };
 
-export function normalizeCategoryName(input?: string): CategoryHubConfig['name'] {
-  if (!input) return 'Technology';
+export function slugifyCategorySlug(input: string): string {
+  return (input || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '')
+    .slice(0, 100);
+}
+
+export function sanitizeCategoryHub(
+  raw: Partial<CategoryHubConfig>,
+  fallbackOrder = 0
+): CategoryHubConfig | null {
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 100) : '';
+  const slug = slugifyCategorySlug(typeof raw.slug === 'string' && raw.slug.trim() ? raw.slug : name);
+  if (!name || !slug) return null;
+
+  const rawId = typeof raw.id === 'string' ? raw.id.trim().replace(/[^a-zA-Z0-9_-]/g, '-') : '';
+  const id = (rawId || `cat-${slug}`).slice(0, 128);
+  const shortLabel = (typeof raw.shortLabel === 'string' && raw.shortLabel.trim() ? raw.shortLabel.trim() : name).slice(0, 60);
+  const headline = (typeof raw.headline === 'string' && raw.headline.trim() ? raw.headline.trim() : `${name} Briefings & Research`).slice(0, 300);
+
+  const rawClusters = Array.isArray(raw.clusters) ? raw.clusters : [];
+  const clusterSet = new Set<string>();
+  const clusters: string[] = [];
+  for (const cl of rawClusters) {
+    if (typeof cl === 'string') {
+      const clean = cl.trim().slice(0, 100);
+      if (clean && !clusterSet.has(clean.toLowerCase())) {
+        clusterSet.add(clean.toLowerCase());
+        clusters.push(clean);
+      }
+    }
+    if (clusters.length >= 30) break;
+  }
+  if (clusters.length === 0) {
+    clusters.push('General Coverage');
+  }
+
+  const rawFaqs = Array.isArray(raw.faqs) ? raw.faqs : [];
+  const faqs = rawFaqs
+    .filter(
+      (f): f is { question: string; answer: string } =>
+        Boolean(f) &&
+        typeof f.question === 'string' &&
+        typeof f.answer === 'string' &&
+        f.question.trim().length > 0 &&
+        f.answer.trim().length > 0
+    )
+    .slice(0, 20)
+    .map(f => ({
+      question: f.question.trim().slice(0, 300),
+      answer: f.answer.trim().slice(0, 1500)
+    }));
+
+  const orderNum =
+    typeof raw.order === 'number' && Number.isFinite(raw.order) && raw.order >= 0 && raw.order <= 1000
+      ? Math.floor(raw.order)
+      : fallbackOrder;
+
+  return {
+    id,
+    slug,
+    name,
+    shortLabel,
+    kicker: (typeof raw.kicker === 'string' ? raw.kicker.trim() : `${name} Desk`).slice(0, 200),
+    headline,
+    description: (
+      typeof raw.description === 'string'
+        ? raw.description.trim()
+        : `Editorial dispatches and primary-sourced analysis in ${name}.`
+    ).slice(0, 1000),
+    metaTitle: (
+      typeof raw.metaTitle === 'string' && raw.metaTitle.trim()
+        ? raw.metaTitle.trim()
+        : `${name}: ${headline}`
+    ).slice(0, 300),
+    metaDescription: (
+      typeof raw.metaDescription === 'string' && raw.metaDescription.trim()
+        ? raw.metaDescription.trim()
+        : typeof raw.description === 'string' && raw.description.trim()
+          ? raw.description.trim()
+          : `Primary-sourced reporting and analysis from the EIRVAN ${name} desk.`
+    ).slice(0, 1000),
+    pillarTopic: (
+      typeof raw.pillarTopic === 'string' && raw.pillarTopic.trim()
+        ? raw.pillarTopic.trim()
+        : name
+    ).slice(0, 200),
+    clusters,
+    faqs,
+    order: orderNum,
+    ...(typeof raw.updatedAt === 'string' && raw.updatedAt.trim()
+      ? { updatedAt: raw.updatedAt.trim().slice(0, 64) }
+      : {})
+  };
+}
+
+export function setActiveCategoryHubs(hubs: CategoryHubConfig[]): CategoryHubConfig[] {
+  const sanitized: CategoryHubConfig[] = [];
+  const seenIds = new Set<string>();
+  const seenSlugs = new Set<string>();
+
+  hubs.forEach((raw, idx) => {
+    const clean = sanitizeCategoryHub(raw, idx);
+    if (clean && !seenIds.has(clean.id) && !seenSlugs.has(clean.slug)) {
+      seenIds.add(clean.id);
+      seenSlugs.add(clean.slug);
+      sanitized.push(clean);
+    }
+  });
+
+  const next =
+    sanitized.length > 0
+      ? sanitized.sort(
+          (a, b) => (a.order ?? 999) - (b.order ?? 999) || a.name.localeCompare(b.name)
+        )
+      : DEFAULT_CATEGORY_HUBS.map(hub => ({
+          ...hub,
+          clusters: [...hub.clusters],
+          faqs: hub.faqs.map(f => ({ ...f }))
+        }));
+
+  CATEGORY_HUBS.splice(0, CATEGORY_HUBS.length, ...next);
+  return CATEGORY_HUBS;
+}
+
+export function getActiveCategoryHubs(): CategoryHubConfig[] {
+  return CATEGORY_HUBS;
+}
+
+export function normalizeCategoryName(input?: string): string {
+  const fallback = CATEGORY_HUBS[0]?.name || 'Technology';
+  if (!input) return fallback;
   const key = input.trim().toLowerCase();
-  return LEGACY_CATEGORY_ALIASES[key] || 'Technology';
+  const direct = CATEGORY_HUBS.find(
+    c =>
+      c.name.toLowerCase() === key ||
+      c.slug.toLowerCase() === key ||
+      c.shortLabel.toLowerCase() === key
+  );
+  if (direct) return direct.name;
+
+  const alias = LEGACY_CATEGORY_ALIASES[key];
+  if (alias) {
+    const aliasHub = CATEGORY_HUBS.find(c => c.name.toLowerCase() === alias.toLowerCase());
+    if (aliasHub) return aliasHub.name;
+  }
+  return fallback;
 }
 
 export function getCategoryHubBySlug(slug?: string): CategoryHubConfig | undefined {
   if (!slug) return undefined;
   const clean = slug.trim().toLowerCase();
+  const direct = CATEGORY_HUBS.find(
+    c => c.slug.toLowerCase() === clean || c.name.toLowerCase() === clean
+  );
+  if (direct) return direct;
+
   const mappedName = LEGACY_CATEGORY_ALIASES[clean];
   if (mappedName) {
-    return CATEGORY_HUBS.find(c => c.name === mappedName);
+    return CATEGORY_HUBS.find(c => c.name.toLowerCase() === mappedName.toLowerCase());
   }
-  return CATEGORY_HUBS.find(c => c.slug === clean);
+  return undefined;
 }
 
 export function getCategoryHubByName(name?: string): CategoryHubConfig {
   const normalized = normalizeCategoryName(name);
-  return CATEGORY_HUBS.find(c => c.name === normalized) || CATEGORY_HUBS[0];
+  return (
+    CATEGORY_HUBS.find(c => c.name.toLowerCase() === normalized.toLowerCase()) ||
+    CATEGORY_HUBS[0]
+  );
 }

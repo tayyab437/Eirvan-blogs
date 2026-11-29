@@ -630,12 +630,18 @@ async function testFinalProposedRules() {
 
   // 10. Admin-only /adMetrics, /adMetricsArchive & /analytics
   await assertFails(getDoc(doc(unauthDb, 'adMetrics', 'ad-native')));
+  await assertFails(getDocs(collection(unauthDb, 'adMetrics')));
   await assertFails(getDocs(collection(ordinaryDb, 'adMetrics')));
+  await assertFails(getDocs(collection(unverifiedAdminDb, 'adMetrics')));
   await assertFails(setDoc(doc(unauthDb, 'adMetrics', 'ad-native'), { impressions: 999 }));
   await assertFails(updateDoc(doc(unauthDb, 'adMetrics', 'ad-native'), { impressions: 999 }));
   await assertFails(setDoc(doc(ordinaryDb, 'adMetrics', 'ad-native'), { impressions: 999 }));
   await assertSucceeds(setDoc(doc(adminDb, 'adMetrics', 'ad-native'), { id: 'ad-native', impressions: 250, clicks: 12 }));
   await assertSucceeds(getDoc(doc(docAdminDb, 'adMetrics', 'ad-native')));
+  await assertSucceeds(getDocs(collection(adminDb, 'adMetrics')));
+  await assertSucceeds(getDocs(collection(docAdminDb, 'adMetrics')));
+  await assertSucceeds(getDocs(collection(adminDb, 'articlePrivate')));
+  await assertSucceeds(getDocs(collection(adminDb, 'analytics')));
   await assertFails(getDoc(doc(unauthDb, 'adMetricsArchive', 'ad-native', 'chunks', 'c1')));
   await assertFails(getDoc(doc(ordinaryDb, 'adMetricsArchive', 'ad-native', 'chunks', 'c1')));
   await assertFails(setDoc(doc(unauthDb, 'adMetricsArchive', 'ad-native', 'chunks', 'c1'), { chunkIndex: 0 }));
@@ -650,6 +656,99 @@ async function testFinalProposedRules() {
   await assertFails(setDoc(doc(ordinaryDb, 'analytics', 'live_telemetry'), { totalPageviews: 0 }));
   await assertFails(setDoc(doc(ordinaryDb, 'analytics', 'live_telemetry'), { totalPageviews: increment(1), lastUpdated: '2026-11-20T00:00:00Z' }, { merge: true }));
   await assertSucceeds(getDoc(doc(adminDb, 'analytics', 'live_telemetry')));
+
+  // 10b. Admin-only /media library metadata collection
+  const validMediaDoc = {
+    id: 'media-001',
+    name: 'hero-diagram.webp',
+    url: '/uploads/media/hero-diagram-1764400000-a1b2.webp',
+    mediaType: 'image',
+    mimeType: 'image/webp',
+    sizeBytes: 42000,
+    alt: 'Editorial diagram',
+    width: 1200,
+    height: 675,
+    createdAt: '2026-11-29T08:00:00Z',
+    uploadedByUid: 'admin_001',
+    uploadedByEmail: 'ashfaqtayyab318@gmail.com'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'media', 'media-001'), validMediaDoc));
+  await assertSucceeds(getDoc(doc(adminDb, 'media', 'media-001')));
+  await assertSucceeds(getDocs(collection(adminDb, 'media')));
+  await assertSucceeds(updateDoc(doc(adminDb, 'media', 'media-001'), { name: 'updated-diagram.webp', alt: 'Updated diagram' }));
+  // Media security rejections (unauth, ordinary user, identity spoof, shadow field, immutable url change)
+  await assertFails(getDoc(doc(unauthDb, 'media', 'media-001')));
+  await assertFails(getDocs(collection(unauthDb, 'media')));
+  await assertFails(getDocs(collection(ordinaryDb, 'media')));
+  await assertFails(setDoc(doc(ordinaryDb, 'media', 'media-002'), { ...validMediaDoc, id: 'media-002', uploadedByUid: 'user_123', uploadedByEmail: 'reader@example.com' }));
+  await assertFails(setDoc(doc(adminDb, 'media', 'media-forged'), { ...validMediaDoc, id: 'media-forged', uploadedByUid: 'someone_else' }));
+  await assertFails(setDoc(doc(adminDb, 'media', 'media-shadow'), { ...validMediaDoc, id: 'media-shadow', isPublicAdmin: true }));
+  await assertFails(updateDoc(doc(adminDb, 'media', 'media-001'), { url: '/uploads/media/hijacked.webp' }));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'media', 'media-001')));
+
+  // 10c. Public-read / Admin-write /categories collection (Categories & Topic Clusters)
+  const validCategoryDoc = {
+    id: 'cat-science',
+    slug: 'science',
+    name: 'Science',
+    shortLabel: 'Science',
+    kicker: 'Physics · Climate · Space',
+    headline: 'Frontier Physical Sciences & Instrumentation',
+    description: 'Peer-reviewed coverage of climate instrumentation, space propulsion, and condensed-matter physics.',
+    metaTitle: 'Science Research & Physical Sciences Analysis',
+    metaDescription: 'Primary-sourced briefings covering physics, earth observation, and instrumentation.',
+    pillarTopic: 'Experimental Physics & Earth Systems',
+    clusters: ['Condensed Matter', 'Orbital Telemetry'],
+    faqs: [{ question: 'What belongs in Science?', answer: 'Primary-sourced physical sciences.' }],
+    order: 5,
+    updatedAt: '2026-11-29T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'categories', 'cat-science'), validCategoryDoc));
+  await assertSucceeds(getDoc(doc(unauthDb, 'categories', 'cat-science')));
+  await assertSucceeds(getDocs(collection(unauthDb, 'categories')));
+  await assertSucceeds(updateDoc(doc(adminDb, 'categories', 'cat-science'), { clusters: ['Condensed Matter', 'Orbital Telemetry', 'Cryogenics'], updatedAt: '2026-11-29T10:05:00Z' }));
+  await assertFails(setDoc(doc(unauthDb, 'categories', 'cat-hack'), { ...validCategoryDoc, id: 'cat-hack' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'categories', 'cat-hack'), { ...validCategoryDoc, id: 'cat-hack' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'categories', 'cat-science'), { name: 'Hacked' }));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'categories', 'cat-science')));
+  await assertFails(setDoc(doc(adminDb, 'categories', 'cat-empty-clusters'), { ...validCategoryDoc, id: 'cat-empty-clusters', clusters: [] }));
+  await assertFails(setDoc(doc(adminDb, 'categories', 'cat-bad-slug'), { ...validCategoryDoc, id: 'cat-bad-slug', slug: 'Invalid Slug!' }));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'categories', 'cat-science')));
+
+  // 10d. Public-read / Admin-write /authors collection (Editorial Masthead Authors)
+  const validAuthorDoc = {
+    id: 'auth-test-007',
+    slug: 'nadia-khoury',
+    name: 'Dr. Nadia Khoury',
+    role: 'Principal Bioengineering Correspondent',
+    department: 'Science Desk',
+    institution: 'EIRVAN Life Sciences Desk',
+    avatar: '/images/authors/evelyn-vance-400.webp',
+    bio: 'Dr. Nadia Khoury investigates biomanufacturing instrumentation and clinical diagnostics.',
+    shortBio: 'Covers biomanufacturing instrumentation and translational diagnostics.',
+    location: 'London · Basel',
+    expertise: ['Biomanufacturing', 'Clinical Diagnostics'],
+    education: 'Ph.D. in Bioengineering, Imperial College London',
+    socialLinks: {
+      linkedin: 'https://linkedin.com/company/eirvan',
+      website: 'https://eirvan.com/author/nadia-khoury'
+    },
+    verified: true,
+    order: 6,
+    updatedAt: '2026-11-29T11:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'authors', 'auth-test-007'), validAuthorDoc));
+  await assertSucceeds(getDoc(doc(unauthDb, 'authors', 'auth-test-007')));
+  await assertSucceeds(getDocs(collection(unauthDb, 'authors')));
+  await assertSucceeds(updateDoc(doc(adminDb, 'authors', 'auth-test-007'), { role: 'Senior Bioengineering Editor', updatedAt: '2026-11-29T11:05:00Z' }));
+  await assertFails(setDoc(doc(unauthDb, 'authors', 'auth-hack'), { ...validAuthorDoc, id: 'auth-hack' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'authors', 'auth-hack'), { ...validAuthorDoc, id: 'auth-hack' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'authors', 'auth-test-007'), { name: 'Hacked Author' }));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'authors', 'auth-test-007')));
+  await assertFails(setDoc(doc(adminDb, 'authors', 'auth-empty-exp'), { ...validAuthorDoc, id: 'auth-empty-exp', expertise: [] }));
+  await assertFails(setDoc(doc(adminDb, 'authors', 'auth-bad-slug'), { ...validAuthorDoc, id: 'auth-bad-slug', slug: 'Bad Author!' }));
+  await assertFails(setDoc(doc(adminDb, 'authors', 'auth-shadow-social'), { ...validAuthorDoc, id: 'auth-shadow-social', socialLinks: { secretHandle: 'hack' } }));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'authors', 'auth-test-007')));
 
   // 11. Admins collection client-write denial & existing unmatched document default deny
   await assertFails(getDoc(doc(unauthDb, 'admins', 'staff_99')));

@@ -46,7 +46,8 @@ export default defineConfig(() => {
             '**/images/articles/**',
             '**/images/editorial/**',
             '**/images/authors/**',
-            '**/assets/aistudio/**'
+            '**/assets/aistudio/**',
+            '**/uploads/media/**'
           ],
           runtimeCaching: [
             {
@@ -78,13 +79,16 @@ export default defineConfig(() => {
               }
             },
             {
-              urlPattern: /\/images\/.*\.(?:avif|webp|jpg|png)$/i,
+              urlPattern: /\/(?:images|uploads\/media)\/.*\.(?:avif|webp|jpg|jpeg|png|gif)$/i,
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'eirvan-local-images',
                 expiration: {
                   maxEntries: 80,
                   maxAgeSeconds: 60 * 60
+                },
+                cacheableResponse: {
+                  statuses: [0, 200]
                 }
               }
             }

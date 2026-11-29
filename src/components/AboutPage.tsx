@@ -9,17 +9,21 @@ import {
 } from 'lucide-react';
 import { Link } from '../utils/router';
 import { AUTHORS } from '../data/authors';
+import { AuthorProfile } from '../types/author';
 import { CATEGORY_HUBS } from '../data/categories';
 import { ResponsiveImage } from './ResponsiveImage';
 
 interface AboutPageProps {
   onBackToHome: () => void;
   onSelectCategory?: (category: string) => void;
+  authors?: AuthorProfile[];
 }
 
 export const AboutPage: React.FC<AboutPageProps> = ({
-  onBackToHome
+  onBackToHome,
+  authors
 }) => {
+  const activeAuthors = authors && authors.length > 0 ? authors : AUTHORS;
   const [copiedCitation, setCopiedCitation] = useState(false);
 
   const handleCopyCitation = () => {
@@ -188,7 +192,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            {AUTHORS.map(author => (
+            {activeAuthors.map(author => (
               <div
                 key={author.id}
                 className="bg-white rounded-2xl p-6 border border-stone-200 flex flex-col justify-between space-y-4"

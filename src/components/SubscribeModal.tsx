@@ -2,13 +2,16 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Mail, CheckCircle2, Shield, ArrowRight, Bell, Rss } from 'lucide-react';
 import { StorageService } from '../services/storage';
 import { CATEGORY_HUBS } from '../data/categories';
+import { CategoryHubConfig } from '../types/blog';
 
 interface SubscribeModalProps {
   isOpen: boolean;
   onClose: () => void;
+  categories?: CategoryHubConfig[];
 }
 
-export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose }) => {
+export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose, categories }) => {
+  const activeCategories = categories && categories.length > 0 ? categories : CATEGORY_HUBS;
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
@@ -169,7 +172,7 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose 
                   Editorial Sections of Interest
                 </span>
                 <div className="flex flex-wrap gap-2">
-                  {CATEGORY_HUBS.map(hub => {
+                  {activeCategories.map(hub => {
                     const isSelected = selectedTopics.includes(hub.name);
                     return (
                       <button

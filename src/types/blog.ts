@@ -216,8 +216,8 @@ export interface SEOAuditResult {
 
 export interface CategoryHubConfig {
   id: string;
-  slug: 'technology' | 'business' | 'lifestyle' | 'education' | 'news';
-  name: 'Technology' | 'Business' | 'Lifestyle' | 'Education' | 'News';
+  slug: string;
+  name: string;
   shortLabel: string;
   kicker: string;
   headline: string;
@@ -227,4 +227,22 @@ export interface CategoryHubConfig {
   pillarTopic: string;
   clusters: string[];
   faqs: FAQItem[];
+  order?: number;
+  updatedAt?: string;
 }
+
+export interface MediaAsset {
+  id: string;
+  name: string;
+  url: string;
+  mediaType: 'image' | 'video';
+  mimeType: string;
+  sizeBytes: number;
+  alt?: string;
+  width?: number;
+  height?: number;
+  createdAt: string;
+  uploadedByUid: string;
+  uploadedByEmail: string;
+}
+

@@ -153,6 +153,73 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["articleId"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Metadata for uploaded editorial image and video files stored in /uploads/media and cataloged for Admin Studio",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sizeBytes": { "type": "number" },
+        "alt": { "type": "string", "maxLength": 500 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedByEmail": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "required": ["id", "name", "url", "mediaType", "mimeType", "sizeBytes", "createdAt", "uploadedByUid", "uploadedByEmail"]
+    },
+    "CategoryHub": {
+      "title": "CategoryHub",
+      "description": "Public editorial category hub configuration including slug, SEO metadata, pillar topic, bounded topic clusters, and FAQs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "shortLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "kicker": { "type": "string", "maxLength": 200 },
+        "headline": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "metaTitle": { "type": "string", "maxLength": 300 },
+        "metaDescription": { "type": "string", "maxLength": 1000 },
+        "pillarTopic": { "type": "string", "maxLength": 200 },
+        "clusters": { "type": "array", "description": "Bounded list (1-30) of topic cluster labels belonging to this category" },
+        "faqs": { "type": "array", "description": "Bounded list (0-20) of category FAQ items" },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "slug", "name", "shortLabel", "kicker", "headline", "description", "metaTitle", "metaDescription", "pillarTopic", "clusters", "faqs"]
+    },
+    "AuthorProfile": {
+      "title": "AuthorProfile",
+      "description": "Public editorial masthead author profile including biography, department, expertise areas, and social links",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "institution": { "type": "string", "maxLength": 160 },
+        "avatar": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "bio": { "type": "string", "maxLength": 3000 },
+        "shortBio": { "type": "string", "maxLength": 500 },
+        "location": { "type": "string", "maxLength": 160 },
+        "expertise": { "type": "array", "description": "Bounded list (1-20) of author expertise areas" },
+        "education": { "type": "string", "maxLength": 300 },
+        "socialLinks": { "type": "object", "description": "Optional social URLs (twitter, linkedin, github, scholar, website)" },
+        "verified": { "type": "boolean" },
+        "featuredArticleSlug": { "type": "string", "maxLength": 256 },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "slug", "name", "role", "department", "avatar", "bio", "shortBio", "location", "expertise", "education", "socialLinks", "verified"]
     }
   },
   "firestore": {
@@ -183,6 +250,18 @@
     "/admins/{adminId}": {
       "schema": "AdminProfile",
       "description": "Authorized administrator whitelist collection"
+    },
+    "/media/{mediaId}": {
+      "schema": "MediaAsset",
+      "description": "Admin-managed library of uploaded image and video metadata records"
+    },
+    "/categories/{categoryId}": {
+      "schema": "CategoryHub",
+      "description": "Public editorial category hubs and topic clusters (public read, admin-only write)"
+    },
+    "/authors/{authorId}": {
+      "schema": "AuthorProfile",
+      "description": "Public editorial masthead author profiles (public read, admin-only write)"
     }
   }
 }

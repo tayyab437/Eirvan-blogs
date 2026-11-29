@@ -30,7 +30,19 @@ import {
   History,
   ShieldCheck,
   FileJson,
-  Upload
+  Upload,
+  Image as ImageIcon,
+  Film,
+  FolderOpen,
+  RefreshCw,
+  Check,
+  Layers,
+  Tag,
+  Users,
+  UserCheck,
+  MapPin,
+  GraduationCap,
+  Building
 } from 'lucide-react';
 import { PWAInstallButton } from '../PWAInstallButton';
 import {
@@ -39,7 +51,8 @@ import {
 } from '../../utils/articleJsonImport';
 import jsonImportGuideMarkdown from '../../../JSON_ARTICLE_IMPORT_GUIDE.md?raw';
 import { AIService, GeneratedOutlineResponse } from '../../services/ai-service';
-import { AUTHORS } from '../../data/authors';
+import { AUTHORS, DEFAULT_AUTHORS, slugifyAuthorSlug } from '../../data/authors';
+import { AuthorProfile } from '../../types/author';
 import { AdminUser } from '../../services/auth-service';
 import {
   applyAuthorizedApproval,
@@ -47,17 +60,25 @@ import {
   invalidateApprovalOnSubstantiveChange,
   validateEditorialApproval
 } from '../../utils/editorialApproval';
-import { CATEGORY_HUBS, getCategoryHubByName, normalizeCategoryName } from '../../data/categories';
+import {
+  CATEGORY_HUBS,
+  DEFAULT_CATEGORY_HUBS,
+  getCategoryHubByName,
+  normalizeCategoryName,
+  slugifyCategorySlug
+} from '../../data/categories';
 import {
   Article,
   ArticleStatus,
   ArticleSchemaType,
+  CategoryHubConfig,
   RobotsDirective,
   SearchIntent,
   PublicAdSlot,
   AdMetricsLoadStatus,
   AdSlotConfig,
-  VisitorAnalytics
+  VisitorAnalytics,
+  MediaAsset
 } from '../../types/blog';
 import { StorageService, toPublicAdSlot } from '../../services/storage';
 import { FirebaseAdminService } from '../../services/firebase-admin';
@@ -72,6 +93,14 @@ interface AdminDashboardProps {
   adSlots: AdSlotConfig[];
   adMetricsStatus?: AdMetricsLoadStatus;
   analytics: VisitorAnalytics;
+  mediaAssets?: MediaAsset[];
+  onMediaChange?: (nextMedia: MediaAsset[]) => void;
+  categories?: CategoryHubConfig[];
+  categoriesSeededInFirestore?: boolean;
+  onCategoriesChange?: (nextCategories: CategoryHubConfig[]) => void;
+  authors?: AuthorProfile[];
+  authorsSeededInFirestore?: boolean;
+  onAuthorsChange?: (nextAuthors: AuthorProfile[]) => void;
   onRefreshData: () => void;
   onPreviewSERP: (article: Article) => void;
   onExitAdmin: () => void;
@@ -105,11 +134,34 @@ function slugifyTitle(text: string): string {
     .replace(/(^-|-$)/g, '');
 }
 
+function formatMediaBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function escapeMediaHtmlAttr(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   articles,
   adSlots,
   adMetricsStatus = 'ready',
   analytics,
+  mediaAssets = [],
+  onMediaChange,
+  categories = CATEGORY_HUBS,
+  categoriesSeededInFirestore = false,
+  onCategoriesChange,
+  authors = AUTHORS,
+  authorsSeededInFirestore = false,
+  onAuthorsChange,
   onRefreshData,
   onPreviewSERP,
   onExitAdmin,
@@ -117,7 +169,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   adminUser,
   onLogout
 }) => {
-  const [activeTab, setActiveTab] = useState<'articles' | 'editor' | 'ads' | 'analytics' | 'technical'>('articles');
+  const activeCategories = categories.length > 0 ? categories : DEFAULT_CATEGORY_HUBS;
+  const activeAuthors = authors.length > 0 ? authors : DEFAULT_AUTHORS;
+
+  const [activeTab, setActiveTab] = useState<
+    'articles' | 'editor' | 'categories' | 'authors' | 'media' | 'ads' | 'analytics' | 'technical'
+  >('articles');
   const [searchFilter, setSearchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<ArticleStatus | 'all'>('all');
   const [articleSort, setArticleSort] = useState<'latest' | 'views'>('latest');
@@ -132,6 +189,126 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const privateNotesDirtyRef = useRef(false);
   const privateNotesRequestIdRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
+
+  // Categories & Topic Clusters Management State
+  const [isCategoryFormOpen, setIsCategoryFormOpen] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [categoryForm, setCategoryForm] = useState<{
+    id?: string;
+    name: string;
+    slug: string;
+    shortLabel: string;
+    kicker: string;
+    headline: string;
+    description: string;
+    metaTitle: string;
+    metaDescription: string;
+    pillarTopic: string;
+    order: number;
+    clusters: string[];
+    faqs: { question: string; answer: string }[];
+  }>({
+    name: '',
+    slug: '',
+    shortLabel: '',
+    kicker: '',
+    headline: '',
+    description: '',
+    metaTitle: '',
+    metaDescription: '',
+    pillarTopic: '',
+    order: 0,
+    clusters: ['General Coverage'],
+    faqs: []
+  });
+  const [categoryFormClusterInput, setCategoryFormClusterInput] = useState('');
+  const [newClusterInputs, setNewClusterInputs] = useState<Record<string, string>>({});
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+  const [isSavingCategory, setIsSavingCategory] = useState(false);
+  const [confirmDeleteCategoryId, setConfirmDeleteCategoryId] = useState<string | null>(null);
+  const [confirmResetCategories, setConfirmResetCategories] = useState(false);
+
+  // Authors & Masthead Management State
+  const [isAuthorFormOpen, setIsAuthorFormOpen] = useState(false);
+  const [editingAuthorId, setEditingAuthorId] = useState<string | null>(null);
+  const [authorForm, setAuthorForm] = useState<{
+    id?: string;
+    name: string;
+    slug: string;
+    role: string;
+    department: string;
+    institution: string;
+    avatar: string;
+    shortBio: string;
+    bio: string;
+    location: string;
+    education: string;
+    expertise: string[];
+    verified: boolean;
+    featuredArticleSlug: string;
+    order: number;
+    socialLinks: {
+      twitter: string;
+      linkedin: string;
+      github: string;
+      scholar: string;
+      website: string;
+    };
+  }>({
+    name: '',
+    slug: '',
+    role: '',
+    department: '',
+    institution: 'EIRVAN Publication',
+    avatar: '/images/brand/eirvan-icon-192.webp',
+    shortBio: '',
+    bio: '',
+    location: 'New York · London',
+    education: 'EIRVAN Editorial Masthead',
+    expertise: ['Primary-Source Reporting'],
+    verified: true,
+    featuredArticleSlug: '',
+    order: 0,
+    socialLinks: {
+      twitter: '',
+      linkedin: '',
+      github: '',
+      scholar: '',
+      website: ''
+    }
+  });
+  const [authorExpertiseInput, setAuthorExpertiseInput] = useState('');
+  const [authorError, setAuthorError] = useState<string | null>(null);
+  const [isSavingAuthor, setIsSavingAuthor] = useState(false);
+  const [confirmDeleteAuthorId, setConfirmDeleteAuthorId] = useState<string | null>(null);
+  const [confirmResetAuthors, setConfirmResetAuthors] = useState(false);
+  const [isUploadingAuthorAvatar, setIsUploadingAuthorAvatar] = useState(false);
+  const [isAuthorMediaPickerOpen, setIsAuthorMediaPickerOpen] = useState(false);
+
+  // Media Library & Hero Image Upload State
+  const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'video'>('all');
+  const [mediaSearch, setMediaSearch] = useState('');
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [mediaUploadStatus, setMediaUploadStatus] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [isDraggingMedia, setIsDraggingMedia] = useState(false);
+  const [confirmDeleteMediaId, setConfirmDeleteMediaId] = useState<string | null>(null);
+  const [copiedMediaId, setCopiedMediaId] = useState<string | null>(null);
+  const [editingMediaAltId, setEditingMediaAltId] = useState<string | null>(null);
+  const [editingMediaAltValue, setEditingMediaAltValue] = useState('');
+  const [isSyncingDiskMedia, setIsSyncingDiskMedia] = useState(false);
+  const [isUploadingHeroImage, setIsUploadingHeroImage] = useState(false);
+  const [heroUploadError, setHeroUploadError] = useState<string | null>(null);
+  const [isMediaPickerOpen, setIsMediaPickerOpen] = useState(false);
+  const [heroImagePreviewBroken, setHeroImagePreviewBroken] = useState(false);
+  const [brokenMediaIds, setBrokenMediaIds] = useState<Record<string, boolean>>({});
+  const [isAddMediaUrlOpen, setIsAddMediaUrlOpen] = useState(false);
+  const [externalMediaUrl, setExternalMediaUrl] = useState('');
+  const [externalMediaName, setExternalMediaName] = useState('');
+  const [externalMediaAlt, setExternalMediaAlt] = useState('');
+  const [externalMediaType, setExternalMediaType] = useState<'image' | 'video'>('image');
+  const [isSavingExternalMedia, setIsSavingExternalMedia] = useState(false);
+  const diskSyncedOnceRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -152,11 +329,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     topicCluster: 'Neuromorphic Silicon',
     tags: ['Technology', 'Analysis'],
     author: {
-      name: AUTHORS[0].name,
-      role: AUTHORS[0].role,
-      avatar: AUTHORS[0].avatar,
-      slug: AUTHORS[0].slug,
-      verified: true
+      name: (activeAuthors[0] || DEFAULT_AUTHORS[0]).name,
+      role: (activeAuthors[0] || DEFAULT_AUTHORS[0]).role,
+      avatar: (activeAuthors[0] || DEFAULT_AUTHORS[0]).avatar,
+      slug: (activeAuthors[0] || DEFAULT_AUTHORS[0]).slug,
+      verified: (activeAuthors[0] || DEFAULT_AUTHORS[0]).verified
     },
     reviewer: undefined,
     readTimeMinutes: 5,
@@ -211,6 +388,262 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const showNotification = (msg: string) => {
     setNotification(msg);
     setTimeout(() => setNotification(null), 3500);
+  };
+
+  useEffect(() => {
+    setHeroImagePreviewBroken(false);
+  }, [editorForm.featuredImage]);
+
+  const appendOrReplaceMediaInState = (added: MediaAsset[]) => {
+    if (added.length === 0) return;
+    const map = new Map<string, MediaAsset>();
+    added.forEach(item => map.set(item.id, item));
+    mediaAssets.forEach(item => {
+      if (!map.has(item.id)) map.set(item.id, item);
+    });
+    const next = Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    StorageService.saveMedia(next);
+    onMediaChange?.(next);
+  };
+
+  const handleSyncDiskMedia = async (silent = false) => {
+    if (!adminUser?.uid) return;
+    if (!FirebaseAdminService.canSyncDiskMedia()) {
+      if (!silent) {
+        showNotification(
+          'Static production host detected: use Upload Images/Videos (Firebase Storage) or Add by URL.'
+        );
+      }
+      return;
+    }
+    setIsSyncingDiskMedia(true);
+    if (!silent) setMediaError(null);
+    try {
+      const diskFiles = await FirebaseAdminService.listDiskMediaFiles();
+      const existingUrls = new Set(mediaAssets.map(m => m.url));
+      const missing = diskFiles.filter(f => !existingUrls.has(f.url));
+      const registered: MediaAsset[] = [];
+      for (const item of missing) {
+        const saved = await FirebaseAdminService.registerExistingDiskMedia(item);
+        if (saved) registered.push(saved);
+      }
+      if (registered.length > 0) {
+        appendOrReplaceMediaInState(registered);
+        if (!silent) {
+          showNotification(`Synced ${registered.length} media file(s) from server storage.`);
+        }
+      } else if (!silent) {
+        showNotification('Media library is up to date with server storage.');
+      }
+    } catch (e) {
+      if (!silent) {
+        setMediaError(e instanceof Error ? e.message : 'Unable to sync media files from server.');
+      }
+    } finally {
+      if (isMountedRef.current) setIsSyncingDiskMedia(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      activeTab === 'media' &&
+      adminUser?.uid &&
+      !diskSyncedOnceRef.current &&
+      FirebaseAdminService.canSyncDiskMedia()
+    ) {
+      diskSyncedOnceRef.current = true;
+      void handleSyncDiskMedia(true);
+    }
+  }, [activeTab, adminUser?.uid]);
+
+  const handleAddExternalMediaUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMediaError(null);
+    setIsSavingExternalMedia(true);
+    try {
+      const asset = await FirebaseAdminService.registerExternalMediaUrl({
+        url: externalMediaUrl,
+        name: externalMediaName,
+        alt: externalMediaAlt,
+        mediaType: externalMediaType
+      });
+      appendOrReplaceMediaInState([asset]);
+      setExternalMediaUrl('');
+      setExternalMediaName('');
+      setExternalMediaAlt('');
+      setIsAddMediaUrlOpen(false);
+      showNotification(`Registered "${asset.name}" in Media Library.`);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : 'Failed to register media URL.');
+    } finally {
+      if (isMountedRef.current) setIsSavingExternalMedia(false);
+    }
+  };
+
+  const handleUploadMediaFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    setMediaError(null);
+    setIsUploadingMedia(true);
+    const uploadedAssets: MediaAsset[] = [];
+    const errors: string[] = [];
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setMediaUploadStatus(`Uploading ${i + 1} of ${files.length}: ${file.name}...`);
+        try {
+          const asset = await FirebaseAdminService.uploadMediaFile(file, {
+            onProgressLabel: label => setMediaUploadStatus(label)
+          });
+          uploadedAssets.push(asset);
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : `Failed to upload ${file.name}`);
+        }
+      }
+
+      if (uploadedAssets.length > 0) {
+        appendOrReplaceMediaInState(uploadedAssets);
+        showNotification(`Uploaded ${uploadedAssets.length} media file(s) to library.`);
+      }
+      if (errors.length > 0) {
+        setMediaError(errors.join(' | '));
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsUploadingMedia(false);
+        setMediaUploadStatus(null);
+      }
+    }
+  };
+
+  const handleHeroImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setHeroUploadError('Please select an image file (JPG, PNG, WebP, AVIF, or GIF) for the article hero image.');
+      return;
+    }
+
+    setHeroUploadError(null);
+    setIsUploadingHeroImage(true);
+    try {
+      const asset = await FirebaseAdminService.uploadMediaFile(file, {
+        alt: editorForm.imageAlt || editorForm.title || undefined
+      });
+      appendOrReplaceMediaInState([asset]);
+      setEditorForm(prev => {
+        const isDefaultSocial =
+          !prev.socialImage ||
+          prev.socialImage === '/images/editorial/about-library-1200.jpg';
+        const isPlaceholderAlt =
+          !prev.imageAlt ||
+          prev.imageAlt === 'Detailed editorial illustration' ||
+          prev.imageAlt === 'Technical editorial figure';
+        return {
+          ...prev,
+          featuredImage: asset.url,
+          socialImage: isDefaultSocial ? asset.url : prev.socialImage,
+          imageAlt: isPlaceholderAlt ? (asset.alt || prev.title || file.name.replace(/\.[^.]+$/, '')) : prev.imageAlt
+        };
+      });
+      setHeroImagePreviewBroken(false);
+      showNotification(`Uploaded "${asset.name}" and set as article hero image.`);
+    } catch (err) {
+      setHeroUploadError(err instanceof Error ? err.message : 'Failed to upload article image.');
+    } finally {
+      if (isMountedRef.current) setIsUploadingHeroImage(false);
+    }
+  };
+
+  const handleCopyMediaUrl = async (asset: MediaAsset) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(asset.url);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = asset.url;
+        textarea.style.position = 'fixed';
+        textarea.style.top = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setCopiedMediaId(asset.id);
+      setTimeout(() => {
+        if (isMountedRef.current) setCopiedMediaId(null);
+      }, 2000);
+      showNotification(`Copied URL: ${asset.url}`);
+    } catch {
+      setMediaError(`Unable to copy automatically. URL: ${asset.url}`);
+    }
+  };
+
+  const handleUseMediaInStory = (asset: MediaAsset) => {
+    if (!editingArticle && !editorForm.title && !editorForm.id) {
+      handleStartNewArticle();
+    }
+    if (asset.mediaType === 'image') {
+      setEditorForm(prev => {
+        const isDefaultSocial =
+          !prev.socialImage ||
+          prev.socialImage === '/images/editorial/about-library-1200.jpg';
+        const isPlaceholderAlt =
+          !prev.imageAlt ||
+          prev.imageAlt === 'Detailed editorial illustration' ||
+          prev.imageAlt === 'Technical editorial figure';
+        return {
+          ...prev,
+          featuredImage: asset.url,
+          socialImage: isDefaultSocial ? asset.url : prev.socialImage,
+          imageAlt: asset.alt || (isPlaceholderAlt ? asset.name.replace(/\.[^.]+$/, '') : prev.imageAlt)
+        };
+      });
+      setActiveTab('editor');
+      showNotification(`Set "${asset.name}" as article hero image.`);
+    } else {
+      const safeUrl = escapeMediaHtmlAttr(asset.url);
+      const caption = escapeMediaHtmlAttr(asset.alt || asset.name);
+      const videoBlock = `\n<figure class="my-6">\n  <video src="${safeUrl}" controls preload="metadata" playsinline class="w-full rounded-xl"></video>\n  <figcaption>${caption}</figcaption>\n</figure>`;
+      setEditorForm(prev => ({
+        ...prev,
+        contentHtml: `${prev.contentHtml || ''}${videoBlock}`
+      }));
+      setActiveTab('editor');
+      showNotification(`Inserted video "${asset.name}" into HTML Article Body.`);
+    }
+  };
+
+  const handleSaveMediaAlt = async (asset: MediaAsset) => {
+    const trimmed = editingMediaAltValue.trim();
+    try {
+      await FirebaseAdminService.updateMediaMetadata(asset.id, { alt: trimmed });
+      const next = mediaAssets.map(m => (m.id === asset.id ? { ...m, alt: trimmed } : m));
+      StorageService.saveMedia(next);
+      onMediaChange?.(next);
+      setEditingMediaAltId(null);
+      showNotification('Updated media alt/caption text.');
+    } catch (e) {
+      setMediaError(e instanceof Error ? e.message : 'Failed to update media caption.');
+    }
+  };
+
+  const handleDeleteMedia = async (asset: MediaAsset) => {
+    setMediaError(null);
+    try {
+      await FirebaseAdminService.deleteMediaAsset(asset);
+      const next = mediaAssets.filter(m => m.id !== asset.id);
+      StorageService.saveMedia(next);
+      onMediaChange?.(next);
+      setConfirmDeleteMediaId(null);
+      showNotification(`Deleted "${asset.name}" from Media Library.`);
+    } catch (e) {
+      setMediaError(e instanceof Error ? e.message : 'Failed to delete media file.');
+    }
   };
 
   const handleCopyJsonGuide = async () => {
@@ -364,6 +797,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleStartNewArticle = () => {
+    const defaultHub = activeCategories[0] || DEFAULT_CATEGORY_HUBS[0];
+    const defaultAuthor = activeAuthors[0] || DEFAULT_AUTHORS[0];
     setEditingArticle(null);
     setValidationError(null);
     setJsonImportErrors([]);
@@ -381,16 +816,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       metaTitle: '',
       metaDescription: '',
       canonicalUrl: `https://eirvan.com/articles/${slug}`,
-      category: 'Technology',
-      topicCluster: 'Neuromorphic Silicon',
+      category: defaultHub.name,
+      topicCluster: defaultHub.clusters[0] || 'General Coverage',
       tags: ['Analysis'],
       author: {
-        name: AUTHORS[0].name,
-        role: AUTHORS[0].role,
-        avatar: AUTHORS[0].avatar,
-        slug: AUTHORS[0].slug,
-        bio: AUTHORS[0].shortBio,
-        verified: true
+        name: defaultAuthor.name,
+        role: defaultAuthor.role,
+        avatar: defaultAuthor.avatar,
+        slug: defaultAuthor.slug,
+        bio: defaultAuthor.shortBio,
+        verified: defaultAuthor.verified
       },
       reviewer: undefined,
       publishedAt: new Date().toISOString(),
@@ -591,11 +1026,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       topicCluster: editorForm.topicCluster || getCategoryHubByName(normalizedCat).clusters[0],
       tags: editorForm.tags && editorForm.tags.length > 0 ? editorForm.tags : [normalizedCat],
       author: editorForm.author || {
-        name: AUTHORS[0].name,
-        role: AUTHORS[0].role,
-        avatar: AUTHORS[0].avatar,
-        slug: AUTHORS[0].slug,
-        verified: true
+        name: (activeAuthors[0] || DEFAULT_AUTHORS[0]).name,
+        role: (activeAuthors[0] || DEFAULT_AUTHORS[0]).role,
+        avatar: (activeAuthors[0] || DEFAULT_AUTHORS[0]).avatar,
+        slug: (activeAuthors[0] || DEFAULT_AUTHORS[0]).slug,
+        verified: (activeAuthors[0] || DEFAULT_AUTHORS[0]).verified
       },
       reviewer: editorForm.reviewer,
       publishedAt: editorForm.publishedAt || editingArticle?.publishedAt || new Date().toISOString(),
@@ -778,6 +1213,513 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  // Categories & Topic Clusters Management Handlers
+  const handleStartNewCategory = () => {
+    setCategoryError(null);
+    setEditingCategoryId(null);
+    setCategoryFormClusterInput('');
+    setCategoryForm({
+      name: '',
+      slug: '',
+      shortLabel: '',
+      kicker: '',
+      headline: '',
+      description: '',
+      metaTitle: '',
+      metaDescription: '',
+      pillarTopic: '',
+      order: activeCategories.length,
+      clusters: ['General Coverage'],
+      faqs: []
+    });
+    setIsCategoryFormOpen(true);
+  };
+
+  const handleEditCategory = (hub: CategoryHubConfig) => {
+    setCategoryError(null);
+    setEditingCategoryId(hub.id);
+    setCategoryFormClusterInput('');
+    setCategoryForm({
+      id: hub.id,
+      name: hub.name,
+      slug: hub.slug,
+      shortLabel: hub.shortLabel,
+      kicker: hub.kicker,
+      headline: hub.headline,
+      description: hub.description,
+      metaTitle: hub.metaTitle,
+      metaDescription: hub.metaDescription,
+      pillarTopic: hub.pillarTopic,
+      order: hub.order ?? 0,
+      clusters: [...hub.clusters],
+      faqs: hub.faqs.map(f => ({ ...f }))
+    });
+    setIsCategoryFormOpen(true);
+  };
+
+  const handleAddFormCluster = () => {
+    const clean = categoryFormClusterInput.trim().slice(0, 100);
+    if (!clean) return;
+    if (categoryForm.clusters.some(c => c.toLowerCase() === clean.toLowerCase())) {
+      setCategoryError(`Topic cluster "${clean}" already exists in this category.`);
+      return;
+    }
+    if (categoryForm.clusters.length >= 30) {
+      setCategoryError('Maximum of 30 topic clusters per category reached.');
+      return;
+    }
+    setCategoryError(null);
+    setCategoryForm(prev => ({
+      ...prev,
+      clusters: [...prev.clusters, clean]
+    }));
+    setCategoryFormClusterInput('');
+  };
+
+  const handleRemoveFormCluster = (clusterName: string) => {
+    if (categoryForm.clusters.length <= 1) {
+      setCategoryError('Every category hub must retain at least 1 topic cluster.');
+      return;
+    }
+    setCategoryError(null);
+    setCategoryForm(prev => ({
+      ...prev,
+      clusters: prev.clusters.filter(c => c !== clusterName)
+    }));
+  };
+
+  const handleSaveCategoryForm = async () => {
+    setCategoryError(null);
+    const trimmedName = categoryForm.name.trim();
+    if (!trimmedName) {
+      setCategoryError('Category Name is required.');
+      return;
+    }
+    const cleanSlug = slugifyCategorySlug(categoryForm.slug || trimmedName);
+    if (!cleanSlug) {
+      setCategoryError('Provide a valid lowercase URL slug (letters, numbers, hyphens).');
+      return;
+    }
+    const targetId = editingCategoryId || `cat-${cleanSlug}`;
+    const duplicateSlug = activeCategories.find(
+      c => c.id !== targetId && c.slug.toLowerCase() === cleanSlug.toLowerCase()
+    );
+    if (duplicateSlug) {
+      setCategoryError(
+        `Slug "/category/${cleanSlug}" is already assigned to "${duplicateSlug.name}".`
+      );
+      return;
+    }
+    const duplicateName = activeCategories.find(
+      c => c.id !== targetId && c.name.toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (duplicateName) {
+      setCategoryError(`Category "${trimmedName}" already exists.`);
+      return;
+    }
+    if (categoryForm.clusters.length === 0) {
+      setCategoryError('Add at least 1 topic cluster to this category.');
+      return;
+    }
+
+    const candidateHub: CategoryHubConfig = {
+      id: targetId,
+      slug: cleanSlug,
+      name: trimmedName.slice(0, 100),
+      shortLabel: (categoryForm.shortLabel.trim() || trimmedName).slice(0, 60),
+      kicker: (categoryForm.kicker.trim() || `${trimmedName} Desk`).slice(0, 200),
+      headline: (categoryForm.headline.trim() || `${trimmedName} Briefings & Research`).slice(0, 300),
+      description: (
+        categoryForm.description.trim() ||
+        `Primary-sourced reporting and analysis from the EIRVAN ${trimmedName} desk.`
+      ).slice(0, 1000),
+      metaTitle: (
+        categoryForm.metaTitle.trim() || `${trimmedName}: ${categoryForm.headline.trim() || 'Editorial Briefings'}`
+      ).slice(0, 300),
+      metaDescription: (
+        categoryForm.metaDescription.trim() ||
+        categoryForm.description.trim() ||
+        `Primary-sourced reporting and analysis from the EIRVAN ${trimmedName} desk.`
+      ).slice(0, 1000),
+      pillarTopic: (categoryForm.pillarTopic.trim() || trimmedName).slice(0, 200),
+      order: Math.max(0, Math.min(1000, Math.floor(Number(categoryForm.order) || 0))),
+      clusters: categoryForm.clusters.slice(0, 30),
+      faqs: categoryForm.faqs
+        .filter(f => f.question.trim() && f.answer.trim())
+        .slice(0, 20)
+        .map(f => ({
+          question: f.question.trim().slice(0, 300),
+          answer: f.answer.trim().slice(0, 1500)
+        }))
+    };
+
+    setIsSavingCategory(true);
+    try {
+      const saved = await FirebaseAdminService.saveCategoryHub(
+        candidateHub,
+        categoriesSeededInFirestore ? undefined : activeCategories
+      );
+      const exists = activeCategories.some(c => c.id === saved.id);
+      const nextList = exists
+        ? activeCategories.map(c => (c.id === saved.id ? saved : c))
+        : [...activeCategories, saved];
+      onCategoriesChange?.(nextList);
+      setIsCategoryFormOpen(false);
+      setEditingCategoryId(null);
+      showNotification(`Saved category "${saved.name}" (/category/${saved.slug}).`);
+    } catch (e) {
+      setCategoryError(e instanceof Error ? e.message : 'Failed to save category in Firestore.');
+    } finally {
+      if (isMountedRef.current) setIsSavingCategory(false);
+    }
+  };
+
+  const handleDeleteCategory = async (hub: CategoryHubConfig) => {
+    setCategoryError(null);
+    if (activeCategories.length <= 1) {
+      setCategoryError('At least 1 category hub must remain active on the publication.');
+      setConfirmDeleteCategoryId(null);
+      return;
+    }
+    setIsSavingCategory(true);
+    try {
+      await FirebaseAdminService.deleteCategoryHub(
+        hub.id,
+        categoriesSeededInFirestore ? undefined : activeCategories
+      );
+      const nextList = activeCategories.filter(c => c.id !== hub.id);
+      onCategoriesChange?.(nextList);
+      setConfirmDeleteCategoryId(null);
+      showNotification(`Removed category "${hub.name}".`);
+    } catch (e) {
+      setCategoryError(e instanceof Error ? e.message : 'Failed to delete category from Firestore.');
+    } finally {
+      if (isMountedRef.current) setIsSavingCategory(false);
+    }
+  };
+
+  const handleQuickAddCluster = async (hub: CategoryHubConfig) => {
+    setCategoryError(null);
+    const rawCluster = (newClusterInputs[hub.id] || '').trim().slice(0, 100);
+    if (!rawCluster) return;
+    if (hub.clusters.some(c => c.toLowerCase() === rawCluster.toLowerCase())) {
+      setCategoryError(`Cluster "${rawCluster}" already exists inside ${hub.name}.`);
+      return;
+    }
+    if (hub.clusters.length >= 30) {
+      setCategoryError(`Maximum of 30 clusters reached for ${hub.name}.`);
+      return;
+    }
+    setIsSavingCategory(true);
+    try {
+      const updated = await FirebaseAdminService.saveCategoryHub(
+        { ...hub, clusters: [...hub.clusters, rawCluster] },
+        categoriesSeededInFirestore ? undefined : activeCategories
+      );
+      const nextList = activeCategories.map(c => (c.id === updated.id ? updated : c));
+      onCategoriesChange?.(nextList);
+      setNewClusterInputs(prev => ({ ...prev, [hub.id]: '' }));
+      showNotification(`Added cluster "${rawCluster}" to ${hub.name}.`);
+    } catch (e) {
+      setCategoryError(e instanceof Error ? e.message : 'Failed to add topic cluster.');
+    } finally {
+      if (isMountedRef.current) setIsSavingCategory(false);
+    }
+  };
+
+  const handleQuickRemoveCluster = async (hub: CategoryHubConfig, clusterName: string) => {
+    setCategoryError(null);
+    if (hub.clusters.length <= 1) {
+      setCategoryError(`"${hub.name}" must keep at least 1 topic cluster.`);
+      return;
+    }
+    setIsSavingCategory(true);
+    try {
+      const updated = await FirebaseAdminService.saveCategoryHub(
+        { ...hub, clusters: hub.clusters.filter(c => c !== clusterName) },
+        categoriesSeededInFirestore ? undefined : activeCategories
+      );
+      const nextList = activeCategories.map(c => (c.id === updated.id ? updated : c));
+      onCategoriesChange?.(nextList);
+      showNotification(`Removed cluster "${clusterName}" from ${hub.name}.`);
+    } catch (e) {
+      setCategoryError(e instanceof Error ? e.message : 'Failed to remove topic cluster.');
+    } finally {
+      if (isMountedRef.current) setIsSavingCategory(false);
+    }
+  };
+
+  const handleResetCategoriesToDefaults = async () => {
+    setCategoryError(null);
+    setIsSavingCategory(true);
+    try {
+      const defaults = await FirebaseAdminService.resetCategoriesToDefaults();
+      onCategoriesChange?.(defaults);
+      setConfirmResetCategories(false);
+      setIsCategoryFormOpen(false);
+      showNotification('Restored all 5 default EIRVAN categories and topic clusters.');
+    } catch (e) {
+      setCategoryError(e instanceof Error ? e.message : 'Failed to reset categories.');
+    } finally {
+      if (isMountedRef.current) setIsSavingCategory(false);
+    }
+  };
+
+  // Authors & Masthead Management Handlers
+  const handleStartNewAuthor = () => {
+    setAuthorError(null);
+    setEditingAuthorId(null);
+    setAuthorExpertiseInput('');
+    setIsAuthorMediaPickerOpen(false);
+    setAuthorForm({
+      name: '',
+      slug: '',
+      role: 'Contributing Analyst',
+      department: 'Editorial Desk',
+      institution: 'EIRVAN Publication',
+      avatar: '/images/brand/eirvan-icon-192.webp',
+      shortBio: '',
+      bio: '',
+      location: 'New York · London',
+      education: 'EIRVAN Editorial Masthead',
+      expertise: ['Primary-Source Reporting'],
+      verified: true,
+      featuredArticleSlug: '',
+      order: activeAuthors.length,
+      socialLinks: {
+        twitter: '',
+        linkedin: '',
+        github: '',
+        scholar: '',
+        website: ''
+      }
+    });
+    setIsAuthorFormOpen(true);
+  };
+
+  const handleEditAuthor = (author: AuthorProfile) => {
+    setAuthorError(null);
+    setEditingAuthorId(author.id);
+    setAuthorExpertiseInput('');
+    setIsAuthorMediaPickerOpen(false);
+    setAuthorForm({
+      id: author.id,
+      name: author.name,
+      slug: author.slug,
+      role: author.role,
+      department: author.department,
+      institution: author.institution || 'EIRVAN Publication',
+      avatar: author.avatar || '/images/brand/eirvan-icon-192.webp',
+      shortBio: author.shortBio,
+      bio: author.bio,
+      location: author.location || '',
+      education: author.education || '',
+      expertise: author.expertise.length > 0 ? [...author.expertise] : ['Primary-Source Reporting'],
+      verified: author.verified,
+      featuredArticleSlug: author.featuredArticleSlug || '',
+      order: author.order ?? 0,
+      socialLinks: {
+        twitter: author.socialLinks?.twitter || '',
+        linkedin: author.socialLinks?.linkedin || '',
+        github: author.socialLinks?.github || '',
+        scholar: author.socialLinks?.scholar || '',
+        website: author.socialLinks?.website || ''
+      }
+    });
+    setIsAuthorFormOpen(true);
+  };
+
+  const handleAddAuthorExpertise = () => {
+    const clean = authorExpertiseInput.trim().slice(0, 100);
+    if (!clean) return;
+    if (authorForm.expertise.some(item => item.toLowerCase() === clean.toLowerCase())) {
+      setAuthorError(`Expertise topic "${clean}" is already listed.`);
+      return;
+    }
+    if (authorForm.expertise.length >= 20) {
+      setAuthorError('Maximum of 20 expertise topics per author reached.');
+      return;
+    }
+    setAuthorError(null);
+    setAuthorForm(prev => ({
+      ...prev,
+      expertise: [...prev.expertise, clean]
+    }));
+    setAuthorExpertiseInput('');
+  };
+
+  const handleRemoveAuthorExpertise = (topic: string) => {
+    if (authorForm.expertise.length <= 1) {
+      setAuthorError('Every author profile must retain at least 1 expertise topic.');
+      return;
+    }
+    setAuthorError(null);
+    setAuthorForm(prev => ({
+      ...prev,
+      expertise: prev.expertise.filter(item => item !== topic)
+    }));
+  };
+
+  const handleAuthorAvatarFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setAuthorError('Please select an image file (JPG, PNG, WebP, AVIF, or GIF) for the author portrait.');
+      return;
+    }
+    setAuthorError(null);
+    setIsUploadingAuthorAvatar(true);
+    try {
+      const asset = await FirebaseAdminService.uploadMediaFile(file, {
+        alt: authorForm.name ? `${authorForm.name} editorial portrait` : undefined
+      });
+      appendOrReplaceMediaInState([asset]);
+      setAuthorForm(prev => ({ ...prev, avatar: asset.url }));
+      showNotification(`Uploaded "${asset.name}" and assigned as author avatar.`);
+    } catch (err) {
+      setAuthorError(err instanceof Error ? err.message : 'Failed to upload author portrait.');
+    } finally {
+      if (isMountedRef.current) setIsUploadingAuthorAvatar(false);
+    }
+  };
+
+  const handleSaveAuthorForm = async () => {
+    setAuthorError(null);
+    const trimmedName = authorForm.name.trim();
+    if (!trimmedName) {
+      setAuthorError('Author Full Name is required.');
+      return;
+    }
+    const cleanSlug = slugifyAuthorSlug(authorForm.slug || trimmedName);
+    if (!cleanSlug) {
+      setAuthorError('Provide a valid lowercase URL slug (letters, numbers, hyphens).');
+      return;
+    }
+    const targetId = editingAuthorId || `auth-${cleanSlug}`;
+    const duplicateSlug = activeAuthors.find(
+      a => a.id !== targetId && a.slug.toLowerCase() === cleanSlug.toLowerCase()
+    );
+    if (duplicateSlug) {
+      setAuthorError(`Slug "/author/${cleanSlug}" is already assigned to "${duplicateSlug.name}".`);
+      return;
+    }
+    const duplicateName = activeAuthors.find(
+      a => a.id !== targetId && a.name.toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (duplicateName) {
+      setAuthorError(`Author "${trimmedName}" already exists on the masthead.`);
+      return;
+    }
+    if (!authorForm.role.trim()) {
+      setAuthorError('Editorial Role / Title is required.');
+      return;
+    }
+    if (authorForm.expertise.length === 0) {
+      setAuthorError('Add at least 1 expertise topic for this author.');
+      return;
+    }
+
+    const socialLinks: AuthorProfile['socialLinks'] = {};
+    if (authorForm.socialLinks.twitter.trim()) socialLinks.twitter = authorForm.socialLinks.twitter.trim().slice(0, 500);
+    if (authorForm.socialLinks.linkedin.trim()) socialLinks.linkedin = authorForm.socialLinks.linkedin.trim().slice(0, 500);
+    if (authorForm.socialLinks.github.trim()) socialLinks.github = authorForm.socialLinks.github.trim().slice(0, 500);
+    if (authorForm.socialLinks.scholar.trim()) socialLinks.scholar = authorForm.socialLinks.scholar.trim().slice(0, 500);
+    if (authorForm.socialLinks.website.trim()) socialLinks.website = authorForm.socialLinks.website.trim().slice(0, 500);
+
+    const shortBioClean = (
+      authorForm.shortBio.trim() ||
+      authorForm.bio.trim() ||
+      `${trimmedName} contributes primary-sourced reporting to EIRVAN.`
+    ).slice(0, 500);
+    const bioClean = (
+      authorForm.bio.trim() ||
+      shortBioClean ||
+      `${trimmedName} contributes primary-sourced reporting to EIRVAN.`
+    ).slice(0, 3000);
+
+    const candidateAuthor: AuthorProfile = {
+      id: targetId,
+      slug: cleanSlug,
+      name: trimmedName.slice(0, 120),
+      role: authorForm.role.trim().slice(0, 160),
+      department: (authorForm.department.trim() || 'Editorial Desk').slice(0, 120),
+      ...(authorForm.institution.trim() ? { institution: authorForm.institution.trim().slice(0, 160) } : {}),
+      avatar: (authorForm.avatar.trim() || '/images/brand/eirvan-icon-192.webp').slice(0, 1000),
+      shortBio: shortBioClean,
+      bio: bioClean,
+      location: (authorForm.location.trim() || 'Remote').slice(0, 160),
+      education: (authorForm.education.trim() || 'EIRVAN Editorial Masthead').slice(0, 300),
+      expertise: authorForm.expertise.slice(0, 20),
+      socialLinks,
+      verified: Boolean(authorForm.verified),
+      ...(authorForm.featuredArticleSlug.trim()
+        ? { featuredArticleSlug: authorForm.featuredArticleSlug.trim().slice(0, 256) }
+        : {}),
+      order: Math.max(0, Math.min(1000, Math.floor(Number(authorForm.order) || 0)))
+    };
+
+    setIsSavingAuthor(true);
+    try {
+      const saved = await FirebaseAdminService.saveAuthorProfile(
+        candidateAuthor,
+        authorsSeededInFirestore ? undefined : activeAuthors
+      );
+      const exists = activeAuthors.some(a => a.id === saved.id);
+      const nextList = exists
+        ? activeAuthors.map(a => (a.id === saved.id ? saved : a))
+        : [...activeAuthors, saved];
+      onAuthorsChange?.(nextList);
+      setIsAuthorFormOpen(false);
+      setEditingAuthorId(null);
+      showNotification(`Saved author "${saved.name}" (/author/${saved.slug}).`);
+    } catch (e) {
+      setAuthorError(e instanceof Error ? e.message : 'Failed to save author profile in Firestore.');
+    } finally {
+      if (isMountedRef.current) setIsSavingAuthor(false);
+    }
+  };
+
+  const handleDeleteAuthor = async (author: AuthorProfile) => {
+    setAuthorError(null);
+    if (activeAuthors.length <= 1) {
+      setAuthorError('At least 1 author profile must remain on the editorial masthead.');
+      setConfirmDeleteAuthorId(null);
+      return;
+    }
+    setIsSavingAuthor(true);
+    try {
+      await FirebaseAdminService.deleteAuthorProfile(
+        author.id,
+        authorsSeededInFirestore ? undefined : activeAuthors
+      );
+      const nextList = activeAuthors.filter(a => a.id !== author.id);
+      onAuthorsChange?.(nextList);
+      setConfirmDeleteAuthorId(null);
+      showNotification(`Removed author "${author.name}" from Masthead.`);
+    } catch (e) {
+      setAuthorError(e instanceof Error ? e.message : 'Failed to delete author from Firestore.');
+    } finally {
+      if (isMountedRef.current) setIsSavingAuthor(false);
+    }
+  };
+
+  const handleResetAuthorsToDefaults = async () => {
+    setAuthorError(null);
+    setIsSavingAuthor(true);
+    try {
+      const defaults = await FirebaseAdminService.resetAuthorsToDefaults();
+      onAuthorsChange?.(defaults);
+      setConfirmResetAuthors(false);
+      setIsAuthorFormOpen(false);
+      showNotification('Restored all 6 default EIRVAN masthead authors.');
+    } catch (e) {
+      setAuthorError(e instanceof Error ? e.message : 'Failed to restore default authors.');
+    } finally {
+      if (isMountedRef.current) setIsSavingAuthor(false);
+    }
+  };
+
   const currentAudit = useMemo(() => auditArticleSEO(editorForm, articles), [editorForm, articles]);
 
   const catalogAverageScore = useMemo(() => {
@@ -837,6 +1779,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     return filtered;
   }, [articles, statusFilter, searchFilter, articleSort]);
+
+  const filteredMedia = useMemo(() => {
+    const q = mediaSearch.trim().toLowerCase();
+    return mediaAssets.filter(item => {
+      const matchesType = mediaFilter === 'all' || item.mediaType === mediaFilter;
+      const matchesQuery =
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.url.toLowerCase().includes(q) ||
+        (item.alt || '').toLowerCase().includes(q) ||
+        item.mimeType.toLowerCase().includes(q);
+      return matchesType && matchesQuery;
+    });
+  }, [mediaAssets, mediaFilter, mediaSearch]);
+
+  const mediaImageAssets = useMemo(
+    () => mediaAssets.filter(item => item.mediaType === 'image'),
+    [mediaAssets]
+  );
 
   const generatedSitemapPreview = useMemo(() => generateSitemapXml(articles), [articles]);
   const generatedRssPreview = useMemo(() => generateRSSFeed(articles), [articles]);
@@ -992,6 +1953,69 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {editorForm.status || 'draft'}
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('categories');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'categories'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Layers className="w-4 h-4" />
+                  <span>Categories &amp; Clusters</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  {activeCategories.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('authors');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'authors'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Users className="w-4 h-4" />
+                  <span>Authors &amp; Masthead</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  {activeAuthors.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('media');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'media'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <ImageIcon className="w-4 h-4" />
+                  <span>Media Library</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  {mediaAssets.length}
+                </span>
+              </button>
             </div>
           </div>
 
@@ -1141,6 +2165,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <h1 className="text-lg font-serif font-bold text-stone-900 mt-0.5">
                 {activeTab === 'articles' && 'Editorial Workflow & Articles Directory'}
                 {activeTab === 'editor' && (editingArticle ? `Editing: ${editingArticle.title}` : 'Article Composer & Quality Checks')}
+                {activeTab === 'categories' && 'Categories & Topic Clusters Management'}
+                {activeTab === 'authors' && 'Authors & Editorial Masthead Management'}
+                {activeTab === 'media' && 'Media Library — Uploaded Images & Videos'}
                 {activeTab === 'ads' && 'Sponsor Placements & Protected Ad Metrics'}
                 {activeTab === 'analytics' && 'Local Session Telemetry & External Analytics Status'}
                 {activeTab === 'technical' && 'Static SEO Artifacts & IONOS Deployment Workflow'}
@@ -1425,7 +2452,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             `https://eirvan.com/articles/${editorForm.slug || 'preview'}`,
                           category: normalizeCategoryName(editorForm.category),
                           tags: editorForm.tags || [],
-                          author: editorForm.author || { name: AUTHORS[0].name, role: AUTHORS[0].role },
+                          author: editorForm.author || {
+                            name: (activeAuthors[0] || DEFAULT_AUTHORS[0]).name,
+                            role: (activeAuthors[0] || DEFAULT_AUTHORS[0]).role
+                          },
                           publishedAt: editorForm.publishedAt || new Date().toISOString(),
                           updatedAt: new Date().toISOString(),
                           readTimeMinutes: editorForm.readTimeMinutes || 5,
@@ -1751,24 +2781,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
 
                     <div>
-                      <label className="block font-semibold text-stone-700 mb-1">
-                        Category Hub
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-stone-700">Category Hub</label>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('categories')}
+                          className="text-[11px] font-semibold text-blue-900 hover:underline cursor-pointer"
+                        >
+                          Manage
+                        </button>
+                      </div>
                       <select
                         value={normalizeCategoryName(editorForm.category)}
                         onChange={e => {
                           const cat = normalizeCategoryName(e.target.value);
-                          const hub = getCategoryHubByName(cat);
+                          const hub =
+                            activeCategories.find(c => c.name === cat) || getCategoryHubByName(cat);
                           setEditorForm({
                             ...editorForm,
                             category: cat,
-                            topicCluster: hub.clusters[0]
+                            topicCluster: hub.clusters[0] || 'General Coverage'
                           });
                         }}
                         className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
                       >
-                        {CATEGORY_HUBS.map(hub => (
-                          <option key={hub.slug} value={hub.name}>
+                        {activeCategories.map(hub => (
+                          <option key={hub.id} value={hub.name}>
                             {hub.name}
                           </option>
                         ))}
@@ -1776,9 +2814,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
 
                     <div>
-                      <label className="block font-semibold text-stone-700 mb-1">
-                        Topic Cluster
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-stone-700">Topic Cluster</label>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('categories')}
+                          className="text-[11px] font-semibold text-blue-900 hover:underline cursor-pointer"
+                        >
+                          Edit Clusters
+                        </button>
+                      </div>
                       <select
                         value={editorForm.topicCluster || ''}
                         onChange={e =>
@@ -1786,22 +2831,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         }
                         className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
                       >
-                        {getCategoryHubByName(editorForm.category).clusters.map(cl => (
-                          <option key={cl} value={cl}>
-                            {cl}
-                          </option>
-                        ))}
+                        {(() => {
+                          const currentNormCat = normalizeCategoryName(editorForm.category);
+                          const currentHub =
+                            activeCategories.find(c => c.name === currentNormCat) ||
+                            getCategoryHubByName(editorForm.category);
+                          const clusterOptions = [...currentHub.clusters];
+                          if (
+                            editorForm.topicCluster &&
+                            !clusterOptions.includes(editorForm.topicCluster)
+                          ) {
+                            clusterOptions.push(editorForm.topicCluster);
+                          }
+                          return clusterOptions.map(cl => (
+                            <option key={cl} value={cl}>
+                              {cl}
+                            </option>
+                          ));
+                        })()}
                       </select>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
-                      <label className="block font-semibold text-stone-700 mb-1">Author</label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-stone-700">Author</label>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('authors')}
+                          className="text-[11px] font-semibold text-blue-900 hover:underline cursor-pointer"
+                        >
+                          Edit Authors
+                        </button>
+                      </div>
                       <select
-                        value={editorForm.author?.name || AUTHORS[0].name}
+                        value={editorForm.author?.name || (activeAuthors[0] || DEFAULT_AUTHORS[0]).name}
                         onChange={e => {
-                          const sel = AUTHORS.find(a => a.name === e.target.value) || AUTHORS[0];
+                          const sel =
+                            activeAuthors.find(a => a.name === e.target.value) ||
+                            activeAuthors[0] ||
+                            DEFAULT_AUTHORS[0];
                           setEditorForm({
                             ...editorForm,
                             author: {
@@ -1816,11 +2886,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         }}
                         className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
                       >
-                        {AUTHORS.map(a => (
+                        {activeAuthors.map(a => (
                           <option key={a.id} value={a.name}>
                             {a.name}
                           </option>
                         ))}
+                        {editorForm.author?.name &&
+                          !activeAuthors.some(a => a.name === editorForm.author?.name) && (
+                            <option value={editorForm.author.name}>
+                              {editorForm.author.name} (Legacy)
+                            </option>
+                          )}
                       </select>
                     </div>
 
@@ -2030,31 +3106,178 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block font-semibold text-stone-700 mb-1">
-                        Hero Image Path (/images/...)
-                      </label>
-                      <input
-                        type="text"
-                        value={editorForm.featuredImage || ''}
-                        onChange={e =>
-                          setEditorForm({ ...editorForm, featuredImage: e.target.value })
-                        }
-                        className="w-full px-3 py-2 font-mono bg-stone-50 border border-stone-200 rounded-lg"
-                      />
+                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="font-semibold text-stone-700">
+                            Hero Image URL / Path
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <label
+                              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
+                                isUploadingHeroImage
+                                  ? 'bg-stone-200 text-stone-500 cursor-wait'
+                                  : 'bg-blue-900 hover:bg-blue-800 text-white'
+                              }`}
+                            >
+                              {isUploadingHeroImage ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Upload className="w-3 h-3" />
+                              )}
+                              <span>{isUploadingHeroImage ? 'Uploading...' : 'Upload Image'}</span>
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                                disabled={isUploadingHeroImage}
+                                onChange={handleHeroImageFileUpload}
+                                className="hidden"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setIsMediaPickerOpen(prev => !prev)}
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              <FolderOpen className="w-3 h-3 text-blue-900" />
+                              <span>Media ({mediaImageAssets.length})</span>
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={editorForm.featuredImage || ''}
+                          placeholder="/images/... or /uploads/media/... or https://..."
+                          onChange={e =>
+                            setEditorForm({ ...editorForm, featuredImage: e.target.value })
+                          }
+                          className="w-full px-3 py-2 font-mono bg-white border border-stone-200 rounded-lg"
+                        />
+                        {heroUploadError && (
+                          <p className="text-[11px] text-rose-700 font-medium">{heroUploadError}</p>
+                        )}
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="block font-semibold text-stone-700">
+                          Descriptive Alt Text
+                        </label>
+                        <input
+                          type="text"
+                          value={editorForm.imageAlt || ''}
+                          onChange={e => setEditorForm({ ...editorForm, imageAlt: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-stone-200 rounded-lg"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block font-semibold text-stone-700 mb-1">
-                        Descriptive Alt Text
-                      </label>
-                      <input
-                        type="text"
-                        value={editorForm.imageAlt || ''}
-                        onChange={e => setEditorForm({ ...editorForm, imageAlt: e.target.value })}
-                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
-                      />
-                    </div>
+
+                    {/* Live Hero Image Preview */}
+                    {editorForm.featuredImage && (
+                      <div className="flex items-center gap-3 p-2.5 bg-white rounded-lg border border-stone-200">
+                        {!heroImagePreviewBroken ? (
+                          <img
+                            src={editorForm.featuredImage}
+                            alt={editorForm.imageAlt || 'Article hero preview'}
+                            onError={() => setHeroImagePreviewBroken(true)}
+                            className="w-24 h-16 rounded-md object-cover bg-stone-100 shrink-0 border border-stone-200"
+                          />
+                        ) : (
+                          <div className="w-24 h-16 rounded-md bg-stone-100 border border-stone-200 flex items-center justify-center text-[10px] font-mono text-stone-500 shrink-0 text-center px-1">
+                            Preview N/A
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <span className="text-[10px] font-mono uppercase text-stone-400 font-semibold block">
+                            Active Hero Image
+                          </span>
+                          <p className="text-[11px] font-mono text-stone-700 truncate">
+                            {editorForm.featuredImage}
+                          </p>
+                          <p className="text-[11px] text-stone-500 truncate">
+                            Alt: {editorForm.imageAlt || 'Not set'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Inline Media Library Picker */}
+                    {isMediaPickerOpen && (
+                      <div className="p-3 bg-white rounded-lg border border-blue-200 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-mono uppercase font-bold text-blue-900">
+                            Select Uploaded Image from Media Library
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsMediaPickerOpen(false);
+                                setActiveTab('media');
+                              }}
+                              className="text-[11px] font-semibold text-blue-900 hover:underline cursor-pointer"
+                            >
+                              Open Full Media Tab
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIsMediaPickerOpen(false)}
+                              className="text-stone-400 hover:text-stone-700 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {mediaImageAssets.length === 0 ? (
+                          <p className="text-[11px] text-stone-500 py-2">
+                            No uploaded images in Media Library yet. Click &ldquo;Upload Image&rdquo; above or upload images in the Media Library tab.
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-1">
+                            {mediaImageAssets.map(img => {
+                              const isSelected = editorForm.featuredImage === img.url;
+                              return (
+                                <button
+                                  key={img.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setEditorForm(prev => ({
+                                      ...prev,
+                                      featuredImage: img.url,
+                                      socialImage:
+                                        !prev.socialImage ||
+                                        prev.socialImage === '/images/editorial/about-library-1200.jpg'
+                                          ? img.url
+                                          : prev.socialImage,
+                                      imageAlt: img.alt || prev.imageAlt
+                                    }));
+                                    setIsMediaPickerOpen(false);
+                                    showNotification(`Selected "${img.name}" as article hero image.`);
+                                  }}
+                                  className={`group text-left rounded-lg border overflow-hidden cursor-pointer transition-all ${
+                                    isSelected
+                                      ? 'border-blue-900 ring-2 ring-blue-900/20'
+                                      : 'border-stone-200 hover:border-blue-400'
+                                  }`}
+                                >
+                                  <div className="aspect-video bg-stone-100 overflow-hidden">
+                                    <img
+                                      src={img.url}
+                                      alt={img.alt || img.name}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  </div>
+                                  <div className="px-2 py-1 text-[10px] font-mono text-stone-700 truncate bg-stone-50">
+                                    {img.name}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -2369,6 +3592,1778 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </p>
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2A: CATEGORIES & TOPIC CLUSTERS */}
+          {activeTab === 'categories' && (
+            <div className="space-y-6">
+              <div className="p-6 rounded-2xl bg-stone-900 text-white flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs text-blue-300 font-mono uppercase font-bold">
+                    <Layers className="w-4 h-4" />
+                    <span>Editorial Taxonomy · Firestore /categories</span>
+                  </div>
+                  <h2 className="text-xl font-serif font-bold">
+                    Categories &amp; Topic Clusters ({activeCategories.length} Hubs)
+                  </h2>
+                  <p className="text-xs text-stone-300 max-w-2xl leading-relaxed">
+                    Add, edit, or remove publication categories and their nested topic clusters. Changes sync immediately to Story Composer, site navigation, homepage cluster shelves, and static build routes.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleStartNewCategory}
+                    className="px-4 py-2.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-500 text-white flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Category</span>
+                  </button>
+
+                  {confirmResetCategories ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isSavingCategory}
+                        onClick={() => void handleResetCategoriesToDefaults()}
+                        className="px-3 py-2.5 text-xs font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                      >
+                        Confirm Restore
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetCategories(false)}
+                        className="px-3 py-2.5 text-xs bg-white/10 text-white rounded-lg cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetCategories(true)}
+                      className="px-3.5 py-2.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Restore Defaults</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {categoryError && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                  <span className="flex-1">{categoryError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCategoryError(null)}
+                    className="text-rose-700 hover:text-rose-900 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Create / Edit Category Hub Form */}
+              {isCategoryFormOpen && (
+                <div className="bg-white rounded-2xl border border-blue-200 p-6 space-y-5 shadow-xs">
+                  <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+                    <div>
+                      <span className="text-[11px] font-mono uppercase text-blue-900 font-bold block">
+                        {editingCategoryId ? 'Edit Category Hub' : 'New Category Hub'}
+                      </span>
+                      <h3 className="text-lg font-serif font-bold text-stone-900">
+                        {editingCategoryId
+                          ? `Editing "${categoryForm.name || 'Category'}"`
+                          : 'Create Category & Topic Clusters'}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCategoryFormOpen(false);
+                        setEditingCategoryId(null);
+                      }}
+                      className="p-1.5 text-stone-400 hover:text-stone-700 rounded-lg cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Category Name *
+                      </label>
+                      <input
+                        type="text"
+                        value={categoryForm.name}
+                        onChange={e => {
+                          const nextName = e.target.value;
+                          setCategoryForm(prev => ({
+                            ...prev,
+                            name: nextName,
+                            slug: editingCategoryId ? prev.slug : slugifyCategorySlug(nextName),
+                            shortLabel: prev.shortLabel || nextName
+                          }));
+                        }}
+                        placeholder="e.g. Science"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-stone-700">URL Slug *</label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCategoryForm(prev => ({
+                              ...prev,
+                              slug: slugifyCategorySlug(prev.name)
+                            }))
+                          }
+                          className="text-[11px] text-blue-900 hover:underline font-medium cursor-pointer"
+                        >
+                          Auto-slug
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={categoryForm.slug}
+                        onChange={e =>
+                          setCategoryForm(prev => ({
+                            ...prev,
+                            slug: slugifyCategorySlug(e.target.value)
+                          }))
+                        }
+                        placeholder="science"
+                        className="w-full px-3 py-2 font-mono bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block font-semibold text-stone-700 mb-1">
+                          Nav Label
+                        </label>
+                        <input
+                          type="text"
+                          value={categoryForm.shortLabel}
+                          onChange={e =>
+                            setCategoryForm(prev => ({ ...prev, shortLabel: e.target.value }))
+                          }
+                          placeholder="Science"
+                          className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-stone-700 mb-1">
+                          Order
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000}
+                          value={categoryForm.order}
+                          onChange={e =>
+                            setCategoryForm(prev => ({
+                              ...prev,
+                              order: Number(e.target.value) || 0
+                            }))
+                          }
+                          className="w-full px-3 py-2 font-mono bg-stone-50 border border-stone-200 rounded-lg"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Section Kicker
+                      </label>
+                      <input
+                        type="text"
+                        value={categoryForm.kicker}
+                        onChange={e =>
+                          setCategoryForm(prev => ({ ...prev, kicker: e.target.value }))
+                        }
+                        placeholder="Physics · Climate · Discovery"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Hub Headline
+                      </label>
+                      <input
+                        type="text"
+                        value={categoryForm.headline}
+                        onChange={e =>
+                          setCategoryForm(prev => ({ ...prev, headline: e.target.value }))
+                        }
+                        placeholder="Empirical Sciences & Lab Briefings"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Pillar Topic
+                      </label>
+                      <input
+                        type="text"
+                        value={categoryForm.pillarTopic}
+                        onChange={e =>
+                          setCategoryForm(prev => ({ ...prev, pillarTopic: e.target.value }))
+                        }
+                        placeholder="Foundational Science"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Hub Description
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={categoryForm.description}
+                        onChange={e =>
+                          setCategoryForm(prev => ({ ...prev, description: e.target.value }))
+                        }
+                        placeholder="Concise editorial scope for the category landing page..."
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <div>
+                        <label className="block font-semibold text-stone-700 mb-1">
+                          SEO Meta Title
+                        </label>
+                        <input
+                          type="text"
+                          value={categoryForm.metaTitle}
+                          onChange={e =>
+                            setCategoryForm(prev => ({ ...prev, metaTitle: e.target.value }))
+                          }
+                          placeholder="Leave blank to auto-derive from Name + Headline"
+                          className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-stone-700 mb-1">
+                          SEO Meta Description
+                        </label>
+                        <input
+                          type="text"
+                          value={categoryForm.metaDescription}
+                          onChange={e =>
+                            setCategoryForm(prev => ({
+                              ...prev,
+                              metaDescription: e.target.value
+                            }))
+                          }
+                          placeholder="Leave blank to inherit Hub Description"
+                          className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Form Topic Clusters */}
+                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-stone-900 flex items-center gap-1.5">
+                        <Tag className="w-3.5 h-3.5 text-blue-900" />
+                        <span>Topic Clusters ({categoryForm.clusters.length} / 30)</span>
+                      </span>
+                      <span className="text-[11px] text-stone-500">
+                        Minimum 1 cluster required per category hub
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {categoryForm.clusters.map(cl => (
+                        <span
+                          key={cl}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-stone-200 text-stone-800 font-medium"
+                        >
+                          <span>{cl}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveFormCluster(cl)}
+                            title={
+                              categoryForm.clusters.length <= 1
+                                ? 'At least 1 cluster is required'
+                                : `Remove ${cl}`
+                            }
+                            className="text-stone-400 hover:text-rose-700 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 max-w-md">
+                      <input
+                        type="text"
+                        value={categoryFormClusterInput}
+                        onChange={e => setCategoryFormClusterInput(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddFormCluster();
+                          }
+                        }}
+                        placeholder="Add topic cluster name..."
+                        className="flex-1 px-3 py-1.5 bg-white border border-stone-200 rounded-lg"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddFormCluster}
+                        className="px-3 py-1.5 bg-stone-900 hover:bg-blue-900 text-white font-semibold rounded-lg flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Cluster</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Category FAQs */}
+                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-stone-900">
+                        Category Hub FAQs ({categoryForm.faqs.length} / 20)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCategoryForm(prev => ({
+                            ...prev,
+                            faqs: [...prev.faqs, { question: '', answer: '' }]
+                          }))
+                        }
+                        className="px-2.5 py-1 bg-white border border-stone-200 hover:bg-stone-100 rounded-md font-medium flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add FAQ</span>
+                      </button>
+                    </div>
+                    {categoryForm.faqs.map((faq, idx) => (
+                      <div key={idx} className="p-3 bg-white rounded-lg border border-stone-200 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-stone-400">FAQ #{idx + 1}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCategoryForm(prev => ({
+                                ...prev,
+                                faqs: prev.faqs.filter((_, i) => i !== idx)
+                              }))
+                            }
+                            className="text-stone-400 hover:text-rose-700 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={faq.question}
+                          onChange={e =>
+                            setCategoryForm(prev => ({
+                              ...prev,
+                              faqs: prev.faqs.map((item, i) =>
+                                i === idx ? { ...item, question: e.target.value } : item
+                              )
+                            }))
+                          }
+                          placeholder="Question..."
+                          className="w-full px-2.5 py-1.5 bg-stone-50 border border-stone-200 rounded"
+                        />
+                        <textarea
+                          rows={2}
+                          value={faq.answer}
+                          onChange={e =>
+                            setCategoryForm(prev => ({
+                              ...prev,
+                              faqs: prev.faqs.map((item, i) =>
+                                i === idx ? { ...item, answer: e.target.value } : item
+                              )
+                            }))
+                          }
+                          placeholder="Answer..."
+                          className="w-full px-2.5 py-1.5 bg-stone-50 border border-stone-200 rounded"
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-stone-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCategoryFormOpen(false);
+                        setEditingCategoryId(null);
+                      }}
+                      className="px-4 py-2 text-xs font-medium bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-lg cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSavingCategory}
+                      onClick={() => void handleSaveCategoryForm()}
+                      className="px-5 py-2 text-xs font-semibold bg-blue-900 hover:bg-blue-800 text-white rounded-lg flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {isSavingCategory ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      <span>{editingCategoryId ? 'Save Category Changes' : 'Create Category'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Categories & Topic Clusters Directory */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {activeCategories.map((hub, idx) => {
+                  const totalInCat = articles.filter(
+                    a => normalizeCategoryName(a.category).toLowerCase() === hub.name.toLowerCase()
+                  ).length;
+                  const pubInCat = articles.filter(
+                    a =>
+                      a.status === 'published' &&
+                      normalizeCategoryName(a.category).toLowerCase() === hub.name.toLowerCase()
+                  ).length;
+                  const isConfirmDelete = confirmDeleteCategoryId === hub.id;
+
+                  return (
+                    <div
+                      key={hub.id}
+                      className="bg-white rounded-2xl border border-stone-200 p-5 flex flex-col justify-between space-y-4"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 text-[11px] font-mono text-stone-500">
+                              <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                                #{(hub.order ?? idx) + 1}
+                              </span>
+                              <span className="truncate">/category/{hub.slug}</span>
+                              <span>·</span>
+                              <span>
+                                {pubInCat} pub / {totalInCat} total
+                              </span>
+                            </div>
+                            <h3 className="text-lg font-serif font-bold text-stone-900 mt-1">
+                              {hub.name}
+                            </h3>
+                            <p className="text-[11px] font-mono text-blue-900 font-semibold">
+                              {hub.kicker}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleEditCategory(hub)}
+                              className="px-2.5 py-1.5 text-[11px] font-semibold bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+
+                            {isConfirmDelete ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isSavingCategory}
+                                  onClick={() => void handleDeleteCategory(hub)}
+                                  className="px-2.5 py-1.5 text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCategoryId(null)}
+                                  className="px-2 py-1.5 text-[11px] bg-stone-100 text-stone-700 rounded-lg cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={activeCategories.length <= 1}
+                                title={
+                                  activeCategories.length <= 1
+                                    ? 'At least 1 category must remain active'
+                                    : `Delete ${hub.name}`
+                                }
+                                onClick={() => setConfirmDeleteCategoryId(hub.id)}
+                                className={`p-1.5 rounded-lg cursor-pointer ${
+                                  activeCategories.length <= 1
+                                    ? 'text-stone-300 cursor-not-allowed'
+                                    : 'text-stone-400 hover:text-rose-700 hover:bg-rose-50'
+                                }`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-stone-600 leading-relaxed line-clamp-2">
+                          {hub.description}
+                        </p>
+
+                        {/* Inline Topic Clusters Quick Manager */}
+                        <div className="pt-3 border-t border-stone-100 space-y-2.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-mono uppercase font-bold text-stone-500 flex items-center gap-1">
+                              <Tag className="w-3 h-3 text-blue-900" />
+                              <span>Topic Clusters ({hub.clusters.length})</span>
+                            </span>
+                            <span className="text-stone-400 font-mono">
+                              {hub.faqs.length} FAQs
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {hub.clusters.map(cl => (
+                              <span
+                                key={cl}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-stone-50 border border-stone-200 text-xs text-stone-800"
+                              >
+                                <span>{cl}</span>
+                                <button
+                                  type="button"
+                                  disabled={isSavingCategory || hub.clusters.length <= 1}
+                                  onClick={() => void handleQuickRemoveCluster(hub, cl)}
+                                  title={
+                                    hub.clusters.length <= 1
+                                      ? 'Keep at least 1 topic cluster'
+                                      : `Remove "${cl}"`
+                                  }
+                                  className={`ml-0.5 ${
+                                    hub.clusters.length <= 1
+                                      ? 'text-stone-300 cursor-not-allowed'
+                                      : 'text-stone-400 hover:text-rose-700 cursor-pointer'
+                                  }`}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={newClusterInputs[hub.id] || ''}
+                              onChange={e =>
+                                setNewClusterInputs(prev => ({
+                                  ...prev,
+                                  [hub.id]: e.target.value
+                                }))
+                              }
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleQuickAddCluster(hub);
+                                }
+                              }}
+                              placeholder={`New ${hub.shortLabel} cluster...`}
+                              className="flex-1 px-2.5 py-1.5 text-xs bg-stone-50 border border-stone-200 rounded-lg"
+                            />
+                            <button
+                              type="button"
+                              disabled={isSavingCategory || !(newClusterInputs[hub.id] || '').trim()}
+                              onClick={() => void handleQuickAddCluster(hub)}
+                              className="px-3 py-1.5 text-xs font-semibold bg-stone-900 hover:bg-blue-900 disabled:bg-stone-200 disabled:text-stone-400 text-white rounded-lg flex items-center gap-1 cursor-pointer shrink-0"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add Cluster</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2A-2: AUTHORS & EDITORIAL MASTHEAD */}
+          {activeTab === 'authors' && (
+            <div className="space-y-6">
+              <div className="p-6 rounded-2xl bg-stone-900 text-white flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs text-blue-300 font-mono uppercase font-bold">
+                    <Users className="w-4 h-4" />
+                    <span>Editorial Masthead · Firestore /authors</span>
+                  </div>
+                  <h2 className="text-xl font-serif font-bold">
+                    Authors &amp; Contributors ({activeAuthors.length} Profiles)
+                  </h2>
+                  <p className="text-xs text-stone-300 max-w-2xl leading-relaxed">
+                    Add, edit, or remove publication authors and contributing analysts. Changes sync immediately to Story Composer, the About &amp; Masthead directory, public <code className="text-amber-300">/author/:slug</code> dossier pages, sitemaps, and static builds.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleStartNewAuthor}
+                    className="px-4 py-2.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-500 text-white flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Author</span>
+                  </button>
+
+                  {confirmResetAuthors ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isSavingAuthor}
+                        onClick={() => void handleResetAuthorsToDefaults()}
+                        className="px-3 py-2.5 text-xs font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                      >
+                        Confirm Restore
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetAuthors(false)}
+                        className="px-3 py-2.5 text-xs bg-white/10 text-white rounded-lg cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetAuthors(true)}
+                      className="px-3.5 py-2.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Restore Defaults</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {authorError && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                  <span className="flex-1">{authorError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAuthorError(null)}
+                    className="text-rose-700 hover:text-rose-900 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Create / Edit Author Profile Form */}
+              {isAuthorFormOpen && (
+                <div className="bg-white rounded-2xl border border-blue-200 p-6 space-y-5 shadow-xs">
+                  <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+                    <div>
+                      <span className="text-[11px] font-mono uppercase text-blue-900 font-bold block">
+                        {editingAuthorId ? 'Edit Author Profile' : 'New Masthead Author'}
+                      </span>
+                      <h3 className="text-lg font-serif font-bold text-stone-900">
+                        {editingAuthorId
+                          ? `Editing "${authorForm.name || 'Author'}"`
+                          : 'Create Editorial Author Profile'}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAuthorFormOpen(false);
+                        setEditingAuthorId(null);
+                        setIsAuthorMediaPickerOpen(false);
+                      }}
+                      className="p-1.5 text-stone-400 hover:text-stone-700 rounded-lg cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Full Name *
+                      </label>
+                      <input
+                        type="text"
+                        value={authorForm.name}
+                        onChange={e => {
+                          const nextName = e.target.value;
+                          setAuthorForm(prev => ({
+                            ...prev,
+                            name: nextName,
+                            slug: editingAuthorId ? prev.slug : slugifyAuthorSlug(nextName)
+                          }));
+                        }}
+                        placeholder="e.g. Dr. Nadia Patel"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-stone-700">URL Slug *</label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAuthorForm(prev => ({
+                              ...prev,
+                              slug: slugifyAuthorSlug(prev.name)
+                            }))
+                          }
+                          className="text-[11px] text-blue-900 hover:underline font-medium cursor-pointer"
+                        >
+                          Auto-slug
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={authorForm.slug}
+                        onChange={e =>
+                          setAuthorForm(prev => ({
+                            ...prev,
+                            slug: slugifyAuthorSlug(e.target.value)
+                          }))
+                        }
+                        placeholder="nadia-patel"
+                        className="w-full px-3 py-2 font-mono bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Display Order
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000}
+                        value={authorForm.order}
+                        onChange={e =>
+                          setAuthorForm(prev => ({
+                            ...prev,
+                            order: Number(e.target.value) || 0
+                          }))
+                        }
+                        className="w-full px-3 py-2 font-mono bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Role / Title *
+                      </label>
+                      <input
+                        type="text"
+                        value={authorForm.role}
+                        onChange={e =>
+                          setAuthorForm(prev => ({ ...prev, role: e.target.value }))
+                        }
+                        placeholder="Senior Research Fellow"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Department / Desk *
+                      </label>
+                      <input
+                        type="text"
+                        value={authorForm.department}
+                        onChange={e =>
+                          setAuthorForm(prev => ({ ...prev, department: e.target.value }))
+                        }
+                        placeholder="Technology Desk"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Institution / Affiliation
+                      </label>
+                      <input
+                        type="text"
+                        value={authorForm.institution}
+                        onChange={e =>
+                          setAuthorForm(prev => ({ ...prev, institution: e.target.value }))
+                        }
+                        placeholder="EIRVAN Publication"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Location
+                      </label>
+                      <input
+                        type="text"
+                        value={authorForm.location}
+                        onChange={e =>
+                          setAuthorForm(prev => ({ ...prev, location: e.target.value }))
+                        }
+                        placeholder="Zurich · London"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Education / Credentials
+                      </label>
+                      <input
+                        type="text"
+                        value={authorForm.education}
+                        onChange={e =>
+                          setAuthorForm(prev => ({ ...prev, education: e.target.value }))
+                        }
+                        placeholder="Ph.D. in Applied Physics"
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Featured Article Slug (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={authorForm.featuredArticleSlug}
+                        onChange={e =>
+                          setAuthorForm(prev => ({ ...prev, featuredArticleSlug: e.target.value }))
+                        }
+                        placeholder="photonic-interconnects-2026"
+                        className="w-full px-3 py-2 font-mono bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Author Avatar Upload + URL + Media Picker */}
+                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="font-semibold text-stone-700">
+                        Author Portrait URL / Upload
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <label
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
+                            isUploadingAuthorAvatar
+                              ? 'bg-stone-200 text-stone-500 cursor-wait'
+                              : 'bg-blue-900 hover:bg-blue-800 text-white'
+                          }`}
+                        >
+                          {isUploadingAuthorAvatar ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Upload className="w-3 h-3" />
+                          )}
+                          <span>{isUploadingAuthorAvatar ? 'Uploading...' : 'Upload Portrait'}</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                            disabled={isUploadingAuthorAvatar}
+                            onChange={handleAuthorAvatarFileUpload}
+                            className="hidden"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setIsAuthorMediaPickerOpen(prev => !prev)}
+                          className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-200 flex items-center gap-1 cursor-pointer"
+                        >
+                          <FolderOpen className="w-3 h-3 text-blue-900" />
+                          <span>Media ({mediaImageAssets.length})</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={authorForm.avatar || '/images/brand/eirvan-icon-192.webp'}
+                        alt={authorForm.name || 'Author preview'}
+                        className="w-12 h-12 rounded-full object-cover border border-stone-200 bg-white shrink-0"
+                      />
+                      <input
+                        type="text"
+                        value={authorForm.avatar}
+                        onChange={e =>
+                          setAuthorForm(prev => ({ ...prev, avatar: e.target.value }))
+                        }
+                        placeholder="/images/authors/... or /uploads/media/... or https://..."
+                        className="flex-1 px-3 py-2 font-mono bg-white border border-stone-200 rounded-lg"
+                      />
+                    </div>
+
+                    {isAuthorMediaPickerOpen && (
+                      <div className="p-3 bg-white rounded-lg border border-blue-200 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-mono uppercase font-bold text-blue-900">
+                            Select Author Portrait from Media Library
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setIsAuthorMediaPickerOpen(false)}
+                            className="text-stone-400 hover:text-stone-700 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        {mediaImageAssets.length === 0 ? (
+                          <p className="text-[11px] text-stone-500 py-2">
+                            No uploaded images in Media Library yet. Click &ldquo;Upload Portrait&rdquo; above.
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">
+                            {mediaImageAssets.map(img => (
+                              <button
+                                key={img.id}
+                                type="button"
+                                onClick={() => {
+                                  setAuthorForm(prev => ({ ...prev, avatar: img.url }));
+                                  setIsAuthorMediaPickerOpen(false);
+                                  showNotification(`Selected "${img.name}" as author portrait.`);
+                                }}
+                                className={`text-left rounded-lg border overflow-hidden cursor-pointer transition-all ${
+                                  authorForm.avatar === img.url
+                                    ? 'border-blue-900 ring-2 ring-blue-900/20'
+                                    : 'border-stone-200 hover:border-blue-400'
+                                }`}
+                              >
+                                <div className="aspect-square bg-stone-100 overflow-hidden">
+                                  <img
+                                    src={img.url}
+                                    alt={img.alt || img.name}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                                <div className="px-2 py-1 text-[10px] font-mono text-stone-700 truncate bg-stone-50">
+                                  {img.name}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Bios */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Short Bio (1–2 sentences for Masthead &amp; Article Cards)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={authorForm.shortBio}
+                        onChange={e =>
+                          setAuthorForm(prev => ({ ...prev, shortBio: e.target.value }))
+                        }
+                        placeholder="Covers semiconductor fabrication, optical interconnects, and..."
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-stone-700 mb-1">
+                        Full Dossier Biography
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={authorForm.bio}
+                        onChange={e =>
+                          setAuthorForm(prev => ({ ...prev, bio: e.target.value }))
+                        }
+                        placeholder="Full background, research experience, and editorial focus..."
+                        className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Expertise Chips */}
+                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-stone-900 flex items-center gap-1.5">
+                        <Tag className="w-3.5 h-3.5 text-blue-900" />
+                        <span>Expertise Topics ({authorForm.expertise.length} / 20)</span>
+                      </span>
+                      <span className="text-[11px] text-stone-500">
+                        Minimum 1 expertise topic required
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {authorForm.expertise.map(topic => (
+                        <span
+                          key={topic}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-stone-200 text-stone-800 font-medium"
+                        >
+                          <span>{topic}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAuthorExpertise(topic)}
+                            className="text-stone-400 hover:text-rose-700 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 max-w-md">
+                      <input
+                        type="text"
+                        value={authorExpertiseInput}
+                        onChange={e => setAuthorExpertiseInput(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddAuthorExpertise();
+                          }
+                        }}
+                        placeholder="Add expertise topic..."
+                        className="flex-1 px-3 py-1.5 bg-white border border-stone-200 rounded-lg"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddAuthorExpertise}
+                        className="px-3 py-1.5 bg-stone-900 hover:bg-blue-900 text-white font-semibold rounded-lg flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Topic</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Social Links & Verified */}
+                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-stone-900">
+                        Author Social &amp; Academic Profiles (Optional)
+                      </span>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={authorForm.verified}
+                          onChange={e =>
+                            setAuthorForm(prev => ({ ...prev, verified: e.target.checked }))
+                          }
+                          className="rounded border-stone-300"
+                        />
+                        <span className="font-semibold text-emerald-800 flex items-center gap-1">
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>Verified Masthead Contributor</span>
+                        </span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <input
+                        type="url"
+                        value={authorForm.socialLinks.twitter}
+                        onChange={e =>
+                          setAuthorForm(prev => ({
+                            ...prev,
+                            socialLinks: { ...prev.socialLinks, twitter: e.target.value }
+                          }))
+                        }
+                        placeholder="X / Twitter URL"
+                        className="px-3 py-1.5 bg-white border border-stone-200 rounded-lg font-mono"
+                      />
+                      <input
+                        type="url"
+                        value={authorForm.socialLinks.linkedin}
+                        onChange={e =>
+                          setAuthorForm(prev => ({
+                            ...prev,
+                            socialLinks: { ...prev.socialLinks, linkedin: e.target.value }
+                          }))
+                        }
+                        placeholder="LinkedIn URL"
+                        className="px-3 py-1.5 bg-white border border-stone-200 rounded-lg font-mono"
+                      />
+                      <input
+                        type="url"
+                        value={authorForm.socialLinks.website}
+                        onChange={e =>
+                          setAuthorForm(prev => ({
+                            ...prev,
+                            socialLinks: { ...prev.socialLinks, website: e.target.value }
+                          }))
+                        }
+                        placeholder="Personal / Author Dossier URL"
+                        className="px-3 py-1.5 bg-white border border-stone-200 rounded-lg font-mono"
+                      />
+                      <input
+                        type="url"
+                        value={authorForm.socialLinks.github}
+                        onChange={e =>
+                          setAuthorForm(prev => ({
+                            ...prev,
+                            socialLinks: { ...prev.socialLinks, github: e.target.value }
+                          }))
+                        }
+                        placeholder="GitHub URL"
+                        className="px-3 py-1.5 bg-white border border-stone-200 rounded-lg font-mono"
+                      />
+                      <input
+                        type="url"
+                        value={authorForm.socialLinks.scholar}
+                        onChange={e =>
+                          setAuthorForm(prev => ({
+                            ...prev,
+                            socialLinks: { ...prev.socialLinks, scholar: e.target.value }
+                          }))
+                        }
+                        placeholder="Google Scholar URL"
+                        className="px-3 py-1.5 bg-white border border-stone-200 rounded-lg font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-stone-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAuthorFormOpen(false);
+                        setEditingAuthorId(null);
+                        setIsAuthorMediaPickerOpen(false);
+                      }}
+                      className="px-4 py-2 text-xs font-medium bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-lg cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSavingAuthor}
+                      onClick={() => void handleSaveAuthorForm()}
+                      className="px-5 py-2 text-xs font-semibold bg-blue-900 hover:bg-blue-800 text-white rounded-lg flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {isSavingAuthor ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      <span>{editingAuthorId ? 'Save Author Changes' : 'Create Author'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Authors Directory Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {activeAuthors.map((author, idx) => {
+                  const totalAuthored = articles.filter(
+                    a =>
+                      a.author?.slug === author.slug ||
+                      (a.author?.name || '').toLowerCase() === author.name.toLowerCase()
+                  ).length;
+                  const pubAuthored = articles.filter(
+                    a =>
+                      a.status === 'published' &&
+                      (a.author?.slug === author.slug ||
+                        (a.author?.name || '').toLowerCase() === author.name.toLowerCase())
+                  ).length;
+                  const isConfirmDelete = confirmDeleteAuthorId === author.id;
+
+                  return (
+                    <div
+                      key={author.id}
+                      className="bg-white rounded-2xl border border-stone-200 p-5 flex flex-col justify-between space-y-4"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-3.5 min-w-0">
+                            <img
+                              src={author.avatar || '/images/brand/eirvan-icon-192.webp'}
+                              alt={author.name}
+                              className="w-14 h-14 rounded-full object-cover border border-stone-200 bg-stone-100 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-stone-500">
+                                <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                                  #{(author.order ?? idx) + 1}
+                                </span>
+                                <span className="truncate">/author/{author.slug}</span>
+                                {author.verified && (
+                                  <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                                    <UserCheck className="w-3 h-3" />
+                                    <span>Verified</span>
+                                  </span>
+                                )}
+                              </div>
+                              <h3 className="text-lg font-serif font-bold text-stone-900 mt-1 truncate">
+                                {author.name}
+                              </h3>
+                              <p className="text-xs font-medium text-blue-900 truncate">
+                                {author.role}
+                              </p>
+                              <p className="text-[11px] font-mono text-stone-500 truncate">
+                                {author.department} · {pubAuthored} pub / {totalAuthored} total
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleEditAuthor(author)}
+                              className="px-2.5 py-1.5 text-[11px] font-semibold bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+
+                            {isConfirmDelete ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isSavingAuthor}
+                                  onClick={() => void handleDeleteAuthor(author)}
+                                  className="px-2.5 py-1.5 text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteAuthorId(null)}
+                                  className="px-2 py-1.5 text-[11px] bg-stone-100 text-stone-700 rounded-lg cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={activeAuthors.length <= 1}
+                                title={
+                                  activeAuthors.length <= 1
+                                    ? 'At least 1 author must remain active'
+                                    : `Delete ${author.name}`
+                                }
+                                onClick={() => setConfirmDeleteAuthorId(author.id)}
+                                className={`p-1.5 rounded-lg cursor-pointer ${
+                                  activeAuthors.length <= 1
+                                    ? 'text-stone-300 cursor-not-allowed'
+                                    : 'text-stone-400 hover:text-rose-700 hover:bg-rose-50'
+                                }`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-stone-600 leading-relaxed line-clamp-2">
+                          {author.shortBio}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-stone-500">
+                          {author.location && (
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-stone-400" />
+                              <span>{author.location}</span>
+                            </span>
+                          )}
+                          {author.institution && (
+                            <span className="inline-flex items-center gap-1">
+                              <Building className="w-3 h-3 text-stone-400" />
+                              <span>{author.institution}</span>
+                            </span>
+                          )}
+                          {author.education && (
+                            <span className="inline-flex items-center gap-1 truncate max-w-xs">
+                              <GraduationCap className="w-3 h-3 text-stone-400 shrink-0" />
+                              <span className="truncate">{author.education}</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="pt-2 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap gap-1.5">
+                            {author.expertise.slice(0, 4).map(topic => (
+                              <span
+                                key={topic}
+                                className="px-2 py-0.5 rounded bg-stone-50 border border-stone-200 text-[11px] text-stone-700"
+                              >
+                                {topic}
+                              </span>
+                            ))}
+                          </div>
+                          <a
+                            href={`/author/${author.slug}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 shrink-0"
+                          >
+                            <span>View Dossier</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2B: MEDIA LIBRARY (IMAGES & VIDEOS) */}
+          {activeTab === 'media' && (
+            <div className="space-y-6">
+              <div className="p-6 rounded-2xl bg-stone-900 text-white flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs text-blue-300 font-mono uppercase font-bold">
+                    <ImageIcon className="w-4 h-4" />
+                    <span>Editorial Assets · /uploads/media &amp; Firestore /media</span>
+                  </div>
+                  <h2 className="text-xl font-serif font-bold">
+                    Media Library ({mediaAssets.length} Assets)
+                  </h2>
+                  <p className="text-xs text-stone-300 max-w-2xl leading-relaxed">
+                    Upload article photography (JPG, PNG, WebP, AVIF, GIF up to 15 MB) and videos (MP4, WebM, MOV, OGG up to 50 MB). Uploaded files are persisted on disk for static builds and indexed in Firestore.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <label
+                    className={`px-4 py-2.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      isUploadingMedia
+                        ? 'bg-stone-700 text-stone-300 cursor-wait'
+                        : 'bg-blue-600 hover:bg-blue-500 text-white'
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload Images</span>
+                    <input
+                      type="file"
+                      multiple
+                      disabled={isUploadingMedia}
+                      accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                      onChange={e => {
+                        if (e.target.files) void handleUploadMediaFiles(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <label
+                    className={`px-4 py-2.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      isUploadingMedia
+                        ? 'bg-stone-700 text-stone-300 cursor-wait'
+                        : 'bg-white text-stone-900 hover:bg-stone-100'
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    <span>Upload Videos</span>
+                    <input
+                      type="file"
+                      multiple
+                      disabled={isUploadingMedia}
+                      accept="video/mp4,video/webm,video/quicktime,video/ogg"
+                      onChange={e => {
+                        if (e.target.files) void handleUploadMediaFiles(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsAddMediaUrlOpen(prev => !prev)}
+                    className="px-3.5 py-2.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add by URL</span>
+                  </button>
+
+                  {FirebaseAdminService.canSyncDiskMedia() && (
+                    <button
+                      type="button"
+                      disabled={isSyncingDiskMedia}
+                      onClick={() => void handleSyncDiskMedia(false)}
+                      className="px-3.5 py-2.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDiskMedia ? 'animate-spin' : ''}`} />
+                      <span>Sync Disk</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isAddMediaUrlOpen && (
+                <form
+                  onSubmit={e => void handleAddExternalMediaUrl(e)}
+                  className="p-5 rounded-2xl bg-white border border-stone-200 space-y-3 shadow-2xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-mono uppercase tracking-wider font-bold text-stone-800">
+                      Register External HTTPS or Local Asset URL
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddMediaUrlOpen(false)}
+                      className="text-stone-400 hover:text-stone-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                    <input
+                      type="text"
+                      required
+                      value={externalMediaUrl}
+                      onChange={e => setExternalMediaUrl(e.target.value)}
+                      placeholder="https://... or /images/articles/..."
+                      className="md:col-span-2 px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={externalMediaName}
+                      onChange={e => setExternalMediaName(e.target.value)}
+                      placeholder="Asset title (optional)"
+                      className="px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                    />
+                    <select
+                      value={externalMediaType}
+                      onChange={e => setExternalMediaType(e.target.value === 'video' ? 'video' : 'image')}
+                      className="px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                    >
+                      <option value="image">Image</option>
+                      <option value="video">Video</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-3 text-xs">
+                    <input
+                      type="text"
+                      value={externalMediaAlt}
+                      onChange={e => setExternalMediaAlt(e.target.value)}
+                      placeholder="Alt text / editorial caption (optional)"
+                      className="flex-1 px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSavingExternalMedia}
+                      className="px-4 py-2 font-semibold bg-blue-900 hover:bg-blue-800 text-white rounded-lg cursor-pointer shrink-0 disabled:opacity-50"
+                    >
+                      {isSavingExternalMedia ? 'Saving...' : 'Save to Media Library'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Drag-and-drop upload surface */}
+              <div
+                onDragOver={e => {
+                  e.preventDefault();
+                  setIsDraggingMedia(true);
+                }}
+                onDragLeave={() => setIsDraggingMedia(false)}
+                onDrop={e => {
+                  e.preventDefault();
+                  setIsDraggingMedia(false);
+                  if (e.dataTransfer.files?.length) {
+                    void handleUploadMediaFiles(e.dataTransfer.files);
+                  }
+                }}
+                className={`p-5 rounded-2xl border-2 border-dashed transition-colors text-center space-y-2 ${
+                  isDraggingMedia
+                    ? 'border-blue-600 bg-blue-50'
+                    : 'border-stone-300 bg-white hover:border-stone-400'
+                }`}
+              >
+                {isUploadingMedia ? (
+                  <div className="flex items-center justify-center gap-2 text-xs font-semibold text-blue-900">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{mediaUploadStatus || 'Uploading media...'}</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="text-xs font-semibold text-stone-800">
+                      Drag &amp; drop images or videos here to upload directly to EIRVAN Media Library
+                    </div>
+                    <div className="text-[11px] text-stone-500 font-mono">
+                      Images: JPG, PNG, WebP, AVIF, GIF (max 15 MB) · Videos: MP4, WebM, MOV, OGG (max 50 MB)
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {mediaError && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                  <span className="flex-1">{mediaError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setMediaError(null)}
+                    className="text-rose-700 hover:text-rose-900 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Filter & Search Bar */}
+              <div className="bg-white rounded-2xl border border-stone-200 p-5 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `All (${mediaAssets.length})` },
+                        {
+                          id: 'image',
+                          label: `Images (${mediaAssets.filter(m => m.mediaType === 'image').length})`
+                        },
+                        {
+                          id: 'video',
+                          label: `Videos (${mediaAssets.filter(m => m.mediaType === 'video').length})`
+                        }
+                      ] as const
+                    ).map(tab => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setMediaFilter(tab.id)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer ${
+                          mediaFilter === tab.id
+                            ? 'bg-stone-900 text-white border-stone-900'
+                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative">
+                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+                    <input
+                      type="text"
+                      placeholder="Filter filename, alt text, URL..."
+                      value={mediaSearch}
+                      onChange={e => setMediaSearch(e.target.value)}
+                      className="pl-9 pr-4 py-2 text-xs bg-stone-50 border border-stone-200 rounded-lg w-full sm:w-64"
+                    />
+                  </div>
+                </div>
+
+                {filteredMedia.length === 0 ? (
+                  <div className="py-12 text-center space-y-2 border border-dashed border-stone-200 rounded-xl bg-stone-50/50">
+                    <ImageIcon className="w-8 h-8 text-stone-300 mx-auto" />
+                    <p className="text-sm font-serif font-semibold text-stone-700">
+                      {mediaAssets.length === 0
+                        ? 'No uploaded images or videos yet'
+                        : 'No media items match your current filter'}
+                    </p>
+                    <p className="text-xs text-stone-500 max-w-md mx-auto">
+                      {mediaAssets.length === 0
+                        ? 'Upload images or videos using the buttons above, or upload an image directly inside Story Composer.'
+                        : 'Clear your search query or switch between All, Images, and Videos.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {filteredMedia.map(asset => {
+                      const isVideo = asset.mediaType === 'video';
+                      const isCopied = copiedMediaId === asset.id;
+                      const isEditingAlt = editingMediaAltId === asset.id;
+                      const isConfirmDelete = confirmDeleteMediaId === asset.id;
+
+                      return (
+                        <div
+                          key={asset.id}
+                          className="rounded-xl border border-stone-200 bg-white overflow-hidden flex flex-col justify-between shadow-2xs"
+                        >
+                          <div className="relative aspect-video bg-stone-100 border-b border-stone-200 overflow-hidden">
+                            {brokenMediaIds[asset.id] ? (
+                              <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-stone-100 text-stone-500 gap-1.5">
+                                <AlertTriangle className="w-6 h-6 text-amber-600" />
+                                <span className="text-[11px] font-semibold text-stone-700">
+                                  Media file missing on current host
+                                </span>
+                                <span className="text-[10px] font-mono text-stone-500 break-all line-clamp-2">
+                                  {asset.url}
+                                </span>
+                              </div>
+                            ) : isVideo ? (
+                              <video
+                                src={asset.url}
+                                controls
+                                preload="metadata"
+                                onError={() =>
+                                  setBrokenMediaIds(prev => (prev[asset.id] ? prev : { ...prev, [asset.id]: true }))
+                                }
+                                className="w-full h-full object-contain bg-stone-950"
+                              />
+                            ) : (
+                              <img
+                                src={asset.url}
+                                alt={asset.alt || asset.name}
+                                loading="lazy"
+                                onError={() =>
+                                  setBrokenMediaIds(prev => (prev[asset.id] ? prev : { ...prev, [asset.id]: true }))
+                                }
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                            <span
+                              className={`absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-mono uppercase font-bold ${
+                                isVideo
+                                  ? 'bg-indigo-900/90 text-white'
+                                  : 'bg-stone-900/85 text-white'
+                              }`}
+                            >
+                              {isVideo ? 'VIDEO' : 'IMAGE'}
+                            </span>
+                            {asset.width && asset.height && (
+                              <span className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/70 text-white text-[10px] font-mono">
+                                {asset.width}×{asset.height}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="p-4 space-y-3 flex-1 flex flex-col justify-between text-xs">
+                            <div className="space-y-1.5">
+                              <h3 className="font-semibold text-stone-900 truncate" title={asset.name}>
+                                {asset.name}
+                              </h3>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-stone-500">
+                                <span>{asset.mimeType}</span>
+                                <span>{formatMediaBytes(asset.sizeBytes)}</span>
+                                <span>{new Date(asset.createdAt).toLocaleDateString()}</span>
+                              </div>
+                              <div className="text-[11px] font-mono text-stone-500 bg-stone-50 px-2 py-1 rounded border border-stone-200 truncate">
+                                {asset.url}
+                              </div>
+
+                              {isEditingAlt ? (
+                                <div className="flex items-center gap-1.5 pt-1">
+                                  <input
+                                    type="text"
+                                    value={editingMediaAltValue}
+                                    onChange={e => setEditingMediaAltValue(e.target.value)}
+                                    placeholder="Alt text / caption..."
+                                    className="flex-1 px-2 py-1 text-[11px] bg-white border border-blue-300 rounded"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSaveMediaAlt(asset)}
+                                    className="px-2 py-1 text-[11px] font-semibold bg-blue-900 text-white rounded cursor-pointer"
+                                  >
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingMediaAltId(null)}
+                                    className="px-2 py-1 text-[11px] bg-stone-100 text-stone-700 rounded cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2 pt-0.5">
+                                  <span className="text-[11px] text-stone-600 truncate">
+                                    Alt: {asset.alt || <em className="text-stone-400">none</em>}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingMediaAltId(asset.id);
+                                      setEditingMediaAltValue(asset.alt || '');
+                                    }}
+                                    className="text-[11px] font-medium text-blue-900 hover:underline cursor-pointer shrink-0"
+                                  >
+                                    Edit Alt
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyMediaUrl(asset)}
+                                  className="px-2.5 py-1.5 text-[11px] font-semibold bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-md flex items-center gap-1 cursor-pointer"
+                                >
+                                  {isCopied ? (
+                                    <Check className="w-3 h-3 text-emerald-700" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>{isCopied ? 'Copied' : 'Copy URL'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUseMediaInStory(asset)}
+                                  className="px-2.5 py-1.5 text-[11px] font-semibold bg-blue-900 hover:bg-blue-800 text-white rounded-md cursor-pointer"
+                                >
+                                  {isVideo ? 'Insert Video' : 'Use in Story'}
+                                </button>
+                              </div>
+
+                              {isConfirmDelete ? (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteMedia(asset)}
+                                    className="px-2 py-1 text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded cursor-pointer"
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteMediaId(null)}
+                                    className="px-2 py-1 text-[11px] bg-stone-100 text-stone-700 rounded cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteMediaId(asset.id)}
+                                  title="Delete media asset"
+                                  className="p-1.5 text-stone-400 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}

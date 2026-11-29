@@ -133,6 +133,166 @@ service cloud.firestore {
         && hasValidPublicAdSlotFields(data);
     }
 
+    function isValidAdMetrics(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && (!('impressions' in data) || data.impressions == null || data.impressions is number)
+        && (!('clicks' in data) || data.clicks == null || data.clicks is number)
+        && (!('revenue' in data) || data.revenue == null || data.revenue is number)
+        && (!('impressionsStatus' in data) || data.impressionsStatus in ['actual', 'missing'])
+        && (!('clicksStatus' in data) || data.clicksStatus in ['actual', 'missing'])
+        && (!('revenueStatus' in data) || data.revenueStatus in ['actual', 'missing'])
+        && (!('lastUpdated' in data) || (data.lastUpdated is string && data.lastUpdated.size() <= 64));
+    }
+
+    function isValidArticlePrivateNote(data, articleId) {
+      return data.keys().hasAll(['articleId'])
+        && data.keys().hasOnly(['articleId', 'editorialNotes', 'updatedAt'])
+        && data.articleId is string && data.articleId == articleId && data.articleId.size() <= 128
+        && (!('editorialNotes' in data) || (data.editorialNotes is string && data.editorialNotes.size() <= 2000))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidMediaAsset(data) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'url',
+          'mediaType',
+          'mimeType',
+          'sizeBytes',
+          'createdAt',
+          'uploadedByUid',
+          'uploadedByEmail'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'url',
+          'mediaType',
+          'mimeType',
+          'sizeBytes',
+          'alt',
+          'width',
+          'height',
+          'createdAt',
+          'uploadedByUid',
+          'uploadedByEmail'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.url is string && data.url.size() >= 1 && data.url.size() <= 1000
+        && data.mediaType in ['image', 'video']
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 104857600
+        && (!('alt' in data) || (data.alt is string && data.alt.size() <= 500))
+        && (!('width' in data) || (data.width is number && data.width >= 0))
+        && (!('height' in data) || (data.height is number && data.height >= 0))
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128
+        && data.uploadedByEmail is string && data.uploadedByEmail.size() >= 1 && data.uploadedByEmail.size() <= 256;
+    }
+
+    function isValidCategoryHub(data) {
+      return data.keys().hasAll([
+          'id',
+          'slug',
+          'name',
+          'shortLabel',
+          'kicker',
+          'headline',
+          'description',
+          'metaTitle',
+          'metaDescription',
+          'pillarTopic',
+          'clusters',
+          'faqs'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'slug',
+          'name',
+          'shortLabel',
+          'kicker',
+          'headline',
+          'description',
+          'metaTitle',
+          'metaDescription',
+          'pillarTopic',
+          'clusters',
+          'faqs',
+          'order',
+          'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 100 && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.shortLabel is string && data.shortLabel.size() >= 1 && data.shortLabel.size() <= 60
+        && data.kicker is string && data.kicker.size() <= 200
+        && data.headline is string && data.headline.size() >= 1 && data.headline.size() <= 300
+        && data.description is string && data.description.size() <= 1000
+        && data.metaTitle is string && data.metaTitle.size() <= 300
+        && data.metaDescription is string && data.metaDescription.size() <= 1000
+        && data.pillarTopic is string && data.pillarTopic.size() <= 200
+        && data.clusters is list && data.clusters.size() >= 1 && data.clusters.size() <= 30 && data.clusters[0] is string
+        && data.faqs is list && data.faqs.size() <= 20 && (data.faqs.size() == 0 || data.faqs[0] is map)
+        && (!('order' in data) || (data.order is number && data.order >= 0 && data.order <= 1000))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidAuthorProfile(data) {
+      return data.keys().hasAll([
+          'id',
+          'slug',
+          'name',
+          'role',
+          'department',
+          'avatar',
+          'bio',
+          'shortBio',
+          'location',
+          'expertise',
+          'education',
+          'socialLinks',
+          'verified'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'slug',
+          'name',
+          'role',
+          'department',
+          'institution',
+          'avatar',
+          'bio',
+          'shortBio',
+          'location',
+          'expertise',
+          'education',
+          'socialLinks',
+          'verified',
+          'featuredArticleSlug',
+          'order',
+          'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 100 && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 160
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && (!('institution' in data) || (data.institution is string && data.institution.size() <= 160))
+        && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 1000
+        && data.bio is string && data.bio.size() <= 3000
+        && data.shortBio is string && data.shortBio.size() <= 500
+        && data.location is string && data.location.size() <= 160
+        && data.expertise is list && data.expertise.size() >= 1 && data.expertise.size() <= 20 && data.expertise[0] is string
+        && data.education is string && data.education.size() <= 300
+        && data.socialLinks is map && data.socialLinks.keys().hasOnly(['twitter', 'linkedin', 'github', 'scholar', 'website'])
+        && data.verified is bool
+        && (!('featuredArticleSlug' in data) || (data.featuredArticleSlug is string && data.featuredArticleSlug.size() <= 256))
+        && (!('order' in data) || (data.order is number && data.order >= 0 && data.order <= 1000))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
     function isAuthorizedReviewerForApproval(approval) {
       return isEmailVerified()
         && approval.reviewerEmail is string
@@ -261,19 +421,15 @@ service cloud.firestore {
     }
 
     // Private Editorial Notes & Internal Review Memos: Admin Only Read & Write.
+    // Note: `list` never checks `isValidId(articleId)` because collection queries have no doc ID wildcard.
     match /articlePrivate/{articleId} {
-      allow get, list, create, update, delete: if isAdmin() && isValidId(articleId);
+      allow get: if isAdmin() && isValidId(articleId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(articleId) && isValidArticlePrivateNote(incoming(), articleId);
+      allow delete: if isAdmin() && isValidId(articleId);
     }
 
     // Ad Inventory Configuration (Public Creative Data):
-    // - Public single-doc read (get) ONLY when the document holds zero legacy/private fields
-    //   and conforms strictly to the 12-field PublicAdSlot allowlist (Firestore rules cannot mask fields).
-    // - Collection enumeration (list) restricted to verified Admins so unmigrated or non-conforming
-    //   documents cannot be scanned anonymously; public clients read known slot IDs via getDoc().
-    // - Create requires verified Admin + strict 12-field PublicAdSlot allowlist.
-    // - Update requires verified Admin + valid creative config fields and permits changing ONLY the 12
-    //   PublicAdSlot keys, preserving any unmigrated legacy metric fields verbatim without blocking admin edits.
-    // - Delete requires verified Admin and valid slot ID even when legacy metric fields remain.
     match /adSlots/{slotId} {
       allow get: if (!hasLegacyAdFields(resource.data) && isValidPublicAdSlot(resource.data)) || isAdmin();
       allow list: if isAdmin();
@@ -299,18 +455,115 @@ service cloud.firestore {
     }
 
     // Ad Inventory Metrics (Private Performance Data): Admin Only Read & Write.
+    // Note: `list` omits `isValidId(slotId)` so Admin collection listeners (`collection(db, 'adMetrics')`) succeed.
     match /adMetrics/{slotId} {
-      allow get, list, create, update, delete: if isAdmin() && isValidId(slotId);
+      allow get: if isAdmin() && isValidId(slotId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(slotId) && isValidAdMetrics(incoming());
+      allow delete: if isAdmin() && isValidId(slotId);
     }
 
     // Overflow Archive for Oversized Legacy Metric Payloads: Admin Only Read & Write.
     match /adMetricsArchive/{slotId}/{document=**} {
-      allow read, write: if isAdmin() && isValidId(slotId);
+      allow get, create, update, delete: if isAdmin() && isValidId(slotId);
+      allow list: if isAdmin();
     }
 
     // Analytics Collection: Admin Only Read & Write for Privacy & Telemetry Protection.
     match /analytics/{docId} {
-      allow get, list, create, update, delete: if isAdmin() && isValidId(docId);
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(docId);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // Media Library Metadata (Images & Videos): Admin Only Read & Write.
+    match /media/{mediaId} {
+      allow get: if isAdmin() && isValidId(mediaId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(mediaId)
+        && isValidMediaAsset(incoming())
+        && incoming().id == mediaId
+        && incoming().uploadedByUid == request.auth.uid
+        && hasTokenEmail()
+        && incoming().uploadedByEmail.lower() == request.auth.token.email.lower();
+      allow update: if isAdmin()
+        && isValidId(mediaId)
+        && isValidMediaAsset(incoming())
+        && incoming().id == existing().id
+        && incoming().uploadedByUid == existing().uploadedByUid
+        && incoming().uploadedByEmail == existing().uploadedByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().url == existing().url
+        && incoming().mediaType == existing().mediaType
+        && incoming().mimeType == existing().mimeType
+        && incoming().sizeBytes == existing().sizeBytes
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'alt']);
+      allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    // Editorial Category Hubs & Topic Clusters: Public Read, Admin-Only Write.
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategoryHub(incoming())
+        && incoming().id == categoryId;
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategoryHub(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'slug',
+          'name',
+          'shortLabel',
+          'kicker',
+          'headline',
+          'description',
+          'metaTitle',
+          'metaDescription',
+          'pillarTopic',
+          'clusters',
+          'faqs',
+          'order',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Editorial Masthead Authors: Public Read, Admin-Only Write.
+    match /authors/{authorId} {
+      allow get: if isValidId(authorId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(authorId)
+        && isValidAuthorProfile(incoming())
+        && incoming().id == authorId;
+      allow update: if isAdmin()
+        && isValidId(authorId)
+        && isValidAuthorProfile(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'slug',
+          'name',
+          'role',
+          'department',
+          'institution',
+          'avatar',
+          'bio',
+          'shortBio',
+          'location',
+          'expertise',
+          'education',
+          'socialLinks',
+          'verified',
+          'featuredArticleSlug',
+          'order',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(authorId);
     }
 
     // Admin Whitelist: Read restricted to verified Admins. Client writes strictly prohibited.

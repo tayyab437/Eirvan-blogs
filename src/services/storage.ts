@@ -1,6 +1,8 @@
-import { Article, PublicAdSlot, AdMetrics, AdMetricsLoadStatus, AdSlotConfig, VisitorAnalytics } from '../types/blog';
+import { Article, PublicAdSlot, AdMetrics, AdMetricsLoadStatus, AdSlotConfig, VisitorAnalytics, MediaAsset, CategoryHubConfig } from '../types/blog';
+import { AuthorProfile } from '../types/author';
 import { PUBLIC_SEED_ARTICLES, DEFAULT_AD_SLOTS } from '../data/publicCatalog';
-import { normalizeCategoryName } from '../data/categories';
+import { DEFAULT_CATEGORY_HUBS, normalizeCategoryName, sanitizeCategoryHub, setActiveCategoryHubs } from '../data/categories';
+import { DEFAULT_AUTHORS, sanitizeAuthorProfile, setActiveAuthors } from '../data/authors';
 import { getOptimizedImageUrl } from '../utils/seo';
 import { getArticlePath } from '../utils/router';
 import { validateEditorialApproval } from '../utils/editorialApproval';
@@ -9,6 +11,9 @@ const ARTICLES_KEY = 'cp_articles_v1';
 const AD_SLOTS_KEY = 'cp_ad_slots_v1';
 const AD_METRICS_KEY = 'cp_ad_metrics_v1';
 const ANALYTICS_KEY = 'cp_analytics_v1';
+const MEDIA_KEY = 'cp_media_v1';
+const CATEGORIES_KEY = 'cp_categories_v1';
+const AUTHORS_KEY = 'cp_authors_v1';
 
 export function toPublicAdSlot(raw: any): PublicAdSlot {
   return {
@@ -97,6 +102,22 @@ export function normalizeArticleRecord(raw: Article): Article {
   };
 }
 
+function getEmbeddedPublicCategories(): CategoryHubConfig[] {
+  try {
+    if (typeof document === 'undefined') return DEFAULT_CATEGORY_HUBS;
+    const el = document.getElementById('__EIRVAN_PUBLIC_CATEGORIES__');
+    if (!el || !el.textContent) return DEFAULT_CATEGORY_HUBS;
+    const parsed = JSON.parse(el.textContent);
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_CATEGORY_HUBS;
+    const valid = parsed
+      .map((item, idx) => sanitizeCategoryHub(item as Partial<CategoryHubConfig>, idx))
+      .filter((item): item is CategoryHubConfig => Boolean(item));
+    return valid.length > 0 ? setActiveCategoryHubs(valid) : DEFAULT_CATEGORY_HUBS;
+  } catch {
+    return DEFAULT_CATEGORY_HUBS;
+  }
+}
+
 function getEmbeddedPublicCatalog(): Article[] {
   try {
     if (typeof document === 'undefined') return PUBLIC_SEED_ARTICLES;
@@ -122,8 +143,84 @@ function getEmbeddedPublicCatalog(): Article[] {
   }
 }
 
+function getEmbeddedPublicAuthors(): AuthorProfile[] {
+  try {
+    if (typeof document === 'undefined') return DEFAULT_AUTHORS;
+    const el = document.getElementById('__EIRVAN_PUBLIC_AUTHORS__');
+    if (!el || !el.textContent) return DEFAULT_AUTHORS;
+    const parsed = JSON.parse(el.textContent);
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_AUTHORS;
+    const valid = parsed
+      .map((item, idx) => sanitizeAuthorProfile(item as Partial<AuthorProfile>, idx))
+      .filter((item): item is AuthorProfile => Boolean(item));
+    return valid.length > 0 ? setActiveAuthors(valid) : DEFAULT_AUTHORS;
+  } catch {
+    return DEFAULT_AUTHORS;
+  }
+}
+
 export const StorageService = {
+  getCategories(): CategoryHubConfig[] {
+    try {
+      const raw = localStorage.getItem(CATEGORIES_KEY);
+      if (!raw) {
+        return getEmbeddedPublicCategories();
+      }
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        return getEmbeddedPublicCategories();
+      }
+      const valid = parsed
+        .map((item, idx) => sanitizeCategoryHub(item as Partial<CategoryHubConfig>, idx))
+        .filter((item): item is CategoryHubConfig => Boolean(item));
+      return valid.length > 0 ? setActiveCategoryHubs(valid) : getEmbeddedPublicCategories();
+    } catch {
+      return getEmbeddedPublicCategories();
+    }
+  },
+
+  saveCategories(categories: CategoryHubConfig[]): CategoryHubConfig[] {
+    const updated = setActiveCategoryHubs(categories);
+    try {
+      localStorage.setItem(CATEGORIES_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.warn('Failed to save categories to localStorage', e);
+    }
+    return updated;
+  },
+
+  getAuthors(): AuthorProfile[] {
+    try {
+      const raw = localStorage.getItem(AUTHORS_KEY);
+      if (!raw) {
+        return getEmbeddedPublicAuthors();
+      }
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        return getEmbeddedPublicAuthors();
+      }
+      const valid = parsed
+        .map((item, idx) => sanitizeAuthorProfile(item as Partial<AuthorProfile>, idx))
+        .filter((item): item is AuthorProfile => Boolean(item));
+      return valid.length > 0 ? setActiveAuthors(valid) : getEmbeddedPublicAuthors();
+    } catch {
+      return getEmbeddedPublicAuthors();
+    }
+  },
+
+  saveAuthors(authors: AuthorProfile[]): AuthorProfile[] {
+    const updated = setActiveAuthors(authors);
+    try {
+      localStorage.setItem(AUTHORS_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.warn('Failed to save authors to localStorage', e);
+    }
+    return updated;
+  },
+
   getArticles(): Article[] {
+    this.getCategories();
+    this.getAuthors();
     try {
       const raw = localStorage.getItem(ARTICLES_KEY);
       if (!raw) {
@@ -553,6 +650,25 @@ export const StorageService = {
       return raw ? JSON.parse(raw) : [];
     } catch {
       return [];
+    }
+  },
+
+  getMedia(): MediaAsset[] {
+    try {
+      const raw = localStorage.getItem(MEDIA_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  saveMedia(items: MediaAsset[]): void {
+    try {
+      localStorage.setItem(MEDIA_KEY, JSON.stringify(items));
+    } catch (e) {
+      console.warn('Failed to save media library cache', e);
     }
   },
 
