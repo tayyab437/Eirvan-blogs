@@ -51,6 +51,8 @@ export async function getFirebaseStorage(): Promise<FirebaseStorage> {
       import('firebase/storage')
     ]);
     _storage = getStorage(app);
+    _storage.maxUploadRetryTime = 2000;
+    _storage.maxOperationRetryTime = 2000;
   }
   return _storage;
 }

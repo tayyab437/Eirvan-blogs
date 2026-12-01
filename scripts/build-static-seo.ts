@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Article, CategoryHubConfig } from '../src/types/blog';
+import { Article, CategoryHubConfig, PublicAdSlot } from '../src/types/blog';
 import { AuthorProfile } from '../src/types/author';
 import { SEED_ARTICLES } from '../src/data/seedArticles';
+import { DEFAULT_AD_SLOTS } from '../src/data/publicCatalog';
 import {
   AUTHORS,
   DEFAULT_AUTHORS,
@@ -24,9 +25,12 @@ import {
   SITE_URL,
   SITE_NAME,
   buildRouteHeadMetadata,
+  getOptimizedImageUrl,
   getResponsiveImageSet,
+  isDeadLegacyFlatUploadPath,
   isPublicIndexableArticle,
   isPublicPublishedArticle,
+  toAbsoluteImageUrl,
   toAbsoluteSiteUrl
 } from '../src/utils/seo';
 import { generateSitemapXml } from '../src/utils/sitemap';
@@ -86,6 +90,22 @@ function decodeFirestoreValue(val: Record<string, any> | undefined): unknown {
 function stripPrivateFields(article: Article): Article {
   const { editorialNotes: _omitted, ...publicSafe } = article;
   return publicSafe;
+}
+
+function sanitizePublicOutputArticle(article: Article): Article {
+  const publicSafe = stripPrivateFields(article);
+  const sanitizedFeaturedImage = isDeadLegacyFlatUploadPath(publicSafe.featuredImage)
+    ? '/images/editorial/about-library-1200.webp'
+    : publicSafe.featuredImage;
+  const sanitizedSocialImage =
+    publicSafe.socialImage && isDeadLegacyFlatUploadPath(publicSafe.socialImage)
+      ? sanitizedFeaturedImage
+      : publicSafe.socialImage;
+  return {
+    ...publicSafe,
+    featuredImage: sanitizedFeaturedImage,
+    socialImage: sanitizedSocialImage
+  };
 }
 
 function validateRemoteArticle(raw: Record<string, any>): boolean {
@@ -520,24 +540,74 @@ function renderPictureHtml(url: string, alt: string, className = 'w-full h-auto 
   return `<img src="${escapeHtml(img.fallbackSrc)}" alt="${escapeHtml(alt)}" width="1200" height="675" ${loadingAttr} decoding="async" class="${escapeHtml(className)}" />`;
 }
 
+function renderAdBannerHtml(slot: PublicAdSlot): string {
+  if (!slot.isEnabled) return '';
+  if (slot.type === 'leaderboard') {
+    return `<aside id="ad-slot-${escapeHtml(slot.id)}" aria-label="Sponsored recommendation" class="ad-slot-container w-full max-w-6xl mx-auto my-4 px-4 sm:px-6 lg:px-8">
+  <div class="flex items-center justify-between text-[11px] uppercase tracking-wider text-stone-500 mb-1.5 font-mono px-1">
+    <span>${escapeHtml(slot.badgeLabel || 'Sponsored')}</span>
+    <span>${escapeHtml(slot.sponsorName)}</span>
+  </div>
+  <a href="${escapeHtml(slot.ctaUrl)}" target="_blank" rel="noopener noreferrer sponsored" class="group rounded-xl border border-stone-200 bg-white p-4 sm:px-6 min-h-[90px] flex flex-col md:flex-row items-center justify-between gap-4 hover:border-blue-900 transition-colors">
+    <div class="flex-1 text-center md:text-left">
+      <h3 class="text-sm sm:text-base font-serif font-bold text-stone-900 group-hover:text-blue-900 transition-colors">${escapeHtml(slot.headline)}</h3>
+      <p class="text-xs text-stone-600 line-clamp-1 mt-0.5">${escapeHtml(slot.tagline)}</p>
+    </div>
+    <span class="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-stone-900 group-hover:bg-blue-900 rounded-lg transition-colors whitespace-nowrap">
+      <span>${escapeHtml(slot.ctaText)}</span>
+      <span aria-hidden="true">→</span>
+    </span>
+  </a>
+</aside>`;
+  }
+  if (slot.type === 'native-card') {
+    return `<aside id="ad-slot-${escapeHtml(slot.id)}" aria-label="Sponsored briefing" class="ad-slot-container my-10 p-6 rounded-xl border border-stone-200 bg-[#FAF9F6]">
+  <div class="flex items-center justify-between text-[11px] text-stone-500 uppercase tracking-wider mb-2 font-mono">
+    <span>${escapeHtml(slot.badgeLabel || 'Sponsored Partner')}</span>
+    <span>${escapeHtml(slot.sponsorName)}</span>
+  </div>
+  <a href="${escapeHtml(slot.ctaUrl)}" target="_blank" rel="noopener noreferrer sponsored" class="group flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5 pt-1">
+    <div class="flex-1">
+      <h3 class="text-base sm:text-lg font-serif font-bold text-stone-900 group-hover:text-blue-900 transition-colors">${escapeHtml(slot.headline)}</h3>
+      <p class="text-xs sm:text-sm text-stone-600 mt-1 leading-relaxed">${escapeHtml(slot.tagline)}</p>
+    </div>
+    <span class="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-stone-900 group-hover:bg-blue-900 rounded-lg transition-colors whitespace-nowrap">
+      <span>${escapeHtml(slot.ctaText)}</span>
+    </span>
+  </a>
+</aside>`;
+  }
+  return '';
+}
+
 function renderSiteHeaderHtml(): string {
   const links = CATEGORY_HUBS.map(
-    h => `<a href="/category/${h.slug}" class="text-sm font-medium text-stone-700 hover:text-blue-900 px-3 py-2">${escapeHtml(h.name)}</a>`
-  ).join('\n        ');
+    h => `<a href="/category/${h.slug}" class="py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 text-stone-600 hover:text-stone-900 border-transparent hover:border-stone-300">${escapeHtml(h.shortLabel || h.name)}</a>`
+  ).join('\n      ');
 
-  return `<header class="border-b border-stone-200 bg-white">
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-    <a href="/" class="flex items-center gap-3 font-serif font-bold text-xl text-stone-900">
-      <img src="/images/brand/eirvan-icon-192.webp" alt="EIRVAN" width="32" height="32" class="w-8 h-8 rounded-lg" />
-      <span>EIRVAN</span>
-    </a>
-    <nav aria-label="Primary sections" class="hidden md:flex items-center gap-1">
-      ${links}
-      <a href="/about" class="text-sm font-medium text-stone-700 hover:text-blue-900 px-3 py-2">About</a>
-    </nav>
-    <div class="flex items-center gap-3 text-xs font-semibold">
-      <a href="/rss.xml" class="text-stone-700 hover:text-amber-800">RSS</a>
-      <a href="/contact" class="px-3 py-2 rounded-lg bg-stone-900 text-white">Contact</a>
+  return `<header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200 transition-shadow duration-200">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div class="flex items-center justify-between gap-6 h-16 sm:h-18">
+      <a href="/" aria-label="EIRVAN Homepage" class="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
+        <img src="/images/brand/eirvan-icon-192.webp" alt="" width="32" height="32" fetchpriority="high" decoding="sync" loading="eager" class="w-8 h-8 rounded-lg object-cover shrink-0" />
+        <span class="font-serif font-bold text-stone-900 text-xl tracking-tight whitespace-nowrap">EIRVAN</span>
+      </a>
+      <nav aria-label="Primary Editorial Navigation" class="hidden lg:flex items-center gap-6 text-sm font-medium">
+        ${links}
+        <a href="/about" class="py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 text-stone-600 hover:text-stone-900 border-transparent hover:border-stone-300">About</a>
+      </nav>
+      <div class="flex items-center gap-2 shrink-0">
+        <a href="/search" aria-label="Search articles" class="p-2.5 sm:px-3 sm:py-2 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap min-h-[40px]">
+          <span class="hidden sm:inline">Search</span>
+        </a>
+        <a href="/bookmarks" aria-label="Saved reading list (0)" class="p-2.5 rounded-lg border transition-colors relative flex items-center justify-center min-h-[40px] min-w-[40px] bg-white text-stone-700 border-stone-200"></a>
+        <a href="/admin" class="hidden md:inline-flex px-3 py-2 text-xs font-medium rounded-lg border transition-colors items-center gap-1.5 whitespace-nowrap min-h-[40px] bg-white text-stone-700 border-stone-200">
+          <span>Studio</span>
+        </a>
+        <a href="/contact" class="hidden sm:inline-flex px-4 py-2 bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap min-h-[40px] items-center">
+          Subscribe
+        </a>
+      </div>
     </div>
   </div>
 </header>`;
@@ -577,36 +647,162 @@ function renderSiteFooterHtml(): string {
 
 function renderHomepageHtml(articles: Article[], page: number, totalPages: number): string {
   const lead = articles.find(a => a.isFeatured) || articles[0];
+  const editorsPicks = page === 1 ? articles.filter(a => a.id !== lead?.id).slice(0, 3) : [];
   const paged = articles.slice((page - 1) * HOME_PAGE_SIZE, page * HOME_PAGE_SIZE);
+  const topLeaderboardAd = DEFAULT_AD_SLOTS.find(s => s.type === 'leaderboard' && s.isEnabled);
+  const nativeMidAd = DEFAULT_AD_SLOTS.find(s => s.type === 'native-card' && s.isEnabled);
 
-  const cards =
-    paged.length > 0
-      ? paged
-          .map(art => {
-            const cat = getCategoryHubByName(art.category);
-            const author = getAuthorByName(art.author.name);
-            return `<article class="bg-white border border-stone-200 rounded-2xl overflow-hidden flex flex-col">
-  <a href="${getArticlePath(art.slug)}">${renderPictureHtml(art.featuredImage, art.imageAlt || art.title, 'w-full aspect-video object-cover')}</a>
-  <div class="p-5 space-y-2">
-    <div class="text-xs font-mono text-stone-500">
-      <a href="/category/${cat.slug}" class="text-blue-900 font-semibold">${escapeHtml(cat.name)}</a> · <time datetime="${escapeHtml(art.publishedAt)}">${escapeHtml(art.publishedAt.split('T')[0])}</time>
+  const categoryNavLinks = CATEGORY_HUBS.map(hub => {
+    const count = articles.filter(a => getCategoryHubByName(a.category).slug === hub.slug).length;
+    return `<a href="/category/${hub.slug}" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-stone-700 border border-stone-200 hover:border-blue-900 hover:text-blue-900 transition-colors min-h-[40px] flex items-center">${articles.length > 0 ? `${escapeHtml(hub.name)} (${count})` : escapeHtml(hub.name)}</a>`;
+  }).join('\n      ');
+
+  const leadSectionHtml = page === 1 && lead ? (() => {
+    const cat = getCategoryHubByName(lead.category);
+    const author = getAuthorByName(lead.author.name);
+    const dateStr = lead.publishedAt ? new Date(lead.publishedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+    return `<section aria-label="Featured Story">
+  <article class="group rounded-2xl border border-stone-200 bg-white overflow-hidden transition-shadow hover:shadow-md">
+    <div class="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+      <a href="${getArticlePath(lead.slug)}" class="lg:col-span-7 relative aspect-16/9 lg:aspect-auto lg:min-h-[400px] overflow-hidden bg-stone-100 block">
+        ${renderPictureHtml(lead.featuredImage, lead.imageAlt || lead.title, 'w-full h-full object-cover', true)}
+      </a>
+      <div class="lg:col-span-5 p-6 sm:p-10 flex flex-col justify-between bg-white">
+        <div>
+          <div class="flex items-center flex-wrap gap-2 text-xs text-stone-500 mb-3 font-medium">
+            <a href="/category/${cat.slug}" class="text-blue-900 font-semibold uppercase tracking-wider hover:underline">${escapeHtml(cat.name)}</a>
+            <span aria-hidden="true" class="text-stone-300">·</span>
+            <span>${escapeHtml(dateStr)}</span>
+            <span aria-hidden="true" class="text-stone-300">·</span>
+            <span class="font-mono tabular-nums">${lead.readTimeMinutes} min read</span>
+          </div>
+          <h2 class="text-2xl sm:text-3xl font-serif font-bold text-stone-900 group-hover:text-blue-900 transition-colors leading-[1.2] text-balance">
+            <a href="${getArticlePath(lead.slug)}" class="hover:underline">${escapeHtml(lead.title)}</a>
+          </h2>
+          <p class="mt-4 text-stone-600 text-sm sm:text-base leading-relaxed line-clamp-4">${escapeHtml(lead.summary)}</p>
+        </div>
+        <div class="mt-8 pt-5 border-t border-stone-100 flex items-center justify-between gap-4">
+          <a href="/author/${escapeHtml(author.slug)}" class="flex items-center gap-3 group/author min-w-0">
+            <div class="text-xs min-w-0">
+              <span class="font-semibold text-stone-900 block truncate">${escapeHtml(lead.author.name)}</span>
+              <span class="text-stone-500 block truncate">${escapeHtml(lead.author.role)}</span>
+            </div>
+          </a>
+          <a href="${getArticlePath(lead.slug)}" class="px-3.5 py-2 rounded-lg bg-stone-900 text-white hover:bg-blue-900 transition-colors inline-flex items-center gap-1.5 text-xs font-medium shrink-0 whitespace-nowrap">Read →</a>
+        </div>
+      </div>
     </div>
-    <h2 class="font-serif text-xl font-bold text-stone-900"><a href="${getArticlePath(art.slug)}">${escapeHtml(art.title)}</a></h2>
-    <p class="text-sm text-stone-600">${escapeHtml(art.summary)}</p>
-    <div class="text-xs text-stone-500">By <a href="/author/${escapeHtml(author.slug)}" class="font-medium text-stone-800">${escapeHtml(author.name)}</a> · ${art.readTimeMinutes} min read</div>
-  </div>
-</article>`;
-          })
-          .join('\n')
-      : `<div class="col-span-full bg-white border border-amber-300 rounded-2xl p-6 space-y-3 text-sm text-stone-700">
-  <div><strong>Editorial Governance Gate Active:</strong> Candidate drafts are withheld from public deployment, sitemaps, and syndication feeds until an authorized named editor completes primary-source verification.</div>
-  <div class="flex flex-wrap gap-4 text-xs font-semibold">
-    <a href="/editorial-policy" class="text-blue-900 underline">Editorial Policy</a>
-    <a href="/about" class="text-blue-900 underline">About &amp; Masthead</a>
-    <a href="/products" class="text-blue-900 underline">Reference Monographs</a>
-    <a href="/contact" class="text-blue-900 underline">Editorial Contact</a>
-  </div>
-</div>`;
+  </article>
+</section>`;
+  })() : '';
+
+  const editorsPicksHtml = page === 1 && editorsPicks.length > 0 ? `
+  <section aria-label="Editor's Picks" class="space-y-6">
+    <div class="flex items-end justify-between border-b border-stone-200 pb-3">
+      <div>
+        <span class="text-xs font-mono uppercase tracking-widest text-stone-500 block">Editor&apos;s Selection</span>
+        <h2 class="text-2xl font-serif font-bold text-stone-900 mt-1">Essential Research Briefings</h2>
+      </div>
+      <a href="/editorial-policy" class="text-xs font-semibold text-blue-900 hover:underline whitespace-nowrap">Our Review Standards →</a>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      ${editorsPicks.map(art => {
+        const cat = getCategoryHubByName(art.category);
+        const author = getAuthorByName(art.author.name);
+        return `<article class="group flex flex-col justify-between rounded-2xl border border-stone-200 bg-white overflow-hidden">
+          <div>
+            <a href="${getArticlePath(art.slug)}" class="relative aspect-16/10 overflow-hidden bg-stone-100 block">${renderPictureHtml(art.featuredImage, art.imageAlt || art.title, 'w-full h-full object-cover')}</a>
+            <div class="p-6">
+              <div class="flex items-center flex-wrap gap-1.5 text-xs text-stone-500 mb-2 font-medium">
+                <a href="/category/${cat.slug}" class="font-semibold text-blue-900 uppercase tracking-wider hover:underline">${escapeHtml(cat.name)}</a>
+                <span aria-hidden="true" class="text-stone-300">·</span>
+                <time datetime="${escapeHtml(art.publishedAt)}">${escapeHtml(art.publishedAt.split('T')[0])}</time>
+                <span aria-hidden="true" class="text-stone-300">·</span>
+                <span class="font-mono tabular-nums">${art.readTimeMinutes}m</span>
+              </div>
+              <h3 class="text-lg sm:text-xl font-serif font-bold text-stone-900 leading-snug line-clamp-2"><a href="${getArticlePath(art.slug)}" class="hover:underline">${escapeHtml(art.title)}</a></h3>
+              <p class="mt-2.5 text-stone-600 text-sm leading-relaxed line-clamp-3">${escapeHtml(art.summary)}</p>
+            </div>
+          </div>
+          <div class="px-6 pb-5 pt-3 border-t border-stone-100 flex items-center justify-between">
+            <a href="/author/${escapeHtml(author.slug)}" class="text-xs text-stone-700 font-medium truncate">${escapeHtml(author.name)}</a>
+            <a href="${getArticlePath(art.slug)}" class="p-2 text-stone-700">→</a>
+          </div>
+        </article>`;
+      }).join('')}
+    </div>
+  </section>` : '';
+
+  const editorialDesksHtml = page === 1 && CATEGORY_HUBS.length > 0 ? `
+  <section aria-label="Coverage by Editorial Desk" class="space-y-12">
+    <div class="border-b border-stone-200 pb-3">
+      <span class="text-xs font-mono uppercase tracking-widest text-stone-500 block">Editorial Desks</span>
+      <h2 class="text-2xl font-serif font-bold text-stone-900 mt-1">Explore by Subject Area</h2>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+      ${CATEGORY_HUBS.map(hub => {
+        const catArts = articles.filter(a => getCategoryHubByName(a.category).slug === hub.slug).slice(0, 2);
+        return `<div class="bg-white border border-stone-200 rounded-2xl p-6 space-y-5 flex flex-col justify-between">
+          <div class="space-y-4">
+            <div class="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div>
+                <span class="text-[11px] font-mono uppercase tracking-wider text-stone-500 block">${escapeHtml(hub.kicker)}</span>
+                <h3 class="text-xl font-serif font-bold text-stone-900 mt-0.5">${escapeHtml(hub.name)}</h3>
+              </div>
+              <a href="/category/${hub.slug}" class="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 whitespace-nowrap"><span>View All</span></a>
+            </div>
+            <p class="text-xs text-stone-600 leading-relaxed">${escapeHtml(hub.description)}</p>
+            ${catArts.length > 0 ? `<div class="divide-y divide-stone-100">${catArts.map(art => `
+              <article class="group p-4 sm:p-5 hover:bg-stone-50 transition-colors flex items-center justify-between gap-4">
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-2 text-xs text-stone-500 mb-1 font-medium">
+                    <span class="font-semibold text-blue-900 uppercase tracking-wider">${escapeHtml(hub.name)}</span>
+                    <span aria-hidden="true" class="text-stone-300">·</span>
+                    <time datetime="${escapeHtml(art.publishedAt)}">${escapeHtml(art.publishedAt.split('T')[0])}</time>
+                    <span aria-hidden="true" class="text-stone-300">·</span>
+                    <span class="font-mono tabular-nums">${art.readTimeMinutes}m</span>
+                  </div>
+                  <h3 class="text-base sm:text-lg font-serif font-bold text-stone-900 leading-snug line-clamp-1"><a href="${getArticlePath(art.slug)}" class="hover:underline">${escapeHtml(art.title)}</a></h3>
+                </div>
+                <a href="${getArticlePath(art.slug)}" class="p-2 rounded-lg text-stone-600 shrink-0">→</a>
+              </article>
+            `).join('')}</div>` : `<p class="text-[11px] font-mono text-stone-500 pt-2 border-t border-stone-100">No approved dispatches released in this desk yet.</p>`}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+  </section>` : '';
+
+  const archiveRowsHtml = paged.length > 0
+    ? `<div class="bg-white border border-stone-200 rounded-2xl divide-y divide-stone-100 px-4 sm:px-6">
+        ${paged.map(art => {
+          const cat = getCategoryHubByName(art.category);
+          return `<article class="group p-4 sm:p-5 hover:bg-stone-50 transition-colors flex items-center justify-between gap-4">
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2 text-xs text-stone-500 mb-1 font-medium">
+                <a href="/category/${cat.slug}" class="font-semibold text-blue-900 uppercase tracking-wider hover:underline">${escapeHtml(cat.name)}</a>
+                <span aria-hidden="true" class="text-stone-300">·</span>
+                <time datetime="${escapeHtml(art.publishedAt)}">${escapeHtml(art.publishedAt.split('T')[0])}</time>
+                <span aria-hidden="true" class="text-stone-300">·</span>
+                <span class="font-mono tabular-nums">${art.readTimeMinutes}m</span>
+              </div>
+              <h3 class="text-base sm:text-lg font-serif font-bold text-stone-900 leading-snug line-clamp-1"><a href="${getArticlePath(art.slug)}" class="hover:underline">${escapeHtml(art.title)}</a></h3>
+            </div>
+            <a href="${getArticlePath(art.slug)}" class="p-2 rounded-lg text-stone-600 shrink-0">→</a>
+          </article>`;
+        }).join('\n')}
+      </div>`
+    : `<div class="bg-white border border-amber-300 rounded-2xl p-6 sm:p-8 space-y-4">
+        <div class="text-xs font-mono uppercase tracking-wider text-amber-900 font-semibold">Editorial Governance Gate Active</div>
+        <h3 class="text-lg font-serif font-bold text-stone-900">No Publicly Approved Dispatches Currently Released</h3>
+        <p class="text-sm text-stone-600 max-w-3xl leading-relaxed">Unapproved or in-review candidate drafts are strictly withheld from public output, sitemaps, and syndication feeds until an authorized named editor completes primary-source verification.</p>
+        <div class="flex flex-wrap items-center gap-3 text-xs font-semibold pt-1">
+          <a href="/editorial-policy" class="text-blue-900 hover:underline">Editorial Policy →</a>
+          <a href="/about" class="text-blue-900 hover:underline">About &amp; Masthead →</a>
+          <a href="/products" class="text-blue-900 hover:underline">Reference Monographs →</a>
+          <a href="/contact" class="text-blue-900 hover:underline">Editorial Desk Contact →</a>
+        </div>
+      </div>`;
 
   const paginationLinks: string[] = [];
   if (page > 1) {
@@ -621,22 +817,38 @@ function renderHomepageHtml(articles: Article[], page: number, totalPages: numbe
 
   return `<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
 ${renderSiteHeaderHtml()}
-<main class="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-12">
-  <header class="border-b border-stone-200 pb-6 space-y-3">
-    <p class="text-xs font-mono uppercase tracking-widest text-stone-500">Explore · Learn · Stay Informed</p>
-    <h1 class="text-4xl font-serif font-bold text-stone-900">${page > 1 ? `EIRVAN Archive — Page ${page}` : 'Independent Reporting &amp; Primary-Source Analysis'}</h1>
-    <p class="text-base text-stone-600 max-w-2xl">Thorough, cite-checked briefings across Technology, Business, Lifestyle, Education, and News—authored with verifiable primary sources.</p>
-  </header>
-  ${page === 1 && lead ? `<section aria-label="Featured Story" class="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
-    <a href="${getArticlePath(lead.slug)}">${renderPictureHtml(lead.featuredImage, lead.imageAlt || lead.title, 'w-full aspect-video object-cover rounded-xl', true)}</a>
-    <div class="text-xs font-mono text-blue-900 font-semibold">${escapeHtml(getCategoryHubByName(lead.category).name)}</div>
-    <h2 class="text-3xl font-serif font-bold"><a href="${getArticlePath(lead.slug)}">${escapeHtml(lead.title)}</a></h2>
-    <p class="text-stone-600">${escapeHtml(lead.summary)}</p>
-  </section>` : ''}
-  <section aria-label="Published Dispatches" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-    ${cards}
-  </section>
-  ${totalPages > 1 ? `<nav aria-label="Archive pagination" class="flex items-center gap-4 text-xs font-semibold pt-4">${paginationLinks.join(' ')}</nav>` : ''}
+<main class="flex-1">
+  <div>
+    ${topLeaderboardAd ? `<div class="pt-3">${renderAdBannerHtml(topLeaderboardAd)}</div>` : ''}
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-16">
+      <header class="border-b border-stone-200 pb-8 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+        <div class="space-y-3 max-w-2xl">
+          <div class="text-xs font-mono uppercase tracking-widest text-stone-500">Explore · Learn · Stay Informed</div>
+          <h1 class="text-3xl sm:text-5xl font-serif font-bold text-stone-900 tracking-tight leading-tight">${page > 1 ? `EIRVAN Archive — Page ${page}` : 'Independent Reporting &amp; Primary-Source Analysis'}</h1>
+          <p class="text-sm sm:text-base text-stone-600 leading-relaxed">Thorough, cite-checked briefings across Technology, Business, Lifestyle, Education, and News—authored with verifiable primary sources.</p>
+        </div>
+        <nav aria-label="Primary Editorial Categories" class="flex flex-wrap items-center gap-2">
+          <a href="/" class="px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors min-h-[40px] flex items-center ${page === 1 ? 'bg-stone-900 text-white border-stone-900' : 'bg-white text-stone-700 border-stone-200'}">${articles.length > 0 ? `All (${articles.length})` : 'All Desks'}</a>
+          ${categoryNavLinks}
+        </nav>
+      </header>
+      ${leadSectionHtml}
+      ${editorsPicksHtml}
+      ${editorialDesksHtml}
+      ${nativeMidAd ? `<div class="py-2">${renderAdBannerHtml(nativeMidAd)}</div>` : ''}
+      <section aria-label="Published Briefings Archive" class="space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-stone-200 pb-3">
+          <div>
+            <span class="text-xs font-mono uppercase tracking-widest text-stone-500 block">Publication Ledger · Page ${page} of ${totalPages}</span>
+            <h2 class="text-2xl font-serif font-bold text-stone-900 mt-1">${page > 1 ? `Published Archive (Page ${page})` : 'Latest Published Dispatches &amp; Field Guides'}</h2>
+          </div>
+          <span class="text-xs font-mono text-stone-500 tabular-nums">${articles.length} Published Articles</span>
+        </div>
+        ${archiveRowsHtml}
+        ${totalPages > 1 ? `<nav aria-label="Archive pagination" class="flex items-center gap-4 text-xs font-semibold pt-4">${paginationLinks.join(' ')}</nav>` : ''}
+      </section>
+    </div>
+  </div>
 </main>
 ${renderSiteFooterHtml()}
 </div>`;
@@ -944,11 +1156,34 @@ function injectHeadAndRootHtml(
     )
     .join('\n');
 
+  let lcpHeroImageUrl: string | undefined;
+  if (route.routeType === 'home' && (route.page === 1 || !route.page)) {
+    const lead = (options.catalogArticles || []).find(a => a.isFeatured) || (options.catalogArticles || [])[0];
+    if (lead) {
+      lcpHeroImageUrl = lead.featuredImage || lead.socialImage;
+    }
+  } else if (route.routeType === 'article' && options.article) {
+    lcpHeroImageUrl = options.article.featuredImage || options.article.socialImage;
+  }
+
+  let lcpPreloadTags = '';
+  if (lcpHeroImageUrl) {
+    const optimizedLcp = getOptimizedImageUrl(lcpHeroImageUrl, 1200);
+    const absLcp = toAbsoluteImageUrl(optimizedLcp);
+    lcpPreloadTags += `  <link rel="preload" as="image" href="${escapeHtml(absLcp)}" fetchpriority="high" data-seo-hero="true" />\n`;
+    try {
+      const u = new URL(absLcp);
+      if (u.origin && u.origin !== 'https://eirvan.com' && !templateHtml.includes(u.origin)) {
+        lcpPreloadTags += `  <link rel="preconnect" href="${escapeHtml(u.origin)}" crossorigin data-seo-hero="true" />\n`;
+      }
+    } catch {}
+  }
+
   const seoHeadBlock = `  <title>${escapeHtml(meta.title)}</title>
   <meta name="description" content="${escapeHtml(meta.description)}" />
   <meta name="robots" content="${escapeHtml(meta.robots)}" />
   <link rel="canonical" href="${escapeHtml(meta.canonicalUrl)}" />
-  ${meta.prevUrl ? `<link rel="prev" href="${escapeHtml(meta.prevUrl)}" />` : ''}
+${lcpPreloadTags}  ${meta.prevUrl ? `<link rel="prev" href="${escapeHtml(meta.prevUrl)}" />` : ''}
   ${meta.nextUrl ? `<link rel="next" href="${escapeHtml(meta.nextUrl)}" />` : ''}
   ${gscToken ? `<meta name="google-site-verification" content="${escapeHtml(gscToken)}" />` : ''}
   <meta property="og:type" content="${escapeHtml(meta.ogType)}" />
@@ -1010,7 +1245,7 @@ ${jsonLdScripts}`;
   }
 
   // Embed strictly approved public catalog & categories JSON for synchronous cold-load hydration
-  const catalogArticles = (options.catalogArticles || []).map(stripPrivateFields);
+  const catalogArticles = (options.catalogArticles || []).map(sanitizePublicOutputArticle);
   if (catalogArticles.length > 0) {
     const safeCatalogJson = JSON.stringify(catalogArticles).replace(/</g, '\\u003c');
     html = html.replace(
@@ -1174,7 +1409,7 @@ ${previousSlugRedirects.join('\n')}
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 
-  Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://firestore.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://www.googleapis.com https://www.google-analytics.com https://analytics.google.com; frame-src 'self' https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self';"
+  Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com https://*.googletagmanager.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://firestore.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://www.googleapis.com https://www.google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.googletagmanager.com https://*.googletagmanager.com https://www.google.com https://stats.g.doubleclick.net https://*.g.doubleclick.net; frame-src 'self' https://www.googletagmanager.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self';"
 
   <FilesMatch "\\.(json|xml|txt)$">
     Header set Access-Control-Allow-Origin "*"
@@ -1202,7 +1437,7 @@ ${previousSlugRedirects.join('\n')}
 <IfModule mod_mime.c>
   AddType application/json .json
   AddType application/manifest+json .webmanifest
-  AddType application/rss+xml .xml
+  AddType application/xml .xml
   AddType text/markdown .txt
   AddType image/svg+xml .svg
   AddType image/avif .avif
@@ -1212,6 +1447,10 @@ ${previousSlugRedirects.join('\n')}
   AddType video/quicktime .mov
   AddType video/ogg .ogv
 </IfModule>
+
+<FilesMatch "^(rss|feed)\\.xml$">
+  ForceType application/rss+xml
+</FilesMatch>
 
 <IfModule mod_deflate.c>
   AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/json application/xml application/rss+xml image/svg+xml
@@ -1624,17 +1863,9 @@ export async function generateStaticSeoSite(
 
   // Remove unapproved draft images, non-Apache sidecar files, and accidental source maps from output directory
   const imgPruneStats = pruneUnapprovedArticleImages(publishedArticles, outDir);
-  for (const unusedSidecar of ['_headers', '_redirects', 'sw.js.map']) {
+  for (const unusedSidecar of ['_headers', '_redirects']) {
     fs.rmSync(path.join(outDir, unusedSidecar), { force: true });
   }
-  const removeMaps = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) removeMaps(fullPath);
-      else if (entry.name.endsWith('.map')) fs.rmSync(fullPath, { force: true });
-    }
-  };
-  removeMaps(outDir);
 
   return {
     outDir,

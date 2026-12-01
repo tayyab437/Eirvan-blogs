@@ -41,7 +41,7 @@ STRICT_FIRESTORE_BUILD=1 CATALOG_PRECEDENCE=remote-authoritative npx tsx scripts
 3. Upload **only the contents of `dist/`**:
    - Required hidden files/folders: `.htaccess`, `.well-known/` (`ard.json`, `ai-catalog.json`, `llms.txt`)
    - HTML & feeds: `index.html`, `404.html`, `page/`, `articles/`, `category/`, `author/`, `about/`, `editorial-policy/`, `corrections-policy/`, `contact/`, `privacy/`, `terms/`, `products/`, `sitemap.xml`, `rss.xml`, `feed.xml`, `robots.txt`, `llms.txt`, `llms-full.txt`
-   - Assets: `assets/`, `images/`, `favicon-64.png`, `manifest.webmanifest`, `sw.js`, `workbox-*.js`
+   - Assets: `assets/`, `images/`, `uploads/`, `favicon-64.png`, `manifest.webmanifest`, `sw.js`, `workbox-*.js`
 4. **Never upload** `server.ts`, `server.js`, `scripts/`, `backups/`, `.env*`, or `DRAFT_*.rules`.
 
 ## 5. Post-Upload Live Apache & Search Console Verification

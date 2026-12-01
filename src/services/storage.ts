@@ -3,7 +3,7 @@ import { AuthorProfile } from '../types/author';
 import { PUBLIC_SEED_ARTICLES, DEFAULT_AD_SLOTS } from '../data/publicCatalog';
 import { DEFAULT_CATEGORY_HUBS, normalizeCategoryName, sanitizeCategoryHub, setActiveCategoryHubs } from '../data/categories';
 import { DEFAULT_AUTHORS, sanitizeAuthorProfile, setActiveAuthors } from '../data/authors';
-import { getOptimizedImageUrl } from '../utils/seo';
+import { getOptimizedImageUrl, isDeadLegacyFlatUploadPath, isPublicPublishedArticle } from '../utils/seo';
 import { getArticlePath } from '../utils/router';
 import { validateEditorialApproval } from '../utils/editorialApproval';
 
@@ -82,6 +82,10 @@ export function normalizeArticleRecord(raw: Article): Article {
       : `https://eirvan.com${getArticlePath(publicRaw.slug)}`;
 
   const featuredImage = getOptimizedImageUrl(publicRaw.featuredImage, 1200);
+  const socialImage =
+    publicRaw.socialImage && !isDeadLegacyFlatUploadPath(publicRaw.socialImage)
+      ? publicRaw.socialImage
+      : featuredImage;
   const sources = Array.isArray(publicRaw.sources) ? publicRaw.sources : [];
 
   const views =
@@ -94,6 +98,7 @@ export function normalizeArticleRecord(raw: Article): Article {
     category,
     canonicalUrl: normalizedCanonical,
     featuredImage,
+    socialImage,
     sources,
     views,
     previousSlugs: publicRaw.previousSlugs || [],
@@ -130,7 +135,7 @@ function getEmbeddedPublicCatalog(): Article[] {
     for (const item of parsed) {
       if (item && item.id) {
         const normalized = normalizeArticleRecord(item as Article);
-        if (normalized.status === 'published' && validateEditorialApproval(normalized).valid) {
+        if (normalized.status === 'published' && isPublicPublishedArticle(normalized)) {
           valid.push(normalized);
         }
       }
@@ -221,23 +226,37 @@ export const StorageService = {
   getArticles(): Article[] {
     this.getCategories();
     this.getAuthors();
+    const embedded = getEmbeddedPublicCatalog();
     try {
       const raw = localStorage.getItem(ARTICLES_KEY);
       if (!raw) {
-        return getEmbeddedPublicCatalog();
+        return embedded;
       }
       const stored: Article[] = JSON.parse(raw);
       if (!Array.isArray(stored) || stored.length === 0) {
-        return getEmbeddedPublicCatalog();
+        return embedded;
       }
 
       const map = new Map<string, Article>();
+      embedded.forEach(a => {
+        if (a && a.id) map.set(a.id, a);
+      });
       stored.forEach(a => {
         if (a && a.id) {
           const normalized = normalizeArticleRecord(a);
-          // Drop legacy unapproved cached articles from public local cache unless genuinely approved
-          if (normalized.status === 'published' && validateEditorialApproval(normalized).valid) {
-            map.set(a.id, normalized);
+          // Drop unapproved cached articles from public local cache unless genuinely published
+          if (normalized.status === 'published' && isPublicPublishedArticle(normalized)) {
+            const existing = map.get(a.id);
+            if (!existing) {
+              map.set(a.id, normalized);
+            } else {
+              const existingTs = Date.parse(existing.updatedAt || existing.publishedAt || '') || 0;
+              const storedTs = Date.parse(normalized.updatedAt || normalized.publishedAt || '') || 0;
+              map.set(a.id, {
+                ...(storedTs > existingTs ? normalized : existing),
+                views: Math.max(existing.views || 0, normalized.views || 0)
+              });
+            }
           }
         }
       });
@@ -245,9 +264,9 @@ export const StorageService = {
       const result = Array.from(map.values()).sort(
         (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
       );
-      return result.length > 0 ? result : getEmbeddedPublicCatalog();
+      return result.length > 0 ? result : embedded;
     } catch {
-      return getEmbeddedPublicCatalog();
+      return embedded;
     }
   },
 
@@ -513,8 +532,10 @@ export const StorageService = {
     }
 
     const dispatchRemote = () =>
-      import('./firebase-admin')
-        .then(({ FirebaseAdminService }) => FirebaseAdminService.recordTelemetryPageView(articleId))
+      import('./firestore-rest')
+        .then(({ incrementArticleViewRest, isAutomatedCrawler }) =>
+          isAutomatedCrawler() ? Promise.resolve() : incrementArticleViewRest(articleId)
+        )
         .catch(() => {});
 
     if (options?.deferRemote && typeof window !== 'undefined') {

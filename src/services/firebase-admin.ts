@@ -11,6 +11,7 @@ import {
 } from '../utils/editorialApproval';
 
 let _mediaBackendUnavailable: boolean | null = null;
+let _cloudStorageUnavailable = false;
 
 function isStaticHostedOrigin(): boolean {
   if (typeof window === 'undefined') return true;
@@ -405,19 +406,25 @@ export const FirebaseAdminService = {
       });
     }
 
-    let uploaded: {
-      id: string;
-      name: string;
-      url: string;
-      mediaType: 'image' | 'video';
-      mimeType: string;
-      sizeBytes: number;
-    } | null = null;
 
-    if (isLocalMediaApiSupported()) {
-      options?.onProgressLabel?.(`Uploading ${file.name} to editorial disk...`);
-      const idToken = await currentUser.getIdToken();
-      const response = await fetch('/api/media/upload', {
+
+    options?.onProgressLabel?.(`Uploading ${file.name} to server hosting...`);
+    const idToken = await currentUser.getIdToken();
+
+    // 1. Try PHP upload endpoint on IONOS (/api/upload.php)
+    let response = await fetch('/api/upload.php', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': mimeType,
+        'X-Media-Filename': encodeURIComponent(file.name)
+      },
+      body: file
+    }).catch(() => null);
+
+    // 2. If PHP endpoint is not found, try Node dev endpoint (/api/media/upload)
+    if (!response || response.status === 404 || response.status === 405) {
+      response = await fetch('/api/media/upload', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${idToken}`,
@@ -425,80 +432,28 @@ export const FirebaseAdminService = {
           'X-Media-Filename': encodeURIComponent(file.name)
         },
         body: file
-      });
-
-      if (response.ok) {
-        uploaded = (await response.json()) as {
-          id: string;
-          name: string;
-          url: string;
-          mediaType: 'image' | 'video';
-          mimeType: string;
-          sizeBytes: number;
-        };
-      } else if (response.status === 404 || response.status === 405) {
-        // Static Apache/CDN hosting without Node API — remember and use Firebase Storage
-        _mediaBackendUnavailable = true;
-      } else {
-        let errMessage = `Upload failed (HTTP ${response.status})`;
-        try {
-          const errJson = (await response.json()) as { error?: string };
-          if (errJson?.error) errMessage = errJson.error;
-        } catch {
-          // Fallback to HTTP status message
-        }
-        throw new Error(errMessage);
-      }
+      }).catch(() => null);
     }
 
-    if (!uploaded) {
-      options?.onProgressLabel?.(`Uploading ${file.name} to Firebase Storage...`);
+    if (!response || !response.ok) {
+      let errMessage = response ? `Upload failed (HTTP ${response.status})` : 'Network error during upload';
       try {
-        const [storage, { ref, uploadBytes, getDownloadURL }] = await Promise.all([
-          getFirebaseStorage(),
-          import('firebase/storage')
-        ]);
-        const safeBase = (file.name || (isVideo ? 'video' : 'image'))
-          .replace(/\.[^.]+$/, '')
-          .toLowerCase()
-          .replace(/[^a-z0-9_-]+/g, '-')
-          .replace(/^-+|-+$/g, '')
-          .slice(0, 48) || (isVideo ? 'video' : 'image');
-        const extMatch = file.name.match(/\.([a-z0-9]+)$/i);
-        const ext = extMatch ? extMatch[1].toLowerCase() : isVideo ? 'mp4' : 'jpg';
-        const suffix = Math.random().toString(36).slice(2, 8);
-        const assetId = `${safeBase}-${Date.now()}-${suffix}`.slice(0, 128);
-        const objectPath = `media/${assetId}.${ext}`;
-        const storageRef = ref(storage, objectPath);
-        await uploadBytes(storageRef, file, {
-          contentType: mimeType,
-          customMetadata: {
-            uploadedByUid: currentUser.uid,
-            originalName: file.name.slice(0, 150)
-          }
-        });
-        const downloadUrl = await getDownloadURL(storageRef);
-        uploaded = {
-          id: assetId,
-          name: file.name,
-          url: downloadUrl,
-          mediaType: isVideo ? 'video' : 'image',
-          mimeType,
-          sizeBytes: file.size
-        };
-      } catch (storageErr: any) {
-        const code = typeof storageErr?.code === 'string' ? storageErr.code : '';
-        if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
-          throw new Error(
-            'Cloud upload blocked by Firebase Storage rules. Enable Firebase Storage rules for authenticated admins in Firebase Console, or use "Add Media by URL" / upload in Studio Preview before building dist/.'
-          );
-        }
-        throw new Error(
-          storageErr?.message ||
-            'Static host does not have a local disk upload server and cloud storage upload failed. Use "Add Media by URL" or upload via Studio Preview before rebuilding dist/.'
-        );
+        const errJson = (await response?.json()) as { error?: string };
+        if (errJson?.error) errMessage = errJson.error;
+      } catch {
+        // Fallback
       }
+      throw new Error(errMessage);
     }
+
+    const uploaded = (await response.json()) as {
+      id: string;
+      name: string;
+      url: string;
+      mediaType: 'image' | 'video';
+      mimeType: string;
+      sizeBytes: number;
+    };
 
     const safeAlt = typeof options?.alt === 'string' ? options.alt.trim().slice(0, 500) : '';
     const asset: MediaAsset = {

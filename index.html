@@ -7,11 +7,35 @@
       name="google-site-verification"
       content="2FXIRjx9IQVyHM4q5jOs7ORKPBpVVwRL3NjSBxP5ZXQ"
     />
-<script async src="https://www.googletagmanager.com/gtm.js?id=GTM-P4KM2MB3"></script>
+    <meta name="google-site-verification" content="gCOM6NgZ6Rn3hT4gwCc0nTKVR-MU0IYaWHvw5yXPDbU" />
 <script>
   window.dataLayer = window.dataLayer || [];
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
+  (function() {
+    var gtmLoaded = false;
+    function loadGtm() {
+      if (gtmLoaded) return;
+      gtmLoaded = true;
+      var s = document.createElement('script');
+      s.async = true;
+      s.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-P4KM2MB3';
+      document.head.appendChild(s);
+    }
+    var events = ['pointerdown', 'keydown', 'scroll'];
+    function onInteract() {
+      events.forEach(function(ev) { window.removeEventListener(ev, onInteract); });
+      loadGtm();
+    }
+    events.forEach(function(ev) { window.addEventListener(ev, onInteract, { once: true, passive: true }); });
+    window.addEventListener('load', function() {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(loadGtm, { timeout: 3000 });
+      } else {
+        setTimeout(loadGtm, 2500);
+      }
+    });
+  })();
 </script>
     <!-- Suppress disabled HMR WebSocket reconnection warnings in preview environments -->
     <script>
@@ -59,9 +83,6 @@
       })();
     </script>
 
-    <!-- Local LCP Asset Preloads -->
-    <link rel="preload" as="image" href="/images/brand/eirvan-icon-192.webp" type="image/webp" fetchpriority="high" />
-
     <style>
       :root { --bg: #FAF9F6; --text: #1c1917; }
       body { background-color: var(--bg); color: var(--text); margin: 0; font-family: system-ui, -apple-system, sans-serif; }
@@ -95,21 +116,24 @@
     <meta name="twitter:description" content="Independent editorial publication covering Technology, Business, Lifestyle, Education, and News with verified primary sources." />
     <meta name="twitter:image" content="https://eirvan.com/images/editorial/about-library-1200.jpg" />
 
-    <!-- Font & Firestore Connectivity Hints -->
+    <!-- Performance Connectivity Hints (Fonts, Firestore, Image CDNs, Analytics) -->
     <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
+    <link rel="preconnect" href="https://encrypted-tbn0.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://www.google-analytics.com" />
+    <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
 
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;0,800;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;0,800;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=optional"
       media="print"
       onload="this.media='all'"
     />
     <noscript>
       <link
         rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;0,800;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;0,800;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=optional"
       />
     </noscript>
 

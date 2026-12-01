@@ -41,6 +41,9 @@ export default defineConfig(() => {
         workbox: {
           // Critical: null navigateFallback ensures Service Worker never intercepts prerendered HTML pages
           navigateFallback: null,
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,ico,png,webp,avif,jpg,svg,woff,woff2}'],
           globIgnores: [
             '**/images/articles/**',
@@ -50,34 +53,6 @@ export default defineConfig(() => {
             '**/uploads/media/**'
           ],
           runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60
-                },
-                cacheableResponse: {
-                  statuses: [0, 200]
-                }
-              }
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60
-                },
-                cacheableResponse: {
-                  statuses: [0, 200]
-                }
-              }
-            },
             {
               urlPattern: /\/(?:images|uploads\/media)\/.*\.(?:avif|webp|jpg|jpeg|png|gif)$/i,
               handler: 'StaleWhileRevalidate',
@@ -110,7 +85,7 @@ export default defineConfig(() => {
       minify: 'esbuild',
       cssMinify: true,
       cssCodeSplit: true,
-      sourcemap: false,
+      sourcemap: true,
       modulePreload: {
         polyfill: false
       },

@@ -59,7 +59,7 @@ export const ResponsiveImage: React.FC<ResponsiveImageProps> = ({
         width={width}
         height={height}
         loading={priority ? 'eager' : 'lazy'}
-        decoding={priority ? 'sync' : 'async'}
+        decoding="async"
         fetchPriority={priority ? 'high' : 'auto'}
         referrerPolicy="no-referrer"
         onError={() => setHasError(true)}

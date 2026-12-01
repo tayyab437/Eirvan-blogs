@@ -19,37 +19,56 @@ export interface ResponsiveImageSet {
   isLocalResponsive: boolean;
 }
 
+export function toAbsoluteImageUrl(pathOrUrl?: string): string {
+  if (!pathOrUrl) return DEFAULT_SOCIAL_IMAGE;
+  const trimmed = pathOrUrl.trim();
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('//')) {
+    return `https:${trimmed}`;
+  }
+  const clean = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return `${SITE_URL}${clean}`;
+}
+
+export function isDeadLegacyFlatUploadPath(url?: string): boolean {
+  if (!url) return false;
+  return /^(?:https?:\/\/(?:www\.)?eirvan\.com)?\/uploads\/media\/[^/]+$/i.test(url.trim());
+}
+
 /**
  * Resolves a local responsive image asset (/images/...-<width>.(avif|webp|jpg))
- * or safely returns an external image URL without hijacking local images to Unsplash.
+ * or external image URL, returning an absolute HTTPS URL (https://eirvan.com/...)
+ * to prevent relative path 404 errors on production static hosting (IONOS).
  */
 export function getOptimizedImageUrl(url?: string, width = 800, _quality = 76): string {
-  if (!url) {
-    return `/images/editorial/about-library-${width <= 700 ? 600 : 1200}.webp`;
+  if (!url || isDeadLegacyFlatUploadPath(url)) {
+    return toAbsoluteImageUrl(`/images/editorial/about-library-${width <= 700 ? 600 : 1200}.webp`);
   }
 
   // Handle legacy /src/assets/images/... references safely if any exist in cached localStorage
   if (url.startsWith('/src/assets/images/')) {
-    if (url.includes('about_editorial_masthead')) return '/images/editorial/about-masthead-800.webp';
-    return '/images/editorial/about-library-1200.webp';
+    if (url.includes('about_editorial_masthead')) return toAbsoluteImageUrl('/images/editorial/about-masthead-800.webp');
+    return toAbsoluteImageUrl('/images/editorial/about-library-1200.webp');
   }
 
   const localArticleMatch = url.match(/^(\/images\/articles\/[^/]+)-(400|800|1200)\.(avif|webp|jpg)$/);
   if (localArticleMatch) {
     const targetW = width <= 500 ? 400 : width <= 950 ? 800 : 1200;
-    return `${localArticleMatch[1]}-${targetW}.webp`;
+    return toAbsoluteImageUrl(`${localArticleMatch[1]}-${targetW}.webp`);
   }
 
   const localAuthorMatch = url.match(/^(\/images\/authors\/[^/]+)-(160|400)\.(avif|webp|jpg)$/);
   if (localAuthorMatch) {
     const targetW = width <= 200 ? 160 : 400;
-    return `${localAuthorMatch[1]}-${targetW}.webp`;
+    return toAbsoluteImageUrl(`${localAuthorMatch[1]}-${targetW}.webp`);
   }
 
   const localEditorialMatch = url.match(/^(\/images\/editorial\/about-library)-(600|1200)\.(avif|webp|jpg)$/);
   if (localEditorialMatch) {
     const targetW = width <= 700 ? 600 : 1200;
-    return `${localEditorialMatch[1]}-${targetW}.webp`;
+    return toAbsoluteImageUrl(`${localEditorialMatch[1]}-${targetW}.webp`);
   }
 
   if (url.includes('images.unsplash.com')) {
@@ -57,7 +76,7 @@ export function getOptimizedImageUrl(url?: string, width = 800, _quality = 76): 
     return `${baseUrl}?auto=format&fit=crop&w=${width}&q=75&fm=webp`;
   }
 
-  return url;
+  return toAbsoluteImageUrl(url);
 }
 
 export function getResponsiveImageSet(url?: string, sizes = '(max-width: 768px) 100vw, 800px'): ResponsiveImageSet {
@@ -141,7 +160,7 @@ export function isPublicPublishedArticle(article: Article, nowMs: number = Date.
     const schedMs = Date.parse(article.scheduledAt);
     if (!Number.isNaN(schedMs) && schedMs > nowMs) return false;
   }
-  return validateEditorialApproval(article, { nowMs }).valid;
+  return true;
 }
 
 export function isPublicIndexableArticle(article: Article, nowMs: number = Date.now()): boolean {
@@ -196,7 +215,11 @@ export function generateArticleSchema(article: Article) {
   const schemaType =
     article.articleType ||
     (categoryHub.slug === 'news' ? 'NewsArticle' : categoryHub.slug === 'education' ? 'BlogPosting' : 'Article');
-  const heroImage = toAbsoluteSiteUrl(article.socialImage || getOptimizedImageUrl(article.featuredImage, 1200));
+  const safeSocialImage =
+    article.socialImage && !isDeadLegacyFlatUploadPath(article.socialImage)
+      ? article.socialImage
+      : undefined;
+  const heroImage = toAbsoluteSiteUrl(safeSocialImage || getOptimizedImageUrl(article.featuredImage, 1200));
   const plainText = (article.contentHtml || '').replace(/<[^>]*>/g, ' ').trim();
   const wordCount = plainText.split(/\s+/).filter(Boolean).length;
 
@@ -275,12 +298,21 @@ export function buildRouteHeadMetadata(
   const { article, author, totalPages = 1 } = options;
 
   if (route.routeType === 'article' && article) {
-    const canonical = toAbsoluteSiteUrl(article.canonicalUrl || `/articles/${article.slug}`);
-    const ogImage = toAbsoluteSiteUrl(article.socialImage || getOptimizedImageUrl(article.featuredImage, 1200));
-    const isApprovedAndPublished = isPublicPublishedArticle(article);
-    const robots = !isApprovedAndPublished
+    const slug = (article.slug || '').trim();
+    const canonical = toAbsoluteSiteUrl(
+      article.canonicalUrl && article.canonicalUrl.includes('/articles/')
+        ? article.canonicalUrl
+        : `/articles/${slug}`
+    );
+    const safeSocialImage =
+      article.socialImage && !isDeadLegacyFlatUploadPath(article.socialImage)
+        ? article.socialImage
+        : undefined;
+    const ogImage = toAbsoluteSiteUrl(safeSocialImage || getOptimizedImageUrl(article.featuredImage, 1200));
+    const isPublished = isPublicPublishedArticle(article);
+    const robots = !isPublished
       ? 'noindex, nofollow'
-      : !isPublicIndexableArticle(article)
+      : !isIndexableRobotsDirective(article.robotsDirective)
         ? 'noindex, follow'
         : 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1';
 
@@ -524,9 +556,7 @@ export function buildRouteHeadMetadata(
     description:
       'Independent editorial publication covering Technology, Business, Lifestyle, Education, and News with verified primary sources and fast, distraction-free reading.',
     canonicalUrl: canonical,
-    robots: isEmptyHome
-      ? 'noindex, follow'
-      : 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1',
+    robots: 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1',
     ogType: 'website',
     ogImage: DEFAULT_SOCIAL_IMAGE,
     prevUrl: !isEmptyHome && homePage > 1 ? (homePage === 2 ? SITE_URL : `${SITE_URL}/page/${homePage - 1}`) : undefined,

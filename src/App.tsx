@@ -287,8 +287,9 @@ export default function App() {
 
   const syncAuthoritativeArticleViews = async (articleId: string) => {
     try {
-      const { FirebaseSyncService } = await import('./services/firebase-sync');
-      const authoritative = await FirebaseSyncService.fetchArticleByIdOnce(articleId);
+      const { fetchArticleByIdRest, isAutomatedCrawler } = await import('./services/firestore-rest');
+      if (isAutomatedCrawler()) return;
+      const authoritative = await fetchArticleByIdRest(articleId);
       if (!isAppMountedRef.current || !authoritative) return;
       setArticles(prev => {
         const next = appArticleViewSync.applyAuthoritativeArticleViews(
@@ -306,7 +307,7 @@ export default function App() {
     }
   };
 
-  // Background Firestore article sync (zero 403 probes; deferred after paint when embedded/cached catalog already renders the route)
+  // Background Firestore REST article sync (zero WebChannel streams, zero firebase/firestore SDK on public pages)
   useEffect(() => {
     let isMounted = true;
     let idleHandle: number | null = null;
@@ -315,11 +316,15 @@ export default function App() {
 
     const runSync = async () => {
       try {
-        const { FirebaseSyncService } = await import('./services/firebase-sync');
+        const {
+          fetchPublishedArticlesRest,
+          fetchCategoriesRest,
+          fetchAuthorsRest
+        } = await import('./services/firestore-rest');
         const [freshArticles, freshCategories, freshAuthors] = await Promise.all([
-          FirebaseSyncService.fetchArticlesOnce(),
-          FirebaseSyncService.fetchCategoriesOnce(),
-          FirebaseSyncService.fetchAuthorsOnce()
+          fetchPublishedArticlesRest(),
+          fetchCategoriesRest(),
+          fetchAuthorsRest()
         ]);
 
         if (!isMounted) return;
@@ -365,16 +370,22 @@ export default function App() {
       (route.routeType !== 'article' || activeArticle !== null);
 
     if (hasHydratedForRoute && typeof window !== 'undefined') {
-      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void });
-      if (typeof ric.requestIdleCallback === 'function') {
-        idleHandle = ric.requestIdleCallback(() => {
-          void runSync();
-        }, { timeout: 1200 });
-      } else {
+      // Already hydrated from static SSR embedded catalog: settle immediately without blocking crawlers or LCP
+      setInitialArticlesSettled(true);
+      import('./services/firestore-rest').then(({ isAutomatedCrawler }) => {
+        if (!isMounted || isAutomatedCrawler()) return;
+        // Defer optional background freshness check for real visitors
         timerHandle = setTimeout(() => {
-          void runSync();
-        }, 800);
-      }
+          const ric = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
+          if (typeof ric?.requestIdleCallback === 'function') {
+            idleHandle = ric.requestIdleCallback(() => {
+              void runSync();
+            }, { timeout: 3000 });
+          } else {
+            void runSync();
+          }
+        }, 4000);
+      }).catch(() => {});
     } else {
       void runSync();
     }
@@ -556,6 +567,14 @@ export default function App() {
   // Unified route <head> SEO update (never downgrade static indexability while awaiting or on failed cold Firestore fetch)
   useEffect(() => {
     if (isAwaitingColdArticleResolution || isAwaitingColdCatalogResolution) return;
+    if (
+      initialHeadAllowedIndexRef.current &&
+      !initialArticlesFetchSucceeded &&
+      effectiveRoute.routeType === 'not-found' &&
+      (route.routeType === 'article' || route.routeType === 'category' || route.routeType === 'author' || route.routeType === 'home')
+    ) {
+      return;
+    }
     const preserveHomeIndex =
       effectiveRoute.routeType === 'home' &&
       publishedArticles.length === 0 &&
