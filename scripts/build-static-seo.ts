@@ -683,6 +683,9 @@ function renderHomepageHtml(articles: Article[], page: number, totalPages: numbe
         </div>
         <div class="mt-8 pt-5 border-t border-stone-100 flex items-center justify-between gap-4">
           <a href="/author/${escapeHtml(author.slug)}" class="flex items-center gap-3 group/author min-w-0">
+            <div class="w-10 h-10 rounded-full overflow-hidden bg-stone-200 shrink-0">
+              ${renderPictureHtml(author.avatar, author.name, 'w-full h-full object-cover')}
+            </div>
             <div class="text-xs min-w-0">
               <span class="font-semibold text-stone-900 block truncate">${escapeHtml(lead.author.name)}</span>
               <span class="text-stone-500 block truncate">${escapeHtml(lead.author.role)}</span>
@@ -725,7 +728,12 @@ function renderHomepageHtml(articles: Article[], page: number, totalPages: numbe
             </div>
           </div>
           <div class="px-6 pb-5 pt-3 border-t border-stone-100 flex items-center justify-between">
-            <a href="/author/${escapeHtml(author.slug)}" class="text-xs text-stone-700 font-medium truncate">${escapeHtml(author.name)}</a>
+            <a href="/author/${escapeHtml(author.slug)}" class="flex items-center gap-2 group/author min-w-0">
+              <div class="w-7 h-7 rounded-full overflow-hidden bg-stone-200 shrink-0">
+                ${renderPictureHtml(author.avatar, author.name, 'w-full h-full object-cover')}
+              </div>
+              <span class="text-xs text-stone-700 font-medium truncate">${escapeHtml(author.name)}</span>
+            </a>
             <a href="${getArticlePath(art.slug)}" class="p-2 text-stone-700">→</a>
           </div>
         </article>`;
