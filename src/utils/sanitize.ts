@@ -60,12 +60,28 @@ const SANITIZE_CONFIG: Config = {
   FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'style'] // Prevent inline JS and styles
 };
 
+const isBrowserDom =
+  typeof window !== 'undefined' &&
+  typeof DOMPurify?.sanitize === 'function';
+
 // Add hook to enforce rel="noopener noreferrer" on all external links
-DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-  if (node.tagName === 'A' && node.getAttribute('target') === '_blank') {
-    node.setAttribute('rel', 'noopener noreferrer');
-  }
-});
+if (isBrowserDom && typeof DOMPurify?.addHook === 'function') {
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'A' && node.getAttribute('target') === '_blank') {
+      node.setAttribute('rel', 'noopener noreferrer');
+    }
+  });
+}
+
+function sanitizeArticleHtmlSsrFallback(rawHtml: string): string {
+  return rawHtml
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<\/?(?:iframe|frame|object|embed|base|form|input|button)\b[^>]*>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s+style\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"');
+}
 
 /**
  * Sanitizes arbitrary HTML strings using DOMPurify with the editorial allowlist.
@@ -76,6 +92,9 @@ export function sanitizeArticleHtml(rawHtml: string): string {
   if (!rawHtml || typeof rawHtml !== 'string') {
     return '';
   }
-  return String(DOMPurify.sanitize(rawHtml, SANITIZE_CONFIG));
+  if (isBrowserDom) {
+    return String(DOMPurify.sanitize(rawHtml, SANITIZE_CONFIG));
+  }
+  return sanitizeArticleHtmlSsrFallback(rawHtml);
 }
 

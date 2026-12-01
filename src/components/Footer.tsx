@@ -137,7 +137,12 @@ export const Footer: React.FC<FooterProps> = ({
               Save your email locally or subscribe via RSS to follow new dispatches across all five desks.
             </p>
 
-            <form onSubmit={handleSubscribe} className="flex items-center gap-2">
+            <form
+              onSubmit={handleSubscribe}
+              toolname="subscribe_dispatch_updates"
+              tooldescription="Save a reader email address locally in browser preferences to follow EIRVAN weekly editorial dispatch updates."
+              className="flex items-center gap-2"
+            >
               <div className="relative flex-1">
                 <Mail className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" aria-hidden="true" />
                 <input
@@ -145,6 +150,7 @@ export const Footer: React.FC<FooterProps> = ({
                   name="email"
                   type="email"
                   aria-label="Email address for weekly dispatch updates"
+                  toolparamdescription="Reader email address to store locally for weekly dispatch updates."
                   required
                   value={email}
                   onChange={e => setEmail(e.target.value)}
@@ -181,7 +187,7 @@ export const Footer: React.FC<FooterProps> = ({
         {/* Bottom Utility Bar */}
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
           <div>
-            &copy; {new Date().getFullYear()} EIRVAN (eirvan.com). All rights reserved.
+            &copy; {new Date().getUTCFullYear()} EIRVAN (eirvan.com). All rights reserved.
           </div>
 
           <div className="flex flex-wrap items-center gap-4">

@@ -144,7 +144,12 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form
+              onSubmit={handleSubmit}
+              toolname="save_reader_dispatch_preferences"
+              tooldescription="Save reader email address and preferred EIRVAN editorial desks locally in browser storage."
+              className="space-y-5"
+            >
               <div>
                 <label htmlFor="subscribe-email-modal" className="block text-xs font-semibold text-stone-700 mb-1.5">
                   Email Address
@@ -154,7 +159,9 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
                   <input
                     ref={inputRef}
                     id="subscribe-email-modal"
+                    name="email"
                     type="email"
+                    toolparamdescription="Reader email address for saving local dispatch preferences."
                     value={email}
                     onChange={e => setEmail(e.target.value)}
                     placeholder="reader@domain.com"

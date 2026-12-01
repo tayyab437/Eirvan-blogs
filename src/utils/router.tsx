@@ -98,7 +98,10 @@ export function parseRoute(
   search: string = typeof window !== 'undefined' ? window.location.search : '',
   visitSeq: number = currentVisitSeq
 ): RouteState {
-  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+  const normalizedPath =
+    pathname
+      .replace(/\/index\.html$/i, '')
+      .replace(/\/+$/, '') || '/';
   const searchParams = new URLSearchParams(search);
   const queryParams: Record<string, string> = {};
   searchParams.forEach((value, key) => {
@@ -275,10 +278,14 @@ export function navigate(url: string, options: { replace?: boolean; scroll?: boo
   }
 }
 
-export function useRouter() {
-  const [route, setRoute] = useState<RouteState>(() =>
-    parseRoute(window.location.pathname, window.location.search, currentVisitSeq)
-  );
+export function useRouter(ssrRoute?: RouteState) {
+  const [route, setRoute] = useState<RouteState>(() => {
+    if (ssrRoute) return ssrRoute;
+    if (typeof window === 'undefined') {
+      return parseRoute('/', '', currentVisitSeq);
+    }
+    return parseRoute(window.location.pathname, window.location.search, currentVisitSeq);
+  });
 
   useEffect(() => {
     const handleLocationChange = () => {

@@ -24,7 +24,8 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
   const formattedDate = new Date(article.publishedAt).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
-    year: 'numeric'
+    year: 'numeric',
+    timeZone: 'UTC'
   });
 
   const articleUrl = getArticlePath(article.slug);

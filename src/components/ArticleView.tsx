@@ -157,14 +157,16 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
   const publishedDate = new Date(article.publishedAt).toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
-    year: 'numeric'
+    year: 'numeric',
+    timeZone: 'UTC'
   });
 
   const updatedDate = article.updatedAt
     ? new Date(article.updatedAt).toLocaleDateString('en-US', {
         month: 'long',
         day: 'numeric',
-        year: 'numeric'
+        year: 'numeric',
+        timeZone: 'UTC'
       })
     : null;
 
@@ -301,7 +303,8 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
                   {new Date(article.approval?.reviewedAt || article.reviewedAt!).toLocaleDateString('en-US', {
                     month: 'long',
                     day: 'numeric',
-                    year: 'numeric'
+                    year: 'numeric',
+                    timeZone: 'UTC'
                   })}
                 </div>
               )}

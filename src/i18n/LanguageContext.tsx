@@ -14,30 +14,31 @@ const LanguageContext = createContext<LanguageContextType | undefined>(undefined
 const STORAGE_KEY = 'eirvan_preferred_lang';
 
 export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [language, setLanguageState] = useState<SupportedLanguage>(() => {
-    if (typeof window === 'undefined') return 'en';
-    
-    // Check URL query param first (?lang=es)
+  const [language, setLanguageState] = useState<SupportedLanguage>('en');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
     const urlParams = new URLSearchParams(window.location.search);
     const urlLang = urlParams.get('lang') as SupportedLanguage;
     if (urlLang && ['en', 'es', 'de', 'fr', 'ja'].includes(urlLang)) {
-      return urlLang;
+      if (urlLang !== 'en') setLanguageState(urlLang);
+      return;
     }
 
-    // Check localStorage next
-    const saved = localStorage.getItem(STORAGE_KEY) as SupportedLanguage;
-    if (saved && ['en', 'es', 'de', 'fr', 'ja'].includes(saved)) {
-      return saved;
-    }
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY) as SupportedLanguage;
+      if (saved && ['en', 'es', 'de', 'fr', 'ja'].includes(saved)) {
+        if (saved !== 'en') setLanguageState(saved);
+        return;
+      }
+    } catch {}
 
-    // Detect browser language
-    const browserLang = navigator.language.slice(0, 2) as SupportedLanguage;
+    const browserLang = (navigator.language || '').slice(0, 2) as SupportedLanguage;
     if (['es', 'de', 'fr', 'ja'].includes(browserLang)) {
-      return browserLang;
+      setLanguageState(browserLang);
     }
-
-    return 'en';
-  });
+  }, []);
 
   const setLanguage = useCallback((lang: SupportedLanguage) => {
     setLanguageState(lang);

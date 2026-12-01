@@ -108,7 +108,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               alt=""
               width={32}
               height={32}
-              fetchPriority="high"
               decoding="sync"
               loading="eager"
               className="w-8 h-8 rounded-lg object-cover shrink-0"

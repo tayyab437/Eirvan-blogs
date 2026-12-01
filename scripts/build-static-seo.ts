@@ -1,6 +1,9 @@
+import React from 'react';
+import { renderToString } from 'react-dom/server';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import App, { AppProps } from '../src/App';
 import { Article, CategoryHubConfig, PublicAdSlot } from '../src/types/blog';
 import { AuthorProfile } from '../src/types/author';
 import { SEED_ARTICLES } from '../src/data/seedArticles';
@@ -530,14 +533,16 @@ async function loadAuthorsForBuild(): Promise<{
 function renderPictureHtml(url: string, alt: string, className = 'w-full h-auto object-cover', eager = false): string {
   const img = getResponsiveImageSet(url);
   const loadingAttr = eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+  const decodingAttr = eager ? 'decoding="sync"' : 'decoding="async"';
   if (img.isLocalResponsive) {
-    return `<picture>
+    return `<picture class="block w-full h-full">
   ${img.avifSrcSet ? `<source type="image/avif" srcset="${escapeHtml(img.avifSrcSet)}" sizes="${escapeHtml(img.sizes || '100vw')}" />` : ''}
   ${img.webpSrcSet ? `<source type="image/webp" srcset="${escapeHtml(img.webpSrcSet)}" sizes="${escapeHtml(img.sizes || '100vw')}" />` : ''}
-  <img src="${escapeHtml(img.fallbackSrc)}" ${img.jpegSrcSet ? `srcset="${escapeHtml(img.jpegSrcSet)}" sizes="${escapeHtml(img.sizes || '100vw')}"` : ''} alt="${escapeHtml(alt)}" width="1200" height="675" ${loadingAttr} decoding="async" class="${escapeHtml(className)}" />
+  ${img.jpegSrcSet ? `<source type="image/jpeg" srcset="${escapeHtml(img.jpegSrcSet)}" sizes="${escapeHtml(img.sizes || '100vw')}" />` : ''}
+  <img src="${escapeHtml(img.fallbackSrc)}" alt="${escapeHtml(alt)}" width="1200" height="675" ${loadingAttr} ${decodingAttr} referrerpolicy="no-referrer" class="${escapeHtml(className)}" />
 </picture>`;
   }
-  return `<img src="${escapeHtml(img.fallbackSrc)}" alt="${escapeHtml(alt)}" width="1200" height="675" ${loadingAttr} decoding="async" class="${escapeHtml(className)}" />`;
+  return `<picture class="block w-full h-full"><img src="${escapeHtml(img.fallbackSrc)}" alt="${escapeHtml(alt)}" width="1200" height="675" ${loadingAttr} ${decodingAttr} referrerpolicy="no-referrer" class="${escapeHtml(className)}" /></picture>`;
 }
 
 function renderAdBannerHtml(slot: PublicAdSlot): string {
@@ -589,7 +594,7 @@ function renderSiteHeaderHtml(): string {
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
     <div class="flex items-center justify-between gap-6 h-16 sm:h-18">
       <a href="/" aria-label="EIRVAN Homepage" class="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
-        <img src="/images/brand/eirvan-icon-192.webp" alt="" width="32" height="32" fetchpriority="high" decoding="sync" loading="eager" class="w-8 h-8 rounded-lg object-cover shrink-0" />
+        <img src="/images/brand/eirvan-icon-192.webp" alt="" width="32" height="32" decoding="sync" loading="eager" class="w-8 h-8 rounded-lg object-cover shrink-0" />
         <span class="font-serif font-bold text-stone-900 text-xl tracking-tight whitespace-nowrap">EIRVAN</span>
       </a>
       <nav aria-label="Primary Editorial Navigation" class="hidden lg:flex items-center gap-6 text-sm font-medium">
@@ -1151,6 +1156,7 @@ function injectHeadAndRootHtml(
     catalogArticles?: Article[];
     catalogCategories?: CategoryHubConfig[];
     catalogAuthors?: AuthorProfile[];
+    reactSsr?: boolean;
   } = {}
 ): string {
   const meta = buildRouteHeadMetadata(route, options);
@@ -1178,20 +1184,20 @@ function injectHeadAndRootHtml(
   if (lcpHeroImageUrl) {
     const optimizedLcp = getOptimizedImageUrl(lcpHeroImageUrl, 1200);
     const absLcp = toAbsoluteImageUrl(optimizedLcp);
-    lcpPreloadTags += `  <link rel="preload" as="image" href="${escapeHtml(absLcp)}" fetchpriority="high" data-seo-hero="true" />\n`;
     try {
       const u = new URL(absLcp);
-      if (u.origin && u.origin !== 'https://eirvan.com' && !templateHtml.includes(u.origin)) {
-        lcpPreloadTags += `  <link rel="preconnect" href="${escapeHtml(u.origin)}" crossorigin data-seo-hero="true" />\n`;
+      if (u.origin && u.origin !== 'https://eirvan.com') {
+        lcpPreloadTags += `    <link rel="preconnect" href="${escapeHtml(u.origin)}" crossorigin data-seo-hero="true" />\n`;
       }
     } catch {}
+    lcpPreloadTags += `    <link rel="preload" as="image" href="${escapeHtml(absLcp)}" fetchpriority="high" referrerpolicy="no-referrer" data-seo-hero="true" />\n`;
   }
 
   const seoHeadBlock = `  <title>${escapeHtml(meta.title)}</title>
   <meta name="description" content="${escapeHtml(meta.description)}" />
   <meta name="robots" content="${escapeHtml(meta.robots)}" />
   <link rel="canonical" href="${escapeHtml(meta.canonicalUrl)}" />
-${lcpPreloadTags}  ${meta.prevUrl ? `<link rel="prev" href="${escapeHtml(meta.prevUrl)}" />` : ''}
+  ${meta.prevUrl ? `<link rel="prev" href="${escapeHtml(meta.prevUrl)}" />` : ''}
   ${meta.nextUrl ? `<link rel="next" href="${escapeHtml(meta.nextUrl)}" />` : ''}
   ${gscToken ? `<meta name="google-site-verification" content="${escapeHtml(gscToken)}" />` : ''}
   <meta property="og:type" content="${escapeHtml(meta.ogType)}" />
@@ -1229,24 +1235,36 @@ ${jsonLdScripts}`;
   html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_CATEGORIES__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
   html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_AUTHORS__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
 
+  // Inject hero LCP preconnect + preload immediately after <meta name="viewport" ...> BEFORE scripts, inline CSS, and modulepreloads
+  if (lcpPreloadTags) {
+    if (/<meta\s+name="viewport"[^>]*>/i.test(html)) {
+      html = html.replace(/(<meta\s+name="viewport"[^>]*>)/i, match => `${match}\n${lcpPreloadTags.trimEnd()}`);
+    } else if (/<head[^>]*>/i.test(html)) {
+      html = html.replace(/(<head[^>]*>)/i, match => `${match}\n${lcpPreloadTags.trimEnd()}`);
+    }
+  }
+
   const gaComment =
     gaId && /^G-[A-Z0-9]+$/i.test(gaId)
       ? `\n  <!-- Google Analytics configured cleanly at runtime via VITE_GA_MEASUREMENT_ID -->`
       : '';
-  html = html.replace(/<\/head>/i, `${seoHeadBlock}${gaComment}\n</head>`);
+  html = html.replace(/<\/head>/i, () => `${seoHeadBlock}${gaComment}\n</head>`);
 
-  // Inject static visible semantic HTML into <div id="root"> idempotently
+  // Inject static visible semantic HTML inside <div id="root"> with comment markers kept OUTSIDE #root
+  // so React 19 hydrateRoot finds zero unexpected comment child nodes inside #root
   const ROOT_START = '<!-- __EIRVAN_SSR_ROOT_START__ -->';
   const ROOT_END = '<!-- __EIRVAN_SSR_ROOT_END__ -->';
+  const ssrAttr = options.reactSsr ? ' data-react-ssr="true"' : '';
+  const ssrRootWrapper = `${ROOT_START}<div id="root"${ssrAttr}>${rootInnerHtml}</div>${ROOT_END}`;
   if (html.includes(ROOT_START) && html.includes(ROOT_END)) {
     html = html.replace(
       new RegExp(`${ROOT_START}[\\s\\S]*?${ROOT_END}`),
-      `${ROOT_START}\n${rootInnerHtml}\n${ROOT_END}`
+      () => ssrRootWrapper
     );
   } else if (/<div id="root"><\/div>/i.test(html)) {
     html = html.replace(
       /<div id="root"><\/div>/i,
-      `<div id="root">${ROOT_START}\n${rootInnerHtml}\n${ROOT_END}</div>`
+      () => ssrRootWrapper
     );
   } else {
     throw new Error('Template HTML does not contain an expected #root mount container.');
@@ -1258,7 +1276,7 @@ ${jsonLdScripts}`;
     const safeCatalogJson = JSON.stringify(catalogArticles).replace(/</g, '\\u003c');
     html = html.replace(
       /<\/body>/i,
-      `  <script id="__EIRVAN_PUBLIC_CATALOG__" type="application/json">${safeCatalogJson}</script>\n  </body>`
+      () => `  <script id="__EIRVAN_PUBLIC_CATALOG__" type="application/json">${safeCatalogJson}</script>\n  </body>`
     );
   }
   const catalogCategories = options.catalogCategories || [];
@@ -1266,7 +1284,7 @@ ${jsonLdScripts}`;
     const safeCatsJson = JSON.stringify(catalogCategories).replace(/</g, '\\u003c');
     html = html.replace(
       /<\/body>/i,
-      `  <script id="__EIRVAN_PUBLIC_CATEGORIES__" type="application/json">${safeCatsJson}</script>\n  </body>`
+      () => `  <script id="__EIRVAN_PUBLIC_CATEGORIES__" type="application/json">${safeCatsJson}</script>\n  </body>`
     );
   }
   const catalogAuthors = options.catalogAuthors || [];
@@ -1274,7 +1292,7 @@ ${jsonLdScripts}`;
     const safeAuthorsJson = JSON.stringify(catalogAuthors).replace(/</g, '\\u003c');
     html = html.replace(
       /<\/body>/i,
-      `  <script id="__EIRVAN_PUBLIC_AUTHORS__" type="application/json">${safeAuthorsJson}</script>\n  </body>`
+      () => `  <script id="__EIRVAN_PUBLIC_AUTHORS__" type="application/json">${safeAuthorsJson}</script>\n  </body>`
     );
   }
 
@@ -1619,6 +1637,17 @@ export async function generateStaticSeoSite(
     templateHtml = fs.readFileSync(templatePath, 'utf8');
   }
 
+  // Inline Vite's compiled stylesheet (~12 KiB gzipped) to eliminate render-blocking CSS round-trips on FCP/LCP
+  templateHtml = templateHtml.replace(
+    /<link\s+rel="stylesheet"[^>]*href="(\/assets\/index-[^"]+\.css)"[^>]*>/gi,
+    (fullTag, cssHref: string) => {
+      const cssFile = path.join(outDir, cssHref.replace(/^\/+/, ''));
+      if (!fs.existsSync(cssFile)) return fullTag;
+      const cssText = fs.readFileSync(cssFile, 'utf8').replace(/<\/style/gi, '<\\/style');
+      return `<style id="eirvan-inline-css">${cssText}</style>`;
+    }
+  );
+
   // Always wipe stale articles, category, and author directories before strict public release generation
   fs.rmSync(path.join(outDir, 'articles'), { recursive: true, force: true });
   fs.rmSync(path.join(outDir, 'category'), { recursive: true, force: true });
@@ -1680,7 +1709,23 @@ export async function generateStaticSeoSite(
     );
   const indexablePublishedArticles = publishedArticles.filter(a => isPublicIndexableArticle(a));
 
-  // 1. Prerender Homepage (/ and /page/:n)
+  const renderAppSsrBodyHtml = (
+    route: RouteState,
+    ssrArticles: Article[]
+  ): string => {
+    const html = renderToString(
+      React.createElement<AppProps>(App, {
+        ssrRoute: route,
+        ssrArticles,
+        ssrCategories: activeCategories,
+        ssrAuthors: activeAuthors
+      })
+    );
+    return html.replace(/^(?:<link\b[^>]*\/?>\s*)+/i, '');
+  };
+
+  // 1. Prerender Homepage (/ and /page/:n) via React renderToString for exact hydrateRoot DOM parity
+  const ssrSafeCatalog = indexablePublishedArticles.map(sanitizePublicOutputArticle);
   const totalHomePages = Math.max(1, Math.ceil(indexablePublishedArticles.length / HOME_PAGE_SIZE));
   for (let p = 1; p <= totalHomePages; p++) {
     const pathname = p === 1 ? '/' : `/page/${p}`;
@@ -1692,18 +1737,19 @@ export async function generateStaticSeoSite(
       routeType: 'home',
       page: p
     };
-    const bodyHtml = renderHomepageHtml(indexablePublishedArticles, p, totalHomePages);
+    const bodyHtml = renderAppSsrBodyHtml(route, ssrSafeCatalog);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       totalPages: totalHomePages,
       homeArticleCount: indexablePublishedArticles.length,
       catalogArticles: indexablePublishedArticles,
       catalogCategories: activeCategories,
-      catalogAuthors: activeAuthors
+      catalogAuthors: activeAuthors,
+      reactSsr: true
     });
     writeRouteFile(p === 1 ? 'index.html' : `page/${p}/index.html`, pageHtml, outDir);
   }
 
-  // 2. Prerender ONLY Approved & Published Articles into <outDir>/articles/<slug>/index.html
+  // 2. Prerender ONLY Approved & Published Articles into <outDir>/articles/<slug>/index.html via React renderToString
   for (const article of publishedArticles) {
     const pathname = getArticlePath(article.slug);
     const route: RouteState = {
@@ -1714,12 +1760,16 @@ export async function generateStaticSeoSite(
       routeType: 'article',
       param: article.slug
     };
-    const bodyHtml = renderArticlePageHtml(article, indexablePublishedArticles);
+    const articleSsrCatalog = ssrSafeCatalog.some(a => a.id === article.id)
+      ? ssrSafeCatalog
+      : [sanitizePublicOutputArticle(article), ...ssrSafeCatalog];
+    const bodyHtml = renderAppSsrBodyHtml(route, articleSsrCatalog);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       article,
       catalogArticles: indexablePublishedArticles,
       catalogCategories: activeCategories,
-      catalogAuthors: activeAuthors
+      catalogAuthors: activeAuthors,
+      reactSsr: true
     });
     writeRouteFile(`articles/${article.slug}/index.html`, pageHtml, outDir);
   }

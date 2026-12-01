@@ -6,7 +6,15 @@ import { ArticleView } from './components/ArticleView';
 import { AdBanner } from './components/AdBanner';
 import { FAQSection } from './components/FAQSection';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { StorageService } from './services/storage';
+import {
+  StorageService,
+  normalizeArticleRecord,
+  hasReactSsrRoot,
+  getEmbeddedPublicCatalog,
+  getEmbeddedPublicCategories,
+  getEmbeddedPublicAuthors,
+  getDefaultPublicAdSlots
+} from './services/storage';
 import {
   Article,
   PublicAdSlot,
@@ -27,7 +35,8 @@ import {
   navigate,
   Link,
   getArticlePath,
-  getCategoryPath
+  getCategoryPath,
+  RouteState
 } from './utils/router';
 import { createVisitTracker, createArticleViewSyncCoordinator } from './utils/visitTracker';
 import type { AdminUser } from './services/auth-service';
@@ -166,18 +175,48 @@ const HOME_PAGE_SIZE = 6;
 const appVisitTracker = createVisitTracker();
 const appArticleViewSync = createArticleViewSyncCoordinator();
 
-export default function App() {
-  const { route } = useRouter();
+export interface AppProps {
+  ssrRoute?: RouteState;
+  ssrArticles?: Article[];
+  ssrCategories?: CategoryHubConfig[];
+  ssrAuthors?: AuthorProfile[];
+}
 
-  const [articles, setArticles] = useState<Article[]>(() => StorageService.getArticles());
-  const [adSlots, setAdSlots] = useState<PublicAdSlot[]>(() => StorageService.getAdSlots());
+export default function App(props: AppProps) {
+  const { ssrRoute, ssrArticles, ssrCategories, ssrAuthors } = props;
+  const { route } = useRouter(ssrRoute);
+
+  const useSsrInitialCatalog = Boolean(ssrArticles) || hasReactSsrRoot();
+
+  const [articles, setArticles] = useState<Article[]>(() =>
+    ssrArticles
+      ? ssrArticles.map(normalizeArticleRecord)
+      : useSsrInitialCatalog
+        ? getEmbeddedPublicCatalog()
+        : StorageService.getArticles()
+  );
+  const [adSlots, setAdSlots] = useState<PublicAdSlot[]>(() =>
+    ssrArticles || useSsrInitialCatalog ? getDefaultPublicAdSlots() : StorageService.getAdSlots()
+  );
   const [adMetrics, setAdMetrics] = useState<Record<string, AdMetrics>>({});
   const [adMetricsLoadStatus, setAdMetricsLoadStatus] = useState<AdMetricsLoadStatus>('loading');
   const [analytics, setAnalytics] = useState<VisitorAnalytics>(() => StorageService.getAnalytics());
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>(() => StorageService.getMedia());
-  const [categories, setCategories] = useState<CategoryHubConfig[]>(() => StorageService.getCategories());
+  const [categories, setCategories] = useState<CategoryHubConfig[]>(() =>
+    ssrCategories && ssrCategories.length > 0
+      ? ssrCategories
+      : useSsrInitialCatalog
+        ? getEmbeddedPublicCategories()
+        : StorageService.getCategories()
+  );
   const [categoriesSeededInFirestore, setCategoriesSeededInFirestore] = useState<boolean>(false);
-  const [authors, setAuthors] = useState<AuthorProfile[]>(() => StorageService.getAuthors());
+  const [authors, setAuthors] = useState<AuthorProfile[]>(() =>
+    ssrAuthors && ssrAuthors.length > 0
+      ? ssrAuthors
+      : useSsrInitialCatalog
+        ? getEmbeddedPublicAuthors()
+        : StorageService.getAuthors()
+  );
   const [authorsSeededInFirestore, setAuthorsSeededInFirestore] = useState<boolean>(false);
 
   const [serpPreviewArticle, setSerpPreviewArticle] = useState<Article | null>(null);
@@ -275,6 +314,19 @@ export default function App() {
   // Optional GA4 initialization (only activates if VITE_GA_MEASUREMENT_ID env var is configured)
   useEffect(() => {
     initOptionalAnalytics();
+  }, []);
+
+  // Merge browser-local bookmarks & preferences only AFTER React SSR hydration commits
+  useEffect(() => {
+    if (ssrArticles || !hasReactSsrRoot()) return;
+    const localArticles = StorageService.getArticles();
+    const bookmarkedIds = new Set(localArticles.filter(a => a.isBookmarked).map(a => a.id));
+    if (bookmarkedIds.size > 0) {
+      setArticles(prev =>
+        prev.map(a => (bookmarkedIds.has(a.id) ? { ...a, isBookmarked: true } : a))
+      );
+    }
+    setAdSlots(StorageService.getAdSlots());
   }, []);
 
   const isAppMountedRef = useRef(true);

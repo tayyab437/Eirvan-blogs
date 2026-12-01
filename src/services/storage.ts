@@ -107,7 +107,16 @@ export function normalizeArticleRecord(raw: Article): Article {
   };
 }
 
-function getEmbeddedPublicCategories(): CategoryHubConfig[] {
+export function hasReactSsrRoot(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(document.getElementById('root')?.hasAttribute('data-react-ssr'));
+}
+
+export function getDefaultPublicAdSlots(): PublicAdSlot[] {
+  return DEFAULT_AD_SLOTS.map(toPublicAdSlot);
+}
+
+export function getEmbeddedPublicCategories(): CategoryHubConfig[] {
   try {
     if (typeof document === 'undefined') return DEFAULT_CATEGORY_HUBS;
     const el = document.getElementById('__EIRVAN_PUBLIC_CATEGORIES__');
@@ -123,7 +132,7 @@ function getEmbeddedPublicCategories(): CategoryHubConfig[] {
   }
 }
 
-function getEmbeddedPublicCatalog(): Article[] {
+export function getEmbeddedPublicCatalog(): Article[] {
   try {
     if (typeof document === 'undefined') return PUBLIC_SEED_ARTICLES;
     const el = document.getElementById('__EIRVAN_PUBLIC_CATALOG__');
@@ -148,7 +157,7 @@ function getEmbeddedPublicCatalog(): Article[] {
   }
 }
 
-function getEmbeddedPublicAuthors(): AuthorProfile[] {
+export function getEmbeddedPublicAuthors(): AuthorProfile[] {
   try {
     if (typeof document === 'undefined') return DEFAULT_AUTHORS;
     const el = document.getElementById('__EIRVAN_PUBLIC_AUTHORS__');
