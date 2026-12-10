@@ -1,6 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, X, ArrowRight } from 'lucide-react';
 import { Article } from '../types/blog';
+import type {
+  AdConsentPreferences,
+  AdDeviceCategory,
+  PublicAdvertisingBundle
+} from '../types/advertising';
+import { resolveEligiblePlacementsForSurface } from '../utils/advertisingSecurity';
+import { DEFAULT_AD_CONSENT_PREFERENCES } from '../utils/adConsent';
+import { AdPlacement } from './advertising/AdPlacement';
 import { StorageService } from '../services/storage';
 import { getCategoryHubByName } from '../data/categories';
 
@@ -9,13 +17,19 @@ interface SearchModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectArticle: (article: Article) => void;
+  advertisingBundle?: PublicAdvertisingBundle | null;
+  adConsent?: AdConsentPreferences;
+  deviceCategory?: AdDeviceCategory;
 }
 
 export const SearchModal: React.FC<SearchModalProps> = ({
   articles,
   isOpen,
   onClose,
-  onSelectArticle
+  onSelectArticle,
+  advertisingBundle = null,
+  adConsent = DEFAULT_AD_CONSENT_PREFERENCES,
+  deviceCategory = 'desktop'
 }) => {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -51,6 +65,20 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       a.tags?.some(t => t.toLowerCase().includes(q))
     );
   });
+
+  const modalSearchAd =
+    results.length > 0 && advertisingBundle
+      ? resolveEligiblePlacementsForSurface({
+          placements: advertisingBundle.placements,
+          networks: advertisingBundle.networks,
+          settings: advertisingBundle.settings,
+          consent: adConsent,
+          placementTypes: ['search-page'],
+          routeType: 'search',
+          pathname: '/search',
+          deviceCategory
+        })
+      : null;
 
   return (
     <div
@@ -143,6 +171,23 @@ export const SearchModal: React.FC<SearchModalProps> = ({
               No published articles matched &ldquo;{query}&rdquo;.
             </div>
           )}
+
+          {modalSearchAd &&
+            modalSearchAd.mode !== 'blocked' &&
+            modalSearchAd.placements.slice(0, 1).map(plc => (
+              <div key={plc.id} className="pt-2">
+                <AdPlacement
+                  placement={plc}
+                  network={modalSearchAd.network}
+                  mode={modalSearchAd.mode}
+                  deviceCategory={deviceCategory}
+                  routeType="search"
+                  disclosureText={advertisingBundle?.settings.disclosureText}
+                  nonPersonalized={modalSearchAd.nonPersonalized}
+                  className="my-2!"
+                />
+              </div>
+            ))}
         </div>
       </div>
     </div>

@@ -13,6 +13,7 @@ interface FooterProps {
   onOpenAbout?: () => void;
   onOpenTerms?: () => void;
   onOpenPrivacy?: () => void;
+  onOpenAdChoices?: () => void;
   categories?: CategoryHubConfig[];
 }
 
@@ -22,6 +23,7 @@ export const Footer: React.FC<FooterProps> = ({
   onOpenAbout,
   onOpenTerms,
   onOpenPrivacy,
+  onOpenAdChoices,
   categories
 }) => {
   const activeCategories = categories && categories.length > 0 ? categories : CATEGORY_HUBS;
@@ -92,6 +94,16 @@ export const Footer: React.FC<FooterProps> = ({
             </span>
             <ul className="space-y-2.5 text-xs font-medium">
               <li>
+                <Link href="/tools" className="text-stone-600 hover:text-blue-900 transition-colors">
+                  Interactive Tools
+                </Link>
+              </li>
+              <li>
+                <Link href="/store" className="text-stone-600 hover:text-blue-900 transition-colors">
+                  Digital Store
+                </Link>
+              </li>
+              <li>
                 <Link href="/about" onClick={onOpenAbout} className="text-stone-600 hover:text-blue-900 transition-colors">
                   About &amp; Masthead
                 </Link>
@@ -104,6 +116,11 @@ export const Footer: React.FC<FooterProps> = ({
               <li>
                 <Link href="/corrections-policy" className="text-stone-600 hover:text-blue-900 transition-colors">
                   Corrections Policy
+                </Link>
+              </li>
+              <li>
+                <Link href="/advertise" className="text-stone-600 hover:text-blue-900 transition-colors">
+                  Advertise &amp; Sponsor
                 </Link>
               </li>
               <li>
@@ -191,6 +208,14 @@ export const Footer: React.FC<FooterProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
+            <Link href="/tools" className="hover:text-blue-900 transition-colors">
+              Tools
+            </Link>
+            <span aria-hidden="true" className="text-stone-300">·</span>
+            <Link href="/store" className="hover:text-blue-900 transition-colors">
+              Store
+            </Link>
+            <span aria-hidden="true" className="text-stone-300">·</span>
             <Link href="/about" onClick={onOpenAbout} className="hover:text-blue-900 transition-colors">
               About
             </Link>
@@ -206,6 +231,18 @@ export const Footer: React.FC<FooterProps> = ({
             <Link href="/privacy" onClick={onOpenPrivacy} className="hover:text-blue-900 transition-colors">
               Privacy
             </Link>
+            {onOpenAdChoices && (
+              <>
+                <span aria-hidden="true" className="text-stone-300">·</span>
+                <button
+                  type="button"
+                  onClick={onOpenAdChoices}
+                  className="hover:text-blue-900 transition-colors cursor-pointer"
+                >
+                  Ad &amp; Privacy Choices
+                </button>
+              </>
+            )}
             <span aria-hidden="true" className="text-stone-300">·</span>
             <Link href="/bookmarks" className="hover:text-blue-900 transition-colors">
               Saved List

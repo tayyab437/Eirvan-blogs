@@ -8,7 +8,6 @@ import { AUTHORS } from './src/data/authors.js';
 import { CATEGORY_HUBS, normalizeCategoryName } from './src/data/categories.js';
 import { parseRoute, getArticlePath } from './src/utils/router.js';
 import {
-  auditArticleSEO,
   buildRouteHeadMetadata,
   generateArticleSchema,
   getWebSiteSchema,
@@ -16,6 +15,7 @@ import {
   isPublicIndexableArticle,
   isPublicPublishedArticle
 } from './src/utils/seo.js';
+import { auditArticleSEO } from './src/utils/seoAudit.js';
 import { generateSitemapXml } from './src/utils/sitemap.js';
 import { generateRSSFeed } from './src/utils/rss.js';
 import { FirebaseAdminService } from './src/services/firebase-admin.js';
@@ -28,18 +28,21 @@ import {
   validateEditorialApproval
 } from './src/utils/editorialApproval.js';
 import { generateStaticSeoSite } from './scripts/build-static-seo.js';
+import { extractPublicToolsDirectoryEntries } from './src/utils/interactiveTools.js';
 
 const DIST_DIR = path.join(process.cwd(), 'dist');
 const PUBLIC_DIR = path.join(process.cwd(), 'public');
 const EXPECTED_GSC_TOKEN = '2FXIRjx9IQVyHM4q5jOs7ORKPBpVVwRL3NjSBxP5ZXQ';
 const TRUST_STATIC_ROUTES = [
+  'tools',
+  'store',
   'about',
   'editorial-policy',
   'corrections-policy',
   'contact',
+  'advertise',
   'privacy',
-  'terms',
-  'products'
+  'terms'
 ] as const;
 
 function walkDir(dir: string): string[] {
@@ -134,6 +137,10 @@ function simulateHtaccessRequest(
     if (!rxMatch) continue;
 
     const expandedTarget = target.replace(/\$(\d+)/g, (_, idx) => rxMatch[Number(idx)] ?? '');
+
+    if (flags.split(',').includes('F')) {
+      return { status: 403 };
+    }
 
     if (flags.includes('R=301')) {
       return {
@@ -360,7 +367,7 @@ async function runSeoVerification() {
 
   // Verify .htaccess sw.js no-cache rule is placed AFTER generic .js immutable cache rule
   const swCachePos = htaccess.indexOf('(sw\\.js|registerSW\\.js|manifest\\.webmanifest)');
-  const immutableJsPos = htaccess.indexOf('\\.(js|css|avif|webp|png|jpg|jpeg|gif|svg|ico|woff|woff2)$');
+  const immutableJsPos = htaccess.indexOf('\\.(js|css|avif|webp|png|jpg|jpeg|jfif|gif|svg|ico|woff|woff2)$');
   assert.ok(swCachePos > -1 && immutableJsPos > -1 && swCachePos > immutableJsPos, '.htaccess must place sw.js no-cache block AFTER generic .js immutable block');
   console.log('[PASS] 3. Live dist/ structural audit, sitemap URL correspondence, and .htaccess sw.js cache precedence verified.');
 
@@ -471,7 +478,47 @@ async function runSeoVerification() {
 
     // Case B: Non-empty approved catalog (2 approved published articles mixed with excluded drafts/rejected/scheduled/unapproved)
     const approvedOne = {
-      ...signTestArticle(SEED_ARTICLES[0]),
+      ...signTestArticle({
+        ...SEED_ARTICLES[0],
+        tools: [
+          {
+            id: 'tool-enabled-alpha',
+            title: 'Enabled Alpha Calculator',
+            description: 'First enabled calculator in published article.',
+            html: '<div>Alpha</div>',
+            css: '',
+            js: 'console.log(1);',
+            position: 'after-intro' as const,
+            isEnabled: true,
+            createdAt: '2026-11-13T12:00:00Z',
+            updatedAt: '2026-11-13T12:00:00Z'
+          },
+          {
+            id: 'tool-enabled-beta',
+            title: 'Enabled Beta Estimator',
+            description: 'Second enabled tool in same published article.',
+            html: '<div>Beta</div>',
+            css: '',
+            js: '',
+            position: 'bottom' as const,
+            isEnabled: true,
+            createdAt: '2026-11-13T12:00:00Z',
+            updatedAt: '2026-11-13T12:00:00Z'
+          },
+          {
+            id: 'tool-disabled-hidden',
+            title: 'SECRET_DISABLED_TOOL_MUST_NOT_SHOW',
+            description: 'Disabled tool.',
+            html: '<div>Hidden</div>',
+            css: '',
+            js: '',
+            position: 'middle' as const,
+            isEnabled: false,
+            createdAt: '2026-11-13T12:00:00Z',
+            updatedAt: '2026-11-13T12:00:00Z'
+          }
+        ]
+      }),
       editorialNotes: 'CONFIDENTIAL_APPROVED_PRIVATE_NOTE_SHOULD_BE_STRIPPED'
     };
     const approvedTwo = signTestArticle(SEED_ARTICLES[8]);
@@ -492,7 +539,71 @@ async function runSeoVerification() {
       title: 'Fixture In Review Blocked Story',
       canonicalUrl: 'https://eirvan.com/articles/fixture-in-review-blocked-story',
       status: 'in_review' as const,
-      editorialNotes: 'CONFIDENTIAL_IN_REVIEW_MEMO_CASE_B'
+      editorialNotes: 'CONFIDENTIAL_IN_REVIEW_MEMO_CASE_B',
+      tools: [
+        {
+          id: 'tool-unapproved-draft',
+          title: 'SECRET_UNAPPROVED_TOOL_MUST_NOT_SHOW',
+          description: 'Tool on in-review article.',
+          html: '<div>Draft</div>',
+          css: '',
+          js: '',
+          position: 'top' as const,
+          isEnabled: true,
+          createdAt: '2026-11-13T12:00:00Z',
+          updatedAt: '2026-11-13T12:00:00Z'
+        }
+      ]
+    };
+
+    const publishedProductFixture = {
+      id: 'prod-pub-1',
+      slug: 'published-guide-2026',
+      title: 'Published Architecture Playbook 2026',
+      shortDescription: 'Comprehensive research playbook and editable templates.',
+      category: 'Technology',
+      productType: 'pdf-guide' as const,
+      accessType: 'paid' as const,
+      price: 24,
+      salePrice: 19,
+      currency: 'USD' as const,
+      files: [
+        {
+          id: 'file-pub-1',
+          fileName: 'playbook-2026.pdf',
+          label: 'Playbook PDF',
+          format: 'pdf' as const,
+          mimeType: 'application/pdf',
+          sizeBytes: 2048000,
+          isSample: false,
+          isPrimary: true,
+          uploadedAt: '2026-11-13T12:00:00Z'
+        }
+      ],
+      status: 'published' as const,
+      isFeatured: true,
+      publishedAt: '2026-11-13T12:00:00Z',
+      createdAt: '2026-11-13T12:00:00Z',
+      updatedAt: '2026-11-13T12:00:00Z',
+      downloadCount: 0
+    };
+
+    const draftProductFixture = {
+      id: 'prod-draft-1',
+      slug: 'secret-draft-ebook-2026',
+      title: 'SECRET_DRAFT_PRODUCT_MUST_NOT_LEAK',
+      shortDescription: 'Draft ebook not ready for public.',
+      category: 'Business',
+      productType: 'ebook' as const,
+      accessType: 'free' as const,
+      price: 0,
+      currency: 'USD' as const,
+      files: [],
+      status: 'draft' as const,
+      isFeatured: false,
+      createdAt: '2026-11-13T12:00:00Z',
+      updatedAt: '2026-11-13T12:00:00Z',
+      downloadCount: 0
     };
 
     const populatedBuild = await generateStaticSeoSite({
@@ -501,16 +612,34 @@ async function runSeoVerification() {
       articles: [
         approvedOne,
         approvedTwo,
-        unapprovedDraftFixture,
+        {
+          ...unapprovedDraftFixture,
+          tools: [
+            {
+              id: 'tool-draft-article',
+              title: 'SECRET_DRAFT_ARTICLE_TOOL_MUST_NOT_SHOW',
+              description: 'Draft article tool.',
+              html: '<div>Draft</div>',
+              css: '',
+              js: '',
+              position: 'top' as const,
+              isEnabled: true,
+              createdAt: '2026-11-13T12:00:00Z',
+              updatedAt: '2026-11-13T12:00:00Z'
+            }
+          ]
+        },
         unapprovedRejectedFixture,
         unapprovedFutureFixture,
         unapprovedLegacyPublishedFixture,
         unapprovedInReviewFixture
       ],
+      products: [publishedProductFixture, draftProductFixture],
       syncPublicDir: false,
       sourceLabel: 'fixture-populated-mixed'
     });
     assert.equal(populatedBuild.publishedArticles.length, 2, 'Case B: strictly 2 approved published articles should be emitted');
+    assert.equal(populatedBuild.publishedProducts.length, 1, 'Case B: strictly 1 published digital product should be emitted');
     assert.equal(populatedBuild.imgPruneStats.removed, 1, 'Case B: unapproved article image should be pruned');
 
     const emittedSlugs = fs
@@ -541,8 +670,30 @@ async function runSeoVerification() {
     assert.ok(popHome.includes(`/articles/${approvedOne.slug}`));
     assert.ok(popHome.includes(`/articles/${approvedTwo.slug}`));
 
+    const popTools = fs.readFileSync(path.join(tmpPopulatedDir, 'tools', 'index.html'), 'utf8');
+    assert.ok(popTools.includes('<link rel="canonical" href="https://eirvan.com/tools"'));
+    assert.ok(popTools.includes('Enabled Alpha Calculator'), 'Case B: /tools must display first enabled tool');
+    assert.ok(popTools.includes('Enabled Beta Estimator'), 'Case B: /tools must display second enabled tool on same article');
+    assert.ok(popTools.includes(`/articles/${approvedOne.slug}#tool-tool-enabled-alpha`), 'Case B: /tools must link directly to tool anchor in article');
+    assert.equal(popTools.includes('SECRET_DISABLED_TOOL_MUST_NOT_SHOW'), false, 'Case B: /tools must exclude disabled tools');
+    assert.equal(popTools.includes('SECRET_UNAPPROVED_TOOL_MUST_NOT_SHOW'), false, 'Case B: /tools must exclude in_review article tools');
+    assert.equal(popTools.includes('SECRET_DRAFT_ARTICLE_TOOL_MUST_NOT_SHOW'), false, 'Case B: /tools must exclude draft article tools');
+
+    const popStore = fs.readFileSync(path.join(tmpPopulatedDir, 'store', 'index.html'), 'utf8');
+    assert.ok(popStore.includes('<link rel="canonical" href="https://eirvan.com/store"'));
+    assert.ok(popStore.includes('Published Architecture Playbook 2026'), 'Case B: /store must display published digital product');
+    assert.equal(fs.existsSync(path.join(tmpPopulatedDir, 'store', 'published-guide-2026', 'index.html')), true, 'Case B: published product detail HTML must exist');
+    assert.equal(fs.existsSync(path.join(tmpPopulatedDir, 'store', 'secret-draft-ebook-2026')), false, 'Case B: draft product detail folder must NOT exist');
+    const popProdHtml = fs.readFileSync(path.join(tmpPopulatedDir, 'store', 'published-guide-2026', 'index.html'), 'utf8');
+    assert.ok(popProdHtml.includes('<link rel="canonical" href="https://eirvan.com/store/published-guide-2026"'));
+    assert.ok(popProdHtml.includes('"@type": "Product"') && popProdHtml.includes('"price": "19.00"'));
+
     const popSitemap = fs.readFileSync(path.join(tmpPopulatedDir, 'sitemap.xml'), 'utf8');
     const popRss = fs.readFileSync(path.join(tmpPopulatedDir, 'rss.xml'), 'utf8');
+    assert.ok(popSitemap.includes('https://eirvan.com/tools</loc>'));
+    assert.ok(popSitemap.includes('https://eirvan.com/store</loc>'));
+    assert.ok(popSitemap.includes('https://eirvan.com/store/published-guide-2026</loc>'));
+    assert.equal(popSitemap.includes('secret-draft-ebook-2026'), false, 'Sitemap must exclude draft products');
     assert.ok(popSitemap.includes(`https://eirvan.com/articles/${approvedOne.slug}</loc>`));
     assert.ok(popSitemap.includes(`https://eirvan.com/articles/${approvedTwo.slug}</loc>`));
     assert.ok(popRss.includes(`<link>https://eirvan.com/articles/${approvedOne.slug}</link>`));
@@ -556,12 +707,17 @@ async function runSeoVerification() {
         unapprovedFutureFixture.slug,
         unapprovedLegacyPublishedFixture.slug,
         unapprovedInReviewFixture.slug,
+        'secret-draft-ebook-2026',
+        'SECRET_DRAFT_PRODUCT_MUST_NOT_LEAK',
         'CONFIDENTIAL_APPROVED_PRIVATE_NOTE_SHOULD_BE_STRIPPED',
         'CONFIDENTIAL_DRAFT_MEMO_CASE_A',
         'CONFIDENTIAL_REJECTED_MEMO_CASE_A',
         'CONFIDENTIAL_SCHEDULED_MEMO_CASE_A',
         'CONFIDENTIAL_LEGACY_MEMO_CASE_A',
         'CONFIDENTIAL_IN_REVIEW_MEMO_CASE_B',
+        'SECRET_DISABLED_TOOL_MUST_NOT_SHOW',
+        'SECRET_UNAPPROVED_TOOL_MUST_NOT_SHOW',
+        'SECRET_DRAFT_ARTICLE_TOOL_MUST_NOT_SHOW',
         'editorialNotes'
       ]) {
         assert.equal(c.includes(blocked), false, `Case B leaked "${blocked}" in ${path.relative(tmpPopulatedDir, tf)}`);
@@ -594,6 +750,42 @@ async function runSeoVerification() {
   assert.ok(
     buildRouteHeadMetadata({ path: '/author/evelyn-vance', pathname: '/author/evelyn-vance', search: '', queryParams: {}, routeType: 'author', param: 'evelyn-vance' }, { author: AUTHORS[0], authorArticleCount: 1 }).robots.startsWith('index, follow')
   );
+  const toolsHead = buildRouteHeadMetadata({
+    path: '/tools',
+    pathname: '/tools',
+    search: '',
+    queryParams: {},
+    routeType: 'tools'
+  });
+  assert.equal(toolsHead.canonicalUrl, 'https://eirvan.com/tools');
+  assert.ok(toolsHead.robots.startsWith('index, follow'));
+  assert.ok(toolsHead.schemas.some((s: any) => s?.['@type'] === 'CollectionPage'));
+  assert.ok(toolsHead.schemas.some((s: any) => s?.['@type'] === 'BreadcrumbList'));
+
+  const storeHead = buildRouteHeadMetadata({
+    path: '/store',
+    pathname: '/store',
+    search: '',
+    queryParams: {},
+    routeType: 'products'
+  });
+  assert.equal(storeHead.canonicalUrl, 'https://eirvan.com/store');
+  assert.ok(storeHead.robots.startsWith('index, follow'));
+  assert.ok(storeHead.schemas.some((s: any) => s?.['@type'] === 'CollectionPage'));
+
+  const draftProductHead = buildRouteHeadMetadata(
+    {
+      path: '/store/secret-draft',
+      pathname: '/store/secret-draft',
+      search: '',
+      queryParams: {},
+      routeType: 'product',
+      param: 'secret-draft'
+    },
+    { product: null }
+  );
+  assert.equal(draftProductHead.robots, 'noindex, follow');
+
   assert.equal(
     buildRouteHeadMetadata({ path: '/admin', pathname: '/admin', search: '', queryParams: {}, routeType: 'admin' }).robots,
     'noindex, follow'
@@ -712,24 +904,100 @@ async function runSeoVerification() {
     location: 'https://eirvan.com/category/education'
   });
 
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'article-ssr.php')), 'dist/api/article-ssr.php must exist for newly published Firestore articles');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'tools-ssr.php')), 'dist/api/tools-ssr.php must exist for live public interactive tools SSR');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'product-ssr.php')), 'dist/api/product-ssr.php must exist for live Digital Store SSR');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'product-upload.php')), 'dist/api/product-upload.php must exist');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'product-download.php')), 'dist/api/product-download.php must exist');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'product-file-delete.php')), 'dist/api/product-file-delete.php must exist');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'feed-dynamic.php')), 'dist/api/feed-dynamic.php must exist for live sitemaps/RSS');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'sponsorship-track.php')), 'dist/api/sponsorship-track.php must exist for sponsorship click tracking');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'sponsorship-inquiry.php')), 'dist/api/sponsorship-inquiry.php must exist for public partner inquiries');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'firebase-public-config.json')), 'dist/api/firebase-public-config.json must exist for PHP Firestore queries');
+
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/').status, 200);
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/protected-products/files/test/doc.pdf').status, 403);
+  assert.deepEqual(simulateHtaccessRequest(htaccess, 'https://eirvan.com/products'), {
+    status: 301,
+    location: 'https://eirvan.com/store'
+  });
+  assert.deepEqual(simulateHtaccessRequest(htaccess, 'https://eirvan.com/product/sample-pack'), {
+    status: 301,
+    location: 'https://eirvan.com/store/sample-pack'
+  });
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/store').servedFile, 'api/product-ssr.php');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/store/sample-pack').servedFile, 'api/product-ssr.php?slug=sample-pack');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/tools').servedFile, 'api/tools-ssr.php');
+  assert.deepEqual(simulateHtaccessRequest(htaccess, 'https://eirvan.com/tools/'), {
+    status: 301,
+    location: 'https://eirvan.com/tools'
+  });
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/category/technology').servedFile, 'category/technology/index.html');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/about').servedFile, 'about/index.html');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/advertise').servedFile, 'advertise/index.html');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/sponsor').servedFile, 'index.html');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/sponsorships').servedFile, 'index.html');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/admin').servedFile, 'index.html');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/sitemap.xml').servedFile, 'api/feed-dynamic.php?type=sitemap');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/rss.xml').servedFile, 'api/feed-dynamic.php?type=rss');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/api/article-ssr.php').servedFile, 'api/article-ssr.php');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/api/tools-ssr.php').servedFile, 'api/tools-ssr.php');
+  if (distArticleSlugs.length > 0) {
+    assert.equal(
+      simulateHtaccessRequest(htaccess, `https://eirvan.com/articles/${distArticleSlugs[0]}`).servedFile,
+      `articles/${distArticleSlugs[0]}/index.html`
+    );
+  }
+  assert.equal(
+    simulateHtaccessRequest(htaccess, 'https://eirvan.com/articles/newly-published-dynamic-article').servedFile,
+    'api/article-ssr.php?slug=newly-published-dynamic-article'
+  );
+  assert.deepEqual(simulateHtaccessRequest(htaccess, 'https://eirvan.com/articles/newly-published-dynamic-article/'), {
+    status: 301,
+    location: 'https://eirvan.com/articles/newly-published-dynamic-article'
+  });
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/unknown-random-url').status, 404);
-  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/articles/does-not-exist').status, 404);
-  console.log('[PASS] 6. Apache .htaccess single-hop 301s, DirectorySlash Off, zero draft slug leakage, direct 200s, and true 404 verified.');
+  const authRulePos = htaccess.indexOf('RewriteRule ^api/ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]');
+  const apiPassthroughPos = htaccess.indexOf('RewriteRule ^api/ - [L]');
+  assert.ok(
+    htaccess.includes('RewriteCond %{HTTP:Authorization} .') &&
+      authRulePos > -1 &&
+      apiPassthroughPos > -1 &&
+      authRulePos < apiPassthroughPos,
+    '.htaccess must forward Authorization header on /api/ requests before the /api/ passthrough rule'
+  );
+  assert.ok(
+    htaccess.includes('SetEnvIfNoCase ^Authorization$ "(.+)" HTTP_AUTHORIZATION=$1'),
+    '.htaccess must include mod_setenvif Authorization fallback'
+  );
+  assert.equal(
+    /Header\s+(?:always\s+)?(?:set|add|append)\s+Authorization/i.test(htaccess),
+    false,
+    '.htaccess must never emit Authorization headers on responses'
+  );
+  const publicHtaccess = fs.readFileSync(path.join(PUBLIC_DIR, '.htaccess'), 'utf8');
+  assert.equal(publicHtaccess, htaccess, 'public/.htaccess and dist/.htaccess must stay synchronized');
+  console.log('[PASS] 6. Apache .htaccess single-hop 301s, DirectorySlash Off, zero draft slug leakage, dynamic article SSR fallback, Authorization passthrough, direct 200s, and true 404 verified.');
 
   // 7. Editorial Approval Security, Forged Payload Rejection, Invalidation & Save Gates
   assert.equal(normalizeCategoryName('Technology & AI'), 'Technology');
   assert.equal(normalizeCategoryName('Global Markets & Finance'), 'Business');
   assert.equal(normalizeCategoryName('Biotech & Longevity'), 'Lifestyle');
   assert.equal(normalizeCategoryName('Productivity & Mindset'), 'Education');
+  assert.equal(parseRoute('/tools').routeType, 'tools');
   assert.equal(parseRoute('/articles/foo-bar').routeType, 'article');
   assert.equal(parseRoute('/category/technology').routeType, 'category');
   assert.equal(parseRoute('/category/technology/page/2').page, 2);
   assert.equal(parseRoute('/unknown-random-url').routeType, 'not-found');
   assert.equal(getArticlePath('sample-slug'), '/articles/sample-slug');
+  assert.equal(
+    extractPublicToolsDirectoryEntries([
+      { ...signedArticles[0], status: 'published', tools: [{ id: 't1', title: 'T1', description: 'D1', html: '<b>1</b>', css: '', js: '', position: 'top', isEnabled: true, createdAt: '2026-11-13T00:00:00Z', updatedAt: '2026-11-13T00:00:00Z' }, { id: 't2', title: 'T2', description: 'D2', html: '<b>2</b>', css: '', js: '', position: 'bottom', isEnabled: false, createdAt: '2026-11-13T00:00:00Z', updatedAt: '2026-11-13T00:00:00Z' }] },
+      { ...signedArticles[1], status: 'draft', tools: [{ id: 't3', title: 'T3', description: 'D3', html: '<b>3</b>', css: '', js: '', position: 'top', isEnabled: true, createdAt: '2026-11-13T00:00:00Z', updatedAt: '2026-11-13T00:00:00Z' }] }
+    ]).map(e => e.tool.id).join(','),
+    't1',
+    'extractPublicToolsDirectoryEntries must strictly return only enabled tools on published non-future articles'
+  );
 
   // Block bare boolean humanReviewed=true without cryptographically bound revision proof
   const spoofedBareBoolean = {

@@ -5,12 +5,10 @@ import {
   assertFails,
   RulesTestEnvironment
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, query, where, collection, setDoc, updateDoc, deleteDoc, increment, deleteField } from 'firebase/firestore';
+import { doc, getDoc, getDocs, query, where, collection, setDoc, updateDoc, deleteDoc, increment, deleteField, writeBatch } from 'firebase/firestore';
 
 const PROJECT_ID = 'eirvan-firestore-test-project';
-const LEGACY_PROD_RULES_PATH = './firestore.rules';
-const FINAL_RULES_PATH = './DRAFT_proposed_firestore.rules';
-const TEMP_PROTECTIVE_RULES_PATH = './DRAFT_temp_migration_firestore.rules';
+const RULES_PATH = './firestore.rules';
 
 const validPublicSlot = {
   id: 'ad-native',
@@ -41,74 +39,9 @@ const validSlotWithoutImage = {
   isEnabled: true
 };
 
-async function testCurrentBaselineRulesBehavior() {
-  console.log('--- Testing Current Production Baseline (firestore.rules) ---');
-  const rules = fs.readFileSync(LEGACY_PROD_RULES_PATH, 'utf8');
-  const testEnv: RulesTestEnvironment = await initializeTestEnvironment({
-    projectId: `${PROJECT_ID}-legacy`,
-    firestore: { rules }
-  });
-
-  await testEnv.withSecurityRulesDisabled(async (context) => {
-    const seedDb = context.firestore();
-    await setDoc(doc(seedDb, 'articles', 'art-001'), { id: 'art-001', title: 'Published', status: 'published' });
-    await setDoc(doc(seedDb, 'articles', 'art-draft'), { id: 'art-draft', title: 'Draft', status: 'draft' });
-    await setDoc(doc(seedDb, 'articles', 'art-sched'), { id: 'art-sched', title: 'Scheduled', status: 'scheduled' });
-  });
-
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  // Legacy baseline allows broad reads including draft/scheduled documents (motivation for staged upgrade)
-  await assertSucceeds(getDoc(doc(unauthDb, 'articles', 'art-001')));
-  await assertSucceeds(getDoc(doc(unauthDb, 'articles', 'art-draft')));
-  await assertSucceeds(getDoc(doc(unauthDb, 'articles', 'art-sched')));
-  await assertSucceeds(getDocs(collection(unauthDb, 'articles')));
-  await assertFails(getDoc(doc(unauthDb, 'adMetrics', 'ad-native')));
-
-  await testEnv.cleanup();
-  console.log('[PASS] Baseline legacy rules behavior documented & verified cleanly.');
-}
-
-async function testProtectiveLockdownRules() {
-  console.log('--- Testing DRAFT_temp_migration_firestore.rules (Protective Pre-Migration Window) ---');
-  const rules = fs.readFileSync(TEMP_PROTECTIVE_RULES_PATH, 'utf8');
-  const testEnv: RulesTestEnvironment = await initializeTestEnvironment({
-    projectId: `${PROJECT_ID}-protective`,
-    firestore: { rules }
-  });
-
-  await testEnv.withSecurityRulesDisabled(async (context) => {
-    const seedDb = context.firestore();
-    await setDoc(doc(seedDb, 'adSlots', 'ad-legacy-unmigrated'), {
-      ...validSlotWithoutImage,
-      id: 'ad-legacy-unmigrated',
-      impressions: 5000,
-      clicks: 210
-    });
-  });
-
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  const adminDb = testEnv.authenticatedContext('admin_001', {
-    email: 'ashfaqtayyab318@gmail.com',
-    email_verified: true
-  }).firestore();
-
-  // Unauthenticated reads & old-client metric writes blocked during protective rollout window
-  await assertFails(getDoc(doc(unauthDb, 'adSlots', 'ad-legacy-unmigrated')));
-  await assertFails(updateDoc(doc(unauthDb, 'adSlots', 'ad-legacy-unmigrated'), { impressions: 5001 }));
-
-  // Even verified Admin client SDK cannot overwrite/delete unmigrated /adSlots during protective freeze
-  await assertSucceeds(getDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated')));
-  await assertFails(setDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated'), validSlotWithoutImage));
-  await assertFails(updateDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated'), { isEnabled: false }));
-  await assertFails(deleteDoc(doc(adminDb, 'adSlots', 'ad-legacy-unmigrated')));
-
-  await testEnv.cleanup();
-  console.log('[PASS] Protective Lockdown Rules verified cleanly.');
-}
-
-async function testFinalProposedRules() {
-  console.log('--- Testing DRAFT_proposed_firestore.rules (Staged Candidate Rules) ---');
-  const rules = fs.readFileSync(FINAL_RULES_PATH, 'utf8');
+async function testHardenedProductionFirestoreRules() {
+  console.log('--- Testing Production Rules (./firestore.rules) ---');
+  const rules = fs.readFileSync(RULES_PATH, 'utf8');
   const testEnv: RulesTestEnvironment = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: { rules }
@@ -194,6 +127,14 @@ async function testFinalProposedRules() {
   const ordinaryDb = testEnv.authenticatedContext('user_123', {
     email: 'reader@example.com',
     email_verified: true
+  }).firestore();
+  const ordinaryOtherDb = testEnv.authenticatedContext('user_456', {
+    email: 'other-reader@example.com',
+    email_verified: true
+  }).firestore();
+  const unverifiedCustomerDb = testEnv.authenticatedContext('user_unverified', {
+    email: 'unverified@example.com',
+    email_verified: false
   }).firestore();
   const adminDb = testEnv.authenticatedContext('admin_001', {
     email: 'ashfaqtayyab318@gmail.com',
@@ -750,7 +691,1554 @@ async function testFinalProposedRules() {
   await assertFails(setDoc(doc(adminDb, 'authors', 'auth-shadow-social'), { ...validAuthorDoc, id: 'auth-shadow-social', socialLinks: { secretHandle: 'hack' } }));
   await assertSucceeds(deleteDoc(doc(adminDb, 'authors', 'auth-test-007')));
 
-  // 11. Admins collection client-write denial & existing unmatched document default deny
+  // 10e. Digital Products (/digitalProducts, /digitalProductPrivate, /digitalProductOrders, /digitalProductDownloads)
+  const validDigitalProductPub = {
+    id: 'prod-pub-1',
+    slug: 'quantitative-valuation-kit',
+    title: 'Quantitative Valuation Model & Checklist',
+    shortDescription: 'Spreadsheet toolkit and reference handbook for equity modeling.',
+    fullDescription: 'Complete workbook and methodology manual.',
+    category: 'Business',
+    productType: 'spreadsheet',
+    coverImage: '/images/editorial/about-library-1200.webp',
+    previewImages: ['/images/editorial/about-library-600.webp'],
+    highlights: ['DCF template', 'Sensitivity tables'],
+    accessType: 'paid',
+    price: 29,
+    salePrice: 19,
+    currency: 'USD',
+    files: [
+      {
+        id: 'file-main-1',
+        fileName: 'valuation-kit.xlsx',
+        label: 'Primary Spreadsheet (.xlsx)',
+        format: 'xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        sizeBytes: 245000,
+        isSample: false,
+        isPrimary: true,
+        uploadedAt: '2026-12-01T10:00:00Z'
+      }
+    ],
+    status: 'published',
+    isFeatured: true,
+    publishedAt: '2026-12-01T10:00:00Z',
+    createdAt: '2026-12-01T09:00:00Z',
+    updatedAt: '2026-12-01T10:00:00Z',
+    downloadCount: 0,
+    metaTitle: 'Quantitative Valuation Model & Checklist',
+    metaDescription: 'Downloadable DCF spreadsheet model and workbook.',
+    canonicalUrl: 'https://eirvan.com/store/quantitative-valuation-kit'
+  };
+  const validDigitalProductDraft = {
+    ...validDigitalProductPub,
+    id: 'prod-draft-1',
+    slug: 'internal-draft-guide',
+    status: 'draft'
+  };
+  const validDigitalProductPkrFull = {
+    ...validDigitalProductPub,
+    id: 'prod-pkr-full-1',
+    slug: 'pakistan-tax-playbook',
+    title: 'Pakistan Tax & Compliance Playbook',
+    price: 3500,
+    salePrice: null,
+    currency: 'PKR'
+  };
+  const validDigitalProductFree = {
+    ...validDigitalProductPub,
+    id: 'prod-free-1',
+    slug: 'free-starter-checklist',
+    accessType: 'free',
+    price: 0,
+    salePrice: 0
+  };
+
+  // Seed a legacy/external scheduled-status digital product bypassing rules (rules allow draft|published writes)
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const seedDb = context.firestore();
+    await setDoc(doc(seedDb, 'digitalProducts', 'prod-sched-1'), {
+      ...validDigitalProductPub,
+      id: 'prod-sched-1',
+      slug: 'scheduled-release-kit',
+      status: 'scheduled',
+      publishedAt: '2099-01-01T00:00:00Z'
+    });
+  });
+
+  // Digital products CRUD & public visibility controls
+  await assertSucceeds(setDoc(doc(adminDb, 'digitalProducts', 'prod-pub-1'), validDigitalProductPub));
+  await assertSucceeds(setDoc(doc(adminDb, 'digitalProducts', 'prod-draft-1'), validDigitalProductDraft));
+  await assertSucceeds(setDoc(doc(adminDb, 'digitalProducts', 'prod-pkr-full-1'), validDigitalProductPkrFull));
+  await assertSucceeds(setDoc(doc(adminDb, 'digitalProducts', 'prod-free-1'), validDigitalProductFree));
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'digitalProducts', 'prod-pub-1'), {
+      isFeatured: false,
+      updatedAt: '2026-12-01T10:05:00Z'
+    })
+  );
+  await assertSucceeds(setDoc(doc(adminDb, 'digitalProducts', 'prod-temp-del'), { ...validDigitalProductDraft, id: 'prod-temp-del', slug: 'temp-del-guide' }));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProducts', 'prod-temp-del')));
+
+  // Public read/list restricted to published status; draft and scheduled products denied to customers/visitors
+  await assertSucceeds(getDoc(doc(unauthDb, 'digitalProducts', 'prod-pub-1')));
+  await assertSucceeds(getDoc(doc(ordinaryDb, 'digitalProducts', 'prod-pub-1')));
+  await assertFails(getDoc(doc(unauthDb, 'digitalProducts', 'prod-draft-1')));
+  await assertFails(getDoc(doc(ordinaryDb, 'digitalProducts', 'prod-draft-1')));
+  await assertFails(getDoc(doc(unauthDb, 'digitalProducts', 'prod-sched-1')));
+  await assertFails(getDoc(doc(ordinaryDb, 'digitalProducts', 'prod-sched-1')));
+  await assertSucceeds(getDoc(doc(adminDb, 'digitalProducts', 'prod-draft-1')));
+  await assertSucceeds(getDoc(doc(adminDb, 'digitalProducts', 'prod-sched-1')));
+  await assertFails(getDocs(collection(unauthDb, 'digitalProducts')));
+  await assertFails(getDocs(collection(ordinaryDb, 'digitalProducts')));
+  await assertFails(getDocs(query(collection(unauthDb, 'digitalProducts'), where('status', '==', 'draft'))));
+  await assertFails(getDocs(query(collection(ordinaryDb, 'digitalProducts'), where('status', '==', 'scheduled'))));
+  await assertSucceeds(getDocs(query(collection(unauthDb, 'digitalProducts'), where('status', '==', 'published'))));
+  await assertSucceeds(getDocs(query(collection(ordinaryDb, 'digitalProducts'), where('status', '==', 'published'))));
+
+  // Public +1 downloadCount increment allowed; customer/public mutations to price, status, or protected storage metadata rejected
+  await assertSucceeds(updateDoc(doc(unauthDb, 'digitalProducts', 'prod-pub-1'), { downloadCount: increment(1) }));
+  await assertFails(updateDoc(doc(unauthDb, 'digitalProducts', 'prod-pub-1'), { downloadCount: 999 }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'digitalProducts', 'prod-pub-1'), { price: 0 }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'digitalProducts', 'prod-pub-1'), { salePrice: 0 }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'digitalProducts', 'prod-draft-1'), { status: 'published' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'digitalProducts', 'prod-pub-1'), { status: 'draft' }));
+  await assertFails(
+    updateDoc(doc(ordinaryDb, 'digitalProducts', 'prod-pub-1'), {
+      files: [{ ...validDigitalProductPub.files[0], storageKey: 'hijacked.dat' }]
+    })
+  );
+  await assertFails(
+    setDoc(doc(adminDb, 'digitalProducts', 'prod-leak-key'), {
+      ...validDigitalProductPub,
+      id: 'prod-leak-key',
+      files: [{ ...validDigitalProductPub.files[0], storageKey: 'secret-disk-file.dat' }]
+    })
+  );
+
+  // Private product metadata (/digitalProductPrivate): admin-only read & write
+  const validPrivateManifest = {
+    productId: 'prod-pub-1',
+    files: [
+      {
+        id: 'file-main-1',
+        fileName: 'valuation-kit.xlsx',
+        storageKey: 'prod-pub-1-abc12345.xlsx.dat',
+        sha256: 'a'.repeat(64),
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        sizeBytes: 245000,
+        isSample: false,
+        isPrimary: true,
+        uploadedAt: '2026-12-01T10:00:00Z'
+      }
+    ],
+    updatedAt: '2026-12-01T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'digitalProductPrivate', 'prod-pub-1'), validPrivateManifest));
+  await assertSucceeds(getDoc(doc(adminDb, 'digitalProductPrivate', 'prod-pub-1')));
+  await assertSucceeds(getDocs(collection(adminDb, 'digitalProductPrivate')));
+  await assertSucceeds(updateDoc(doc(adminDb, 'digitalProductPrivate', 'prod-pub-1'), { adminNotes: 'Verified SHA256 digest', updatedAt: '2026-12-01T10:06:00Z' }));
+  await assertFails(getDoc(doc(unauthDb, 'digitalProductPrivate', 'prod-pub-1')));
+  await assertFails(getDoc(doc(ordinaryDb, 'digitalProductPrivate', 'prod-pub-1')));
+  await assertFails(getDocs(collection(unauthDb, 'digitalProductPrivate')));
+  await assertFails(getDocs(collection(ordinaryDb, 'digitalProductPrivate')));
+  await assertFails(setDoc(doc(unauthDb, 'digitalProductPrivate', 'prod-pub-1'), validPrivateManifest));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductPrivate', 'prod-pub-1'), validPrivateManifest));
+  await assertFails(updateDoc(doc(ordinaryDb, 'digitalProductPrivate', 'prod-pub-1'), { adminNotes: 'Customer tamper' }));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'digitalProductPrivate', 'prod-pub-1')));
+
+  // Orders (/digitalProductOrders): sale-price & regular-price pending order creation + tamper rejections
+  const pendingSaleOrder = {
+    id: 'ord-user-1',
+    productId: 'prod-pub-1',
+    productSlug: 'quantitative-valuation-kit',
+    productTitle: 'Quantitative Valuation Model & Checklist',
+    customerUid: 'user_123',
+    customerEmail: 'reader@example.com',
+    amount: 19,
+    currency: 'USD',
+    status: 'pending',
+    gatewayProvider: 'gateway-pending',
+    createdAt: '2026-12-02T10:00:00Z',
+    updatedAt: '2026-12-02T10:00:00Z'
+  };
+  const pendingRegularOrder = {
+    id: 'ord-user-pkr',
+    productId: 'prod-pkr-full-1',
+    productSlug: 'pakistan-tax-playbook',
+    productTitle: 'Pakistan Tax & Compliance Playbook',
+    customerUid: 'user_123',
+    customerEmail: 'reader@example.com',
+    amount: 3500,
+    currency: 'PKR',
+    status: 'pending',
+    gatewayProvider: 'gateway-pending',
+    createdAt: '2026-12-02T10:01:00Z',
+    updatedAt: '2026-12-02T10:01:00Z'
+  };
+  await assertSucceeds(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-user-1'), pendingSaleOrder));
+  await assertSucceeds(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-user-pkr'), pendingRegularOrder));
+  await assertSucceeds(getDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-user-1')));
+  await assertSucceeds(getDocs(query(collection(ordinaryDb, 'digitalProductOrders'), where('customerUid', '==', 'user_123'))));
+
+  // Cross-customer and unauthenticated order reads/queries denied
+  await assertFails(getDoc(doc(unauthDb, 'digitalProductOrders', 'ord-user-1')));
+  await assertFails(getDoc(doc(ordinaryOtherDb, 'digitalProductOrders', 'ord-user-1')));
+  await assertFails(getDocs(collection(ordinaryOtherDb, 'digitalProductOrders')));
+  await assertFails(getDocs(query(collection(ordinaryOtherDb, 'digitalProductOrders'), where('customerUid', '==', 'user_123'))));
+
+  // Customer order tamper & bypass denials
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-bad-low'), { ...pendingSaleOrder, id: 'ord-bad-low', amount: 1 }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-bad-high'), { ...pendingSaleOrder, id: 'ord-bad-high', amount: 29 }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-bad-zero'), { ...pendingSaleOrder, id: 'ord-bad-zero', amount: 0 }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-bad-currency'), { ...pendingSaleOrder, id: 'ord-bad-currency', currency: 'PKR' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-free-prod'), { ...pendingSaleOrder, id: 'ord-free-prod', productId: 'prod-free-1', productSlug: 'free-starter-checklist' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-draft-prod'), { ...pendingSaleOrder, id: 'ord-draft-prod', productId: 'prod-draft-1', productSlug: 'internal-draft-guide' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-missing-prod'), { ...pendingSaleOrder, id: 'ord-missing-prod', productId: 'prod-nonexistent-999' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-bad-ref'), { ...pendingSaleOrder, id: 'ord-bad-ref', gatewayReference: 'SPOOFED_TXN' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-bad-gw'), { ...pendingSaleOrder, id: 'ord-bad-gw', gatewayProvider: 'manual-admin-approval' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-bad-audit'), { ...pendingSaleOrder, id: 'ord-bad-audit', approvedByUid: 'user_123' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-spoof-paid'), { ...pendingSaleOrder, id: 'ord-spoof-paid', status: 'paid' }));
+  await assertFails(setDoc(doc(unverifiedCustomerDb, 'digitalProductOrders', 'ord-unverified'), { ...pendingSaleOrder, id: 'ord-unverified', customerUid: 'user_unverified', customerEmail: 'unverified@example.com' }));
+  await assertFails(setDoc(doc(unauthDb, 'digitalProductOrders', 'ord-anon'), { ...pendingSaleOrder, id: 'ord-anon' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-user-1'), { status: 'paid' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-user-1'), { customerName: 'Changed Name' }));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-user-1')));
+
+  // Admin immutable amount/currency & strict server-side manual approval validation
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), { amount: 1, updatedAt: '2026-12-02T10:04:00Z' }));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), { currency: 'PKR', updatedAt: '2026-12-02T10:04:00Z' }));
+
+  const validApprovalPayload = {
+    status: 'paid',
+    gatewayProvider: 'manual-admin-approval',
+    gatewayReference: 'RAAST-102938',
+    approvedByUid: 'admin_001',
+    approvedByEmail: 'ashfaqtayyab318@gmail.com',
+    approvedAt: '2026-12-02T10:05:00Z',
+    manualApproval: true,
+    approvalNote: 'Verified bank transfer receipt',
+    updatedAt: '2026-12-02T10:05:00Z'
+  };
+
+  // Customer cannot perform manual approval even with full audit payload
+  await assertFails(
+    updateDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-user-1'), {
+      ...validApprovalPayload,
+      approvedByUid: 'user_123',
+      approvedByEmail: 'reader@example.com'
+    })
+  );
+
+  // Missing required manual approval audit fields rejected
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), { status: 'paid', updatedAt: '2026-12-02T10:04:30Z' }));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), { ...validApprovalPayload, manualApproval: false }));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), { ...validApprovalPayload, gatewayProvider: 'stripe' }));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), { ...validApprovalPayload, approvedAt: '' }));
+
+  // Spoofed approval identity rejected
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), { ...validApprovalPayload, approvedByUid: 'staff_99' }));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), { ...validApprovalPayload, approvedByEmail: 'staff@eirvan.com' }));
+
+  // Seed tampered/mismatched-price, mismatched-currency, non-pending, and missing-product orders bypassing rules;
+  // direct Admin SDK approval MUST be rejected by Firestore rules
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const seedDb = context.firestore();
+    await setDoc(doc(seedDb, 'digitalProductOrders', 'ord-tampered-price'), {
+      ...pendingSaleOrder,
+      id: 'ord-tampered-price',
+      amount: 1
+    });
+    await setDoc(doc(seedDb, 'digitalProductOrders', 'ord-tampered-currency'), {
+      ...pendingSaleOrder,
+      id: 'ord-tampered-currency',
+      currency: 'PKR'
+    });
+    await setDoc(doc(seedDb, 'digitalProductOrders', 'ord-cancelled'), {
+      ...pendingSaleOrder,
+      id: 'ord-cancelled',
+      status: 'cancelled'
+    });
+    await setDoc(doc(seedDb, 'digitalProductOrders', 'ord-orphan-prod'), {
+      ...pendingSaleOrder,
+      id: 'ord-orphan-prod',
+      productId: 'prod-deleted-missing'
+    });
+  });
+
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-tampered-price'), validApprovalPayload));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-tampered-currency'), validApprovalPayload));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-cancelled'), validApprovalPayload));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-orphan-prod'), validApprovalPayload));
+
+  // If product price increases after pending order creation, approving stale lower-priced order via direct SDK is rejected
+  await assertSucceeds(updateDoc(doc(adminDb, 'digitalProducts', 'prod-pkr-full-1'), { price: 4500, updatedAt: '2026-12-02T10:04:45Z' }));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-pkr'), validApprovalPayload));
+  await assertSucceeds(updateDoc(doc(adminDb, 'digitalProducts', 'prod-pkr-full-1'), { price: 3500, updatedAt: '2026-12-02T10:04:50Z' }));
+
+  // Authorized admin manual approval succeeds when price, currency, pending state, product existence & audit identity match
+  await assertSucceeds(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), validApprovalPayload));
+  await assertSucceeds(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-pkr'), validApprovalPayload));
+  // Non-super-admin (/admins/{uid}) can also approve a valid order without hitting expression limits
+  await assertSucceeds(setDoc(doc(ordinaryDb, 'digitalProductOrders', 'ord-doc-admin-ok'), { ...pendingSaleOrder, id: 'ord-doc-admin-ok' }));
+  await assertSucceeds(
+    updateDoc(doc(docAdminDb, 'digitalProductOrders', 'ord-doc-admin-ok'), {
+      ...validApprovalPayload,
+      approvedByUid: 'staff_99',
+      approvedByEmail: 'staff@eirvan.com'
+    })
+  );
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductOrders', 'ord-doc-admin-ok')));
+  // Re-approving already paid order rejected (must transition from pending)
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1'), validApprovalPayload));
+
+  // Digital Product Downloads (/digitalProductDownloads): own-record read only, cross-customer/unauth denied, updates prohibited
+  const validDownloadUser1 = {
+    id: 'dl-user-1',
+    productId: 'prod-pub-1',
+    fileId: 'file-main-1',
+    orderId: 'ord-user-1',
+    customerUid: 'user_123',
+    isSample: false,
+    accessMode: 'paid-order',
+    downloadedAt: '2026-12-02T10:10:00Z'
+  };
+  const validDownloadUserOther = {
+    id: 'dl-user-other',
+    productId: 'prod-pub-1',
+    fileId: 'file-main-1',
+    orderId: 'ord-user-other',
+    customerUid: 'user_456',
+    isSample: false,
+    accessMode: 'paid-order',
+    downloadedAt: '2026-12-02T10:11:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'digitalProductDownloads', 'dl-user-1'), validDownloadUser1));
+  await assertSucceeds(setDoc(doc(adminDb, 'digitalProductDownloads', 'dl-user-other'), validDownloadUserOther));
+  await assertSucceeds(getDoc(doc(ordinaryDb, 'digitalProductDownloads', 'dl-user-1')));
+  await assertSucceeds(getDocs(query(collection(ordinaryDb, 'digitalProductDownloads'), where('customerUid', '==', 'user_123'))));
+  await assertFails(getDoc(doc(ordinaryOtherDb, 'digitalProductDownloads', 'dl-user-1')));
+  await assertFails(getDocs(collection(ordinaryOtherDb, 'digitalProductDownloads')));
+  await assertFails(getDocs(query(collection(ordinaryOtherDb, 'digitalProductDownloads'), where('customerUid', '==', 'user_123'))));
+  await assertFails(getDoc(doc(unauthDb, 'digitalProductDownloads', 'dl-user-1')));
+  await assertFails(getDocs(collection(unauthDb, 'digitalProductDownloads')));
+  await assertFails(getDoc(doc(unverifiedCustomerDb, 'digitalProductDownloads', 'dl-user-1')));
+  await assertFails(setDoc(doc(ordinaryDb, 'digitalProductDownloads', 'dl-cust-create'), { ...validDownloadUser1, id: 'dl-cust-create' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'digitalProductDownloads', 'dl-user-1'), { accessMode: 'free' }));
+  await assertFails(updateDoc(doc(adminDb, 'digitalProductDownloads', 'dl-user-1'), { accessMode: 'free' }));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'digitalProductDownloads', 'dl-user-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductDownloads', 'dl-user-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductDownloads', 'dl-user-other')));
+
+  // Cleanup Digital Products test fixtures
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductOrders', 'ord-user-pkr')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductOrders', 'ord-tampered-price')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductOrders', 'ord-tampered-currency')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductOrders', 'ord-cancelled')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductOrders', 'ord-orphan-prod')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProductPrivate', 'prod-pub-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProducts', 'prod-free-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProducts', 'prod-pkr-full-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProducts', 'prod-pub-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProducts', 'prod-draft-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'digitalProducts', 'prod-sched-1')));
+
+  // 10b. Affiliate Marketing System (Phase 2): platforms, products, offers, settings, clicks & article affiliateSections
+  const validPlatformActive = {
+    id: 'amazon',
+    name: 'Amazon',
+    slug: 'amazon',
+    domainPatterns: ['amazon.com', 'amzn.to'],
+    defaultButtonLabel: 'Check Price on Amazon',
+    accentColor: '#ff9900',
+    isActive: true,
+    displayOrder: 1,
+    createdAt: '2026-12-05T10:00:00Z',
+    updatedAt: '2026-12-05T10:00:00Z'
+  };
+  const validPlatformInactive = {
+    ...validPlatformActive,
+    id: 'legacy-plat',
+    name: 'Legacy Mall',
+    slug: 'legacy-mall',
+    isActive: false,
+    displayOrder: 20
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'affiliatePlatforms', 'amazon'), validPlatformActive));
+  await assertSucceeds(setDoc(doc(adminDb, 'affiliatePlatforms', 'legacy-plat'), validPlatformInactive));
+  await assertSucceeds(getDoc(doc(unauthDb, 'affiliatePlatforms', 'amazon')));
+  await assertSucceeds(getDocs(query(collection(unauthDb, 'affiliatePlatforms'), where('isActive', '==', true))));
+  await assertFails(getDoc(doc(unauthDb, 'affiliatePlatforms', 'legacy-plat')));
+  await assertFails(getDocs(collection(unauthDb, 'affiliatePlatforms')));
+  await assertFails(setDoc(doc(ordinaryDb, 'affiliatePlatforms', 'rogue'), { ...validPlatformActive, id: 'rogue', slug: 'rogue' }));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'affiliatePlatforms', 'amazon')));
+  await assertFails(setDoc(doc(adminDb, 'affiliatePlatforms', 'bad-color'), { ...validPlatformActive, id: 'bad-color', accentColor: 'red' }));
+
+  const validAffiliateProductPub = {
+    id: 'aff-prod-1',
+    title: 'Keychron Q1 Pro Mechanical Keyboard',
+    slug: 'keychron-q1-pro',
+    shortDescription: 'Wireless aluminum mechanical keyboard for deep-work desks.',
+    fullDescription: 'Full review and hardware notes for technical writers and analysts.',
+    mainImageUrl: 'https://cdn.example.com/keychron.jpg',
+    galleryImages: ['https://cdn.example.com/keychron-2.jpg'],
+    keyFeatures: ['QMK/VIA programmable', 'CNC aluminum chassis'],
+    specs: [{ label: 'Layout', value: '75%' }],
+    highlights: ['Hot-swappable'],
+    displayPrice: 199,
+    originalPrice: 219,
+    currency: 'USD',
+    rating: 4.8,
+    categories: ['Desk Gear'],
+    featured: true,
+    status: 'published',
+    showInStore: true,
+    preferredTemplate: 'comparison-offers',
+    assignedArticleIds: ['art-001'],
+    createdAt: '2026-12-05T10:00:00Z',
+    updatedAt: '2026-12-05T10:00:00Z'
+  };
+  const validAffiliateProductDraft = {
+    ...validAffiliateProductPub,
+    id: 'aff-prod-draft',
+    slug: 'unreleased-monitor',
+    title: 'Unreleased Studio Monitor',
+    status: 'draft'
+  };
+
+  // Admin can batch-create published product + offer atomically (uses existsAfter in rules)
+  const affBatch = writeBatch(adminDb);
+  affBatch.set(doc(adminDb, 'affiliateProducts', 'aff-prod-1'), validAffiliateProductPub);
+  affBatch.set(doc(adminDb, 'affiliateOffers', 'aff-off-1'), {
+    id: 'aff-off-1',
+    productId: 'aff-prod-1',
+    platformId: 'amazon',
+    platformName: 'Amazon',
+    affiliateUrl: 'https://www.amazon.com/dp/B0EXAMPLE?tag=eirvan-20',
+    currentPrice: 199,
+    originalPrice: 219,
+    currency: 'USD',
+    availabilityText: 'In Stock',
+    customButtonLabel: 'Check Price',
+    isActive: true,
+    displayOrder: 1,
+    createdAt: '2026-12-05T10:00:00Z',
+    updatedAt: '2026-12-05T10:00:00Z'
+  });
+  await assertSucceeds(affBatch.commit());
+
+  await assertSucceeds(setDoc(doc(adminDb, 'affiliateProducts', 'aff-prod-draft'), validAffiliateProductDraft));
+  await assertSucceeds(
+    setDoc(doc(adminDb, 'affiliateOffers', 'aff-off-inactive'), {
+      id: 'aff-off-inactive',
+      productId: 'aff-prod-1',
+      platformId: 'amazon',
+      affiliateUrl: 'https://www.amazon.com/dp/B0INACTIVE?tag=eirvan-20',
+      currency: 'USD',
+      isActive: false,
+      displayOrder: 2,
+      createdAt: '2026-12-05T10:00:00Z',
+      updatedAt: '2026-12-05T10:00:00Z'
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(adminDb, 'affiliateOffers', 'aff-off-draft-prod'), {
+      id: 'aff-off-draft-prod',
+      productId: 'aff-prod-draft',
+      platformId: 'amazon',
+      affiliateUrl: 'https://www.amazon.com/dp/B0DRAFTPROD?tag=eirvan-20',
+      currency: 'USD',
+      isActive: true,
+      displayOrder: 1,
+      createdAt: '2026-12-05T10:00:00Z',
+      updatedAt: '2026-12-05T10:00:00Z'
+    })
+  );
+
+  // Public & ordinary reads vs drafts/tampering
+  await assertSucceeds(getDoc(doc(unauthDb, 'affiliateProducts', 'aff-prod-1')));
+  await assertSucceeds(getDocs(query(collection(unauthDb, 'affiliateProducts'), where('status', '==', 'published'))));
+  await assertFails(getDoc(doc(unauthDb, 'affiliateProducts', 'aff-prod-draft')));
+  await assertFails(getDocs(collection(unauthDb, 'affiliateProducts')));
+  await assertFails(setDoc(doc(ordinaryDb, 'affiliateProducts', 'aff-prod-hack'), { ...validAffiliateProductPub, id: 'aff-prod-hack', slug: 'hack' }));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'affiliateProducts', 'aff-prod-1')));
+
+  // Offers: public gets active offer for published product only; rejects inactive offer, draft-product offer, & bad URLs
+  await assertSucceeds(getDoc(doc(unauthDb, 'affiliateOffers', 'aff-off-1')));
+  await assertSucceeds(getDocs(query(collection(unauthDb, 'affiliateOffers'), where('isActive', '==', true))));
+  await assertFails(getDoc(doc(unauthDb, 'affiliateOffers', 'aff-off-inactive')));
+  await assertFails(getDoc(doc(unauthDb, 'affiliateOffers', 'aff-off-draft-prod')));
+  await assertFails(setDoc(doc(ordinaryDb, 'affiliateOffers', 'aff-off-hack'), {
+    id: 'aff-off-hack',
+    productId: 'aff-prod-1',
+    platformId: 'amazon',
+    affiliateUrl: 'https://evil.example/hijack',
+    currency: 'USD',
+    isActive: true,
+    displayOrder: 9,
+    createdAt: '2026-12-05T10:00:00Z',
+    updatedAt: '2026-12-05T10:00:00Z'
+  }));
+  await assertFails(setDoc(doc(adminDb, 'affiliateOffers', 'aff-off-bad-url'), {
+    id: 'aff-off-bad-url',
+    productId: 'aff-prod-1',
+    platformId: 'amazon',
+    affiliateUrl: 'javascript:alert(1)',
+    currency: 'USD',
+    isActive: true,
+    displayOrder: 3,
+    createdAt: '2026-12-05T10:00:00Z',
+    updatedAt: '2026-12-05T10:00:00Z'
+  }));
+  await assertFails(setDoc(doc(adminDb, 'affiliateOffers', 'aff-off-orphan'), {
+    id: 'aff-off-orphan',
+    productId: 'aff-prod-missing',
+    platformId: 'amazon',
+    affiliateUrl: 'https://www.amazon.com/dp/B0ORPHAN',
+    currency: 'USD',
+    isActive: true,
+    displayOrder: 3,
+    createdAt: '2026-12-05T10:00:00Z',
+    updatedAt: '2026-12-05T10:00:00Z'
+  }));
+
+  // Global Affiliate Settings
+  const validAffSettings = {
+    id: 'global',
+    defaultBlogTemplate: 'comparison-offers',
+    defaultStoreTemplate: 'product-grid',
+    productsPerRow: 3,
+    defaultButtonText: 'Check Price',
+    showPrices: true,
+    showOriginalPrices: true,
+    showMarketplaceNames: true,
+    showMarketplaceLogos: true,
+    defaultRecommendationLabel: 'Recommended Gear',
+    affiliateDisclosureText: 'Eirvan may earn a commission from qualifying partner purchases.',
+    spacingPreset: 'comfortable',
+    mobileDisplayMode: 'stack',
+    updatedAt: '2026-12-05T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'affiliateSettings', 'global'), validAffSettings));
+  await assertSucceeds(getDoc(doc(unauthDb, 'affiliateSettings', 'global')));
+  await assertFails(getDocs(collection(unauthDb, 'affiliateSettings')));
+  await assertFails(setDoc(doc(ordinaryDb, 'affiliateSettings', 'global'), validAffSettings));
+  await assertFails(deleteDoc(doc(adminDb, 'affiliateSettings', 'global')));
+  await assertFails(setDoc(doc(adminDb, 'affiliateSettings', 'other-doc'), { ...validAffSettings, id: 'other-doc' }));
+
+  // Affiliate Clicks: public can log valid privacy-safe clicks on published product + active offer ONLY; admin-only read; zero updates/deletes
+  const validClick = {
+    id: 'clk_test_1',
+    productId: 'aff-prod-1',
+    platformId: 'amazon',
+    offerId: 'aff-off-1',
+    articleId: 'art-001',
+    placement: 'after-intro',
+    template: 'comparison-offers',
+    source: 'article',
+    createdAt: '2026-12-05T10:15:00Z'
+  };
+  await assertSucceeds(setDoc(doc(unauthDb, 'affiliateClicks', 'clk_test_1'), validClick));
+  await assertFails(getDoc(doc(unauthDb, 'affiliateClicks', 'clk_test_1')));
+  await assertFails(getDoc(doc(ordinaryDb, 'affiliateClicks', 'clk_test_1')));
+  await assertFails(getDocs(collection(ordinaryDb, 'affiliateClicks')));
+  await assertSucceeds(getDoc(doc(adminDb, 'affiliateClicks', 'clk_test_1')));
+  await assertSucceeds(getDocs(collection(adminDb, 'affiliateClicks')));
+  await assertFails(updateDoc(doc(adminDb, 'affiliateClicks', 'clk_test_1'), { source: 'store' }));
+  await assertFails(deleteDoc(doc(adminDb, 'affiliateClicks', 'clk_test_1')));
+  // Forged click rejections: draft product, inactive offer, mismatched platformId, or PII leakage
+  await assertFails(setDoc(doc(unauthDb, 'affiliateClicks', 'clk_bad_draft'), {
+    ...validClick,
+    id: 'clk_bad_draft',
+    productId: 'aff-prod-draft',
+    offerId: 'aff-off-draft-prod'
+  }));
+  await assertFails(setDoc(doc(unauthDb, 'affiliateClicks', 'clk_bad_inactive'), {
+    ...validClick,
+    id: 'clk_bad_inactive',
+    offerId: 'aff-off-inactive'
+  }));
+  await assertFails(setDoc(doc(unauthDb, 'affiliateClicks', 'clk_bad_plat'), {
+    ...validClick,
+    id: 'clk_bad_plat',
+    platformId: 'ebay'
+  }));
+  await assertFails(setDoc(doc(unauthDb, 'affiliateClicks', 'clk_bad_pii'), {
+    ...validClick,
+    id: 'clk_bad_pii',
+    ip: '1.2.3.4',
+    email: 'reader@example.com'
+  }));
+
+  // Attaching affiliateSections to an already-published & approved article preserves existing approval without invalidating signature
+  await assertSucceeds(setDoc(doc(adminDb, 'articles', 'art-aff-pub-1'), validPublishedPayload));
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articles', 'art-aff-pub-1'), {
+      affiliateSections: [
+        {
+          id: 'affsec-1',
+          title: 'Recommended Tools',
+          recommendationLabel: 'Editor Pick',
+          productIds: ['aff-prod-1'],
+          templateOverride: 'comparison-offers',
+          placement: 'after-intro',
+          isEnabled: true,
+          createdAt: '2026-12-05T10:20:00Z',
+          updatedAt: '2026-12-05T10:20:00Z'
+        }
+      ],
+      updatedAt: '2026-12-05T10:20:00Z'
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-aff-pub-1'), {
+      affiliateSections: [
+        {
+          id: 'affsec-bad',
+          productIds: ['aff-prod-1'],
+          templateOverride: 'invalid-layout',
+          placement: 'after-intro',
+          isEnabled: true,
+          createdAt: '2026-12-05T10:20:00Z',
+          updatedAt: '2026-12-05T10:20:00Z'
+        }
+      ]
+    })
+  );
+  // Multi-section affiliate placement update also preserves approval and stays within rule evaluation limits
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articles', 'art-aff-pub-1'), {
+      affiliateSections: [
+        {
+          id: 'affsec-1',
+          title: 'Primary Pick',
+          productIds: ['aff-prod-1'],
+          templateOverride: 'featured-spotlight',
+          placement: 'after-intro',
+          isEnabled: true,
+          createdAt: '2026-12-05T10:20:00Z',
+          updatedAt: '2026-12-05T10:25:00Z'
+        },
+        {
+          id: 'affsec-2',
+          title: 'Comparison Table',
+          productIds: ['aff-prod-1'],
+          templateOverride: 'comparison-table',
+          placement: 'bottom',
+          isEnabled: true,
+          createdAt: '2026-12-05T10:20:00Z',
+          updatedAt: '2026-12-05T10:25:00Z'
+        }
+      ],
+      updatedAt: '2026-12-05T10:25:00Z'
+    })
+  );
+
+  // Cleanup Affiliate fixtures
+  await assertSucceeds(deleteDoc(doc(adminDb, 'articles', 'art-aff-pub-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'affiliateOffers', 'aff-off-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'affiliateOffers', 'aff-off-inactive')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'affiliateOffers', 'aff-off-draft-prod')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'affiliateProducts', 'aff-prod-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'affiliateProducts', 'aff-prod-draft')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'affiliatePlatforms', 'amazon')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'affiliatePlatforms', 'legacy-plat')));
+
+  // 10c. Sponsorships & Paid Promotions System (Phase 3)
+  const validAdvertiser = {
+    id: 'adv-acme',
+    name: 'Acme Cloud Systems',
+    slug: 'acme-cloud',
+    logoUrl: 'https://cdn.example.com/acme-logo.png',
+    websiteUrl: 'https://acme.example.com',
+    contactName: 'Jane Sponsor',
+    contactEmail: 'jane@acme.example.com',
+    contactPhone: '+1-555-0100',
+    internalNotes: 'Private agency billing contact notes.',
+    isActive: true,
+    createdAt: '2026-12-06T10:00:00Z',
+    updatedAt: '2026-12-06T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'advertisers', 'adv-acme'), validAdvertiser));
+  await assertSucceeds(getDoc(doc(adminDb, 'advertisers', 'adv-acme')));
+  await assertFails(getDoc(doc(unauthDb, 'advertisers', 'adv-acme')));
+  await assertFails(getDocs(collection(unauthDb, 'advertisers')));
+  await assertFails(getDoc(doc(ordinaryDb, 'advertisers', 'adv-acme')));
+  await assertFails(getDocs(collection(ordinaryDb, 'advertisers')));
+  await assertFails(setDoc(doc(ordinaryDb, 'advertisers', 'adv-hack'), { ...validAdvertiser, id: 'adv-hack', slug: 'adv-hack' }));
+  await assertFails(setDoc(doc(adminDb, 'advertisers', 'adv-bad-url'), { ...validAdvertiser, id: 'adv-bad-url', slug: 'adv-bad-url', websiteUrl: 'javascript:alert(1)' }));
+
+  const validCampaignActive = {
+    id: 'camp-active-1',
+    title: 'Q4 Cloud Launch Campaign',
+    advertiserId: 'adv-acme',
+    advertiserName: 'Acme Cloud Systems',
+    brandLogoUrl: 'https://cdn.example.com/acme-logo.png',
+    brandWebsiteUrl: 'https://acme.example.com',
+    objective: 'Enterprise product launch',
+    targetUrl: 'https://acme.example.com/launch?utm_source=eirvan',
+    disclosureLabel: 'Sponsored Partner',
+    cardStyleOverride: 'promotional-card',
+    status: 'active',
+    startDate: '2026-01-01T00:00:00Z',
+    endDate: '2027-12-31T23:59:59Z',
+    associatedArticleIds: ['art-sp-pub-1'],
+    associatedProductIds: ['sp-prod-1'],
+    placementSlots: ['homepage-featured', 'article-after-intro', 'store-featured'],
+    createdAt: '2026-12-06T10:00:00Z',
+    updatedAt: '2026-12-06T10:00:00Z'
+  };
+  const validCampaignDraft = {
+    ...validCampaignActive,
+    id: 'camp-draft-1',
+    title: 'Unreleased Draft Campaign',
+    status: 'draft'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'sponsorshipCampaigns', 'camp-active-1'), validCampaignActive));
+  await assertSucceeds(setDoc(doc(adminDb, 'sponsorshipCampaigns', 'camp-draft-1'), validCampaignDraft));
+  await assertSucceeds(getDoc(doc(unauthDb, 'sponsorshipCampaigns', 'camp-active-1')));
+  await assertSucceeds(getDocs(query(collection(unauthDb, 'sponsorshipCampaigns'), where('status', '==', 'active'))));
+  await assertFails(getDoc(doc(unauthDb, 'sponsorshipCampaigns', 'camp-draft-1')));
+  await assertFails(getDocs(collection(unauthDb, 'sponsorshipCampaigns')));
+  await assertFails(setDoc(doc(ordinaryDb, 'sponsorshipCampaigns', 'camp-hack'), { ...validCampaignActive, id: 'camp-hack' }));
+  await assertFails(setDoc(doc(adminDb, 'sponsorshipCampaigns', 'camp-bad-url'), { ...validCampaignActive, id: 'camp-bad-url', targetUrl: 'ftp://acme.example.com/bad' }));
+
+  // Private campaign notes remain strictly admin-only
+  await assertSucceeds(setDoc(doc(adminDb, 'sponsorshipCampaignPrivate', 'camp-active-1'), {
+    campaignId: 'camp-active-1',
+    internalNotes: 'Net 30 wire invoice approved by CFO.',
+    updatedAt: '2026-12-06T10:00:00Z'
+  }));
+  await assertSucceeds(getDoc(doc(adminDb, 'sponsorshipCampaignPrivate', 'camp-active-1')));
+  await assertFails(getDoc(doc(unauthDb, 'sponsorshipCampaignPrivate', 'camp-active-1')));
+  await assertFails(getDocs(collection(ordinaryDb, 'sponsorshipCampaignPrivate')));
+  await assertFails(setDoc(doc(ordinaryDb, 'sponsorshipCampaignPrivate', 'camp-active-1'), {
+    campaignId: 'camp-active-1',
+    internalNotes: 'Hijacked',
+    updatedAt: '2026-12-06T10:00:00Z'
+  }));
+
+  // Sponsored Products: published readable publicly; draft/paused denied; writes admin-only
+  const validSponsoredProductPub = {
+    id: 'sp-prod-1',
+    campaignId: 'camp-active-1',
+    advertiserId: 'adv-acme',
+    advertiserName: 'Acme Cloud Systems',
+    brandLogoUrl: 'https://cdn.example.com/acme-logo.png',
+    title: 'Acme GPU Cluster',
+    slug: 'acme-gpu-cluster',
+    shortDescription: 'Dedicated inference clusters with transparent billing.',
+    imageUrl: 'https://cdn.example.com/acme-gpu.webp',
+    targetUrl: 'https://acme.example.com/gpu',
+    ctaText: 'Explore Partner',
+    disclosureLabel: 'Sponsored Product',
+    category: 'Infrastructure',
+    placementSlots: ['store-featured'],
+    status: 'published',
+    isFeatured: true,
+    displayOrder: 1,
+    startDate: '2026-01-01T00:00:00Z',
+    endDate: '2027-12-31T23:59:59Z',
+    createdAt: '2026-12-06T10:00:00Z',
+    updatedAt: '2026-12-06T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'sponsoredProducts', 'sp-prod-1'), validSponsoredProductPub));
+  await assertSucceeds(setDoc(doc(adminDb, 'sponsoredProducts', 'sp-prod-draft'), {
+    ...validSponsoredProductPub,
+    id: 'sp-prod-draft',
+    slug: 'sp-prod-draft',
+    status: 'draft'
+  }));
+  await assertSucceeds(getDoc(doc(unauthDb, 'sponsoredProducts', 'sp-prod-1')));
+  await assertSucceeds(getDocs(query(collection(unauthDb, 'sponsoredProducts'), where('status', '==', 'published'))));
+  await assertFails(getDoc(doc(unauthDb, 'sponsoredProducts', 'sp-prod-draft')));
+  await assertFails(getDocs(collection(unauthDb, 'sponsoredProducts')));
+  await assertFails(setDoc(doc(ordinaryDb, 'sponsoredProducts', 'sp-prod-hack'), { ...validSponsoredProductPub, id: 'sp-prod-hack', slug: 'sp-prod-hack' }));
+
+  // Sponsored Placements: active readable publicly; paused/draft denied
+  const validSponsoredPlacement = {
+    id: 'plc-home-1',
+    title: 'Homepage Hero Partner Card',
+    campaignId: 'camp-active-1',
+    advertiserId: 'adv-acme',
+    advertiserName: 'Acme Cloud Systems',
+    brandLogoUrl: 'https://cdn.example.com/acme-logo.png',
+    sponsoredProductId: 'sp-prod-1',
+    slot: 'homepage-featured',
+    headline: 'Scale AI inference with Acme Cloud',
+    summary: 'Transparent bare-metal GPU nodes for research teams.',
+    ctaText: 'Learn More',
+    targetUrl: 'https://acme.example.com/gpu',
+    cardStyleOverride: 'promotional-card',
+    disclosureLabelOverride: 'Sponsored',
+    priority: 90,
+    displayOrder: 1,
+    startDate: '2026-01-01T00:00:00Z',
+    endDate: '2027-12-31T23:59:59Z',
+    status: 'active',
+    createdAt: '2026-12-06T10:00:00Z',
+    updatedAt: '2026-12-06T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'sponsoredPlacements', 'plc-home-1'), validSponsoredPlacement));
+  await assertSucceeds(setDoc(doc(adminDb, 'sponsoredPlacements', 'plc-paused-1'), {
+    ...validSponsoredPlacement,
+    id: 'plc-paused-1',
+    status: 'paused'
+  }));
+  await assertSucceeds(getDoc(doc(unauthDb, 'sponsoredPlacements', 'plc-home-1')));
+  await assertSucceeds(getDocs(query(collection(unauthDb, 'sponsoredPlacements'), where('status', '==', 'active'))));
+  await assertFails(getDoc(doc(unauthDb, 'sponsoredPlacements', 'plc-paused-1')));
+  await assertFails(getDocs(collection(unauthDb, 'sponsoredPlacements')));
+  await assertFails(setDoc(doc(ordinaryDb, 'sponsoredPlacements', 'plc-hack'), { ...validSponsoredPlacement, id: 'plc-hack' }));
+
+  // Global Sponsorship Settings
+  const validSpSettings = {
+    id: 'global',
+    defaultDisclosureText: 'Sponsored & partner placements are clearly separated from independent EIRVAN journalism.',
+    defaultSponsoredLabel: 'Sponsored',
+    defaultCardStyle: 'promotional-card',
+    defaultArticleBadge: 'Sponsored Article',
+    defaultStorePromoHeadline: 'Featured Brand Partners',
+    enableSponsoredArticles: true,
+    enableSponsoredProducts: true,
+    enableHomepagePlacements: true,
+    enableArticlePlacements: true,
+    enableStorePlacements: true,
+    hideExpiredAutomatically: true,
+    mobileDisplayMode: 'stack',
+    updatedAt: '2026-12-06T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'sponsorshipSettings', 'global'), validSpSettings));
+  await assertSucceeds(getDoc(doc(unauthDb, 'sponsorshipSettings', 'global')));
+  await assertFails(getDocs(collection(unauthDb, 'sponsorshipSettings')));
+  await assertFails(setDoc(doc(ordinaryDb, 'sponsorshipSettings', 'global'), validSpSettings));
+  await assertFails(setDoc(doc(adminDb, 'sponsorshipSettings', 'other-doc'), { ...validSpSettings, id: 'other-doc' }));
+  await assertFails(deleteDoc(doc(adminDb, 'sponsorshipSettings', 'global')));
+
+  // Commercial Sponsorship Deals: strictly Admin-only (financial terms private)
+  const validDeal = {
+    id: 'deal-acme-q4',
+    advertiserId: 'adv-acme',
+    advertiserName: 'Acme Cloud Systems',
+    campaignId: 'camp-active-1',
+    campaignTitle: 'Q4 Cloud Launch Campaign',
+    dealType: 'package',
+    agreedAmount: 4500,
+    currency: 'USD',
+    startDate: '2026-12-01',
+    endDate: '2027-01-31',
+    paymentStatus: 'invoiced',
+    internalNotes: '50% upfront wire, 50% on campaign close.',
+    createdAt: '2026-12-06T10:00:00Z',
+    updatedAt: '2026-12-06T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'sponsorshipDeals', 'deal-acme-q4'), validDeal));
+  await assertSucceeds(getDoc(doc(adminDb, 'sponsorshipDeals', 'deal-acme-q4')));
+  await assertFails(getDoc(doc(unauthDb, 'sponsorshipDeals', 'deal-acme-q4')));
+  await assertFails(getDocs(collection(ordinaryDb, 'sponsorshipDeals')));
+  await assertFails(setDoc(doc(ordinaryDb, 'sponsorshipDeals', 'deal-hack'), { ...validDeal, id: 'deal-hack' }));
+  await assertFails(setDoc(doc(adminDb, 'sponsorshipDeals', 'deal-neg'), { ...validDeal, id: 'deal-neg', agreedAmount: -100 }));
+
+  // Sponsorship Inquiries: public create (status == 'new' only, no internalNotes); admin-only read/triage
+  const validInquiry = {
+    id: 'inq-test-1',
+    companyName: 'Nordic Telemetry Labs',
+    contactName: 'Soren Lindqvist',
+    contactEmail: 'soren@nordic.example.com',
+    websiteUrl: 'https://nordic.example.com',
+    campaignType: 'Sponsored Article & Homepage Package',
+    budgetRange: '$2,500 - $5,000',
+    goals: 'Launch Q1 enterprise developer brief.',
+    message: 'We would like to book a January sponsored article and store partner spotlight.',
+    status: 'new',
+    createdAt: '2026-12-06T10:30:00Z',
+    updatedAt: '2026-12-06T10:30:00Z'
+  };
+  await assertSucceeds(setDoc(doc(unauthDb, 'sponsorshipInquiries', 'inq-test-1'), validInquiry));
+  await assertFails(getDoc(doc(unauthDb, 'sponsorshipInquiries', 'inq-test-1')));
+  await assertFails(getDocs(collection(ordinaryDb, 'sponsorshipInquiries')));
+  await assertFails(setDoc(doc(unauthDb, 'sponsorshipInquiries', 'inq-spoof-status'), {
+    ...validInquiry,
+    id: 'inq-spoof-status',
+    status: 'qualified'
+  }));
+  await assertFails(setDoc(doc(unauthDb, 'sponsorshipInquiries', 'inq-spoof-notes'), {
+    ...validInquiry,
+    id: 'inq-spoof-notes',
+    internalNotes: 'Injected admin memo'
+  }));
+  await assertSucceeds(getDoc(doc(adminDb, 'sponsorshipInquiries', 'inq-test-1')));
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'sponsorshipInquiries', 'inq-test-1'), {
+      status: 'qualified',
+      internalNotes: 'Followed up with media kit.',
+      updatedAt: '2026-12-06T11:00:00Z'
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'sponsorshipInquiries', 'inq-test-1'), {
+      companyName: 'Tampered Corp',
+      updatedAt: '2026-12-06T11:05:00Z'
+    })
+  );
+
+  // Sponsorship Events: public zero-PII event logging ONLY for active campaigns; admin-only read; immutable
+  const validSponsorEvent = {
+    id: 'spev_test_1',
+    eventType: 'impression',
+    campaignId: 'camp-active-1',
+    advertiserId: 'adv-acme',
+    placementId: 'plc-home-1',
+    placementSlot: 'homepage-featured',
+    source: 'homepage',
+    createdAt: '2026-12-06T10:45:00Z'
+  };
+  await assertSucceeds(setDoc(doc(unauthDb, 'sponsorshipEvents', 'spev_test_1'), validSponsorEvent));
+  await assertFails(getDoc(doc(unauthDb, 'sponsorshipEvents', 'spev_test_1')));
+  await assertFails(getDocs(collection(ordinaryDb, 'sponsorshipEvents')));
+  await assertSucceeds(getDoc(doc(adminDb, 'sponsorshipEvents', 'spev_test_1')));
+  await assertFails(updateDoc(doc(adminDb, 'sponsorshipEvents', 'spev_test_1'), { source: 'store' }));
+  await assertFails(deleteDoc(doc(adminDb, 'sponsorshipEvents', 'spev_test_1')));
+  await assertFails(setDoc(doc(unauthDb, 'sponsorshipEvents', 'spev_bad_draft'), {
+    ...validSponsorEvent,
+    id: 'spev_bad_draft',
+    campaignId: 'camp-draft-1'
+  }));
+  await assertFails(setDoc(doc(unauthDb, 'sponsorshipEvents', 'spev_bad_pii'), {
+    ...validSponsorEvent,
+    id: 'spev_bad_pii',
+    ip: '198.51.100.2',
+    email: 'visitor@example.com'
+  }));
+
+  // Attaching Article.sponsorship to an already-published & approved article preserves existing approval
+  await assertSucceeds(setDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), validPublishedPayload));
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      sponsorship: {
+        enabled: true,
+        campaignId: 'camp-active-1',
+        advertiserId: 'adv-acme',
+        advertiserName: 'Acme Cloud Systems',
+        brandLogoUrl: 'https://cdn.example.com/acme-logo.png',
+        brandWebsiteUrl: 'https://acme.example.com',
+        disclosureLabel: 'Sponsored Article',
+        campaignName: 'Q4 Cloud Launch Campaign',
+        startDate: '2026-01-01T00:00:00Z',
+        endDate: '2027-12-31T23:59:59Z',
+        updatedAt: '2026-12-06T11:00:00Z'
+      },
+      updatedAt: '2026-12-06T11:00:00Z'
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      sponsorship: {
+        enabled: true,
+        campaignId: 'camp-active-1',
+        advertiserId: 'adv-acme',
+        advertiserName: 'Acme Cloud Systems',
+        brandWebsiteUrl: 'javascript:alert(1)',
+        disclosureLabel: 'Sponsored Article',
+        updatedAt: '2026-12-06T11:05:00Z'
+      }
+    })
+  );
+  // Combined update with tools + affiliateSections + sponsorship on an approved article succeeds cleanly
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      tools: [
+        {
+          id: 'tool-calc-1',
+          title: 'ROI Calculator',
+          description: 'Interactive benchmark calculator',
+          html: '<div>Calc</div>',
+          css: '.calc{}',
+          js: 'console.log(1);',
+          position: 'after-intro',
+          isEnabled: true,
+          createdAt: '2026-12-06T11:10:00Z',
+          updatedAt: '2026-12-06T11:10:00Z'
+        }
+      ],
+      affiliateSections: [
+        {
+          id: 'affsec-comb-1',
+          productIds: ['aff-prod-1'],
+          templateOverride: 'comparison-offers',
+          placement: 'middle',
+          isEnabled: true,
+          createdAt: '2026-12-06T11:10:00Z',
+          updatedAt: '2026-12-06T11:10:00Z'
+        }
+      ],
+      sponsorship: {
+        enabled: true,
+        campaignId: 'camp-active-1',
+        advertiserId: 'adv-acme',
+        advertiserName: 'Acme Cloud Systems',
+        brandWebsiteUrl: 'https://acme.example.com',
+        disclosureLabel: 'Sponsored Article',
+        updatedAt: '2026-12-06T11:10:00Z'
+      },
+      reviewedAt: '2026-12-06T11:10:00Z',
+      reviewedRevisionHash: 'e'.repeat(64),
+      approval: {
+        ...adminApprovalProof,
+        reviewedAt: '2026-12-06T11:10:00Z',
+        reviewedRevisionHash: 'e'.repeat(64)
+      },
+      updatedAt: '2026-12-06T11:10:00Z'
+    })
+  );
+
+  // Array bounds + complete index coverage (0..4 validated; entries at index >= 5 or malformed entries rejected)
+  const makeToolItem = (idx: number) => ({
+    id: `tool-item-${idx}`,
+    title: `Tool ${idx}`,
+    description: `Benchmark tool ${idx}`,
+    html: '<div>Tool</div>',
+    css: '.tool{}',
+    js: 'console.log(1);',
+    position: 'after-intro',
+    isEnabled: true,
+    createdAt: '2026-12-06T11:12:00Z',
+    updatedAt: '2026-12-06T11:12:00Z'
+  });
+  const makeAffSectionItem = (idx: number) => ({
+    id: `affsec-item-${idx}`,
+    productIds: ['aff-prod-1'],
+    templateOverride: 'comparison-offers',
+    placement: 'middle',
+    isEnabled: true,
+    createdAt: '2026-12-06T11:12:00Z',
+    updatedAt: '2026-12-06T11:12:00Z'
+  });
+
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      tools: [0, 1].map(makeToolItem),
+      reviewedAt: '2026-12-06T11:12:00Z',
+      reviewedRevisionHash: 'f'.repeat(64),
+      approval: {
+        ...adminApprovalProof,
+        reviewedAt: '2026-12-06T11:12:00Z',
+        reviewedRevisionHash: 'f'.repeat(64)
+      },
+      updatedAt: '2026-12-06T11:12:00Z'
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      tools: [makeToolItem(0), { ...makeToolItem(1), position: 'invalid-slot' }],
+      reviewedAt: '2026-12-06T11:13:00Z',
+      reviewedRevisionHash: '1'.repeat(64),
+      approval: {
+        ...adminApprovalProof,
+        reviewedAt: '2026-12-06T11:13:00Z',
+        reviewedRevisionHash: '1'.repeat(64)
+      }
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      tools: [0, 1, 2].map(makeToolItem),
+      reviewedAt: '2026-12-06T11:13:30Z',
+      reviewedRevisionHash: '1'.repeat(63) + 'a',
+      approval: {
+        ...adminApprovalProof,
+        reviewedAt: '2026-12-06T11:13:30Z',
+        reviewedRevisionHash: '1'.repeat(63) + 'a'
+      }
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      tools: [0, 1, 2, 3, 4].map(makeToolItem).concat([
+        { ...makeToolItem(5), id: 'bad/tool/id', position: 'invalid-slot' }
+      ]),
+      reviewedAt: '2026-12-06T11:14:00Z',
+      reviewedRevisionHash: '2'.repeat(64),
+      approval: {
+        ...adminApprovalProof,
+        reviewedAt: '2026-12-06T11:14:00Z',
+        reviewedRevisionHash: '2'.repeat(64)
+      }
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      affiliateSections: [0, 1].map(makeAffSectionItem),
+      updatedAt: '2026-12-06T11:15:00Z'
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      affiliateSections: [makeAffSectionItem(0), { ...makeAffSectionItem(1), templateOverride: 'malformed-template' }]
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      affiliateSections: [0, 1, 2].map(makeAffSectionItem)
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      affiliateSections: [0, 1, 2, 3, 4].map(makeAffSectionItem).concat([
+        { ...makeAffSectionItem(5), id: 'bad/sec/id', templateOverride: 'malformed-template' }
+      ])
+    })
+  );
+  // Combined update with valid tool + affiliateSection + sponsorship + approval remains well below 1,000 expressions
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      tools: [makeToolItem(0)],
+      affiliateSections: [makeAffSectionItem(0)],
+      sponsorship: {
+        enabled: true,
+        campaignId: 'camp-active-1',
+        advertiserId: 'adv-acme',
+        advertiserName: 'Acme Cloud Systems',
+        brandWebsiteUrl: 'https://acme.example.com',
+        disclosureLabel: 'Sponsored Article',
+        updatedAt: '2026-12-06T11:16:00Z'
+      },
+      reviewedAt: '2026-12-06T11:16:00Z',
+      reviewedRevisionHash: '3'.repeat(64),
+      approval: {
+        ...adminApprovalProof,
+        reviewedAt: '2026-12-06T11:16:00Z',
+        reviewedRevisionHash: '3'.repeat(64)
+      },
+      updatedAt: '2026-12-06T11:16:00Z'
+    })
+  );
+
+  // Cleanup Sponsorship fixtures
+  await assertSucceeds(deleteDoc(doc(adminDb, 'articles', 'art-sp-pub-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'sponsorshipInquiries', 'inq-test-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'sponsorshipDeals', 'deal-acme-q4')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'sponsoredPlacements', 'plc-home-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'sponsoredPlacements', 'plc-paused-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'sponsoredProducts', 'sp-prod-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'sponsoredProducts', 'sp-prod-draft')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'sponsorshipCampaignPrivate', 'camp-active-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'sponsorshipCampaigns', 'camp-active-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'sponsorshipCampaigns', 'camp-draft-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'advertisers', 'adv-acme')));
+
+  // 10b. Display Advertising System (Phase 4)
+  const validActiveAdSenseNetwork = {
+    id: 'adsense-primary',
+    name: 'Google AdSense',
+    provider: 'adsense',
+    status: 'active',
+    publisherId: 'ca-pub-1234567890123456',
+    scriptUrl: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',
+    autoAdsEnabled: false,
+    supportsNonPersonalizedAds: true,
+    description: 'Primary AdSense adapter',
+    createdAt: '2026-12-10T05:00:00Z',
+    updatedAt: '2026-12-10T05:00:00Z'
+  };
+  const validDraftNetwork = {
+    id: 'adsense-draft',
+    name: 'Draft Ad Network',
+    provider: 'adsense',
+    status: 'draft',
+    publisherId: '',
+    scriptUrl: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',
+    autoAdsEnabled: false,
+    supportsNonPersonalizedAds: true,
+    createdAt: '2026-12-10T05:00:00Z',
+    updatedAt: '2026-12-10T05:00:00Z'
+  };
+
+  await assertSucceeds(setDoc(doc(adminDb, 'advertisingNetworks', 'adsense-primary'), validActiveAdSenseNetwork));
+  await assertSucceeds(setDoc(doc(adminDb, 'advertisingNetworks', 'adsense-draft'), validDraftNetwork));
+  // Active networks readable publicly; draft networks Admin-only
+  await assertSucceeds(getDoc(doc(unauthDb, 'advertisingNetworks', 'adsense-primary')));
+  await assertSucceeds(getDocs(query(collection(unauthDb, 'advertisingNetworks'), where('status', '==', 'active'))));
+  await assertFails(getDoc(doc(unauthDb, 'advertisingNetworks', 'adsense-draft')));
+  await assertFails(getDocs(collection(unauthDb, 'advertisingNetworks')));
+  // Non-admin writes denied (unauth & ordinary users: create, update, delete)
+  await assertFails(setDoc(doc(unauthDb, 'advertisingNetworks', 'evil-unauth-net'), validActiveAdSenseNetwork));
+  await assertFails(setDoc(doc(ordinaryDb, 'advertisingNetworks', 'evil-net'), validActiveAdSenseNetwork));
+  await assertFails(updateDoc(doc(unauthDb, 'advertisingNetworks', 'adsense-primary'), { publisherId: 'ca-pub-9999999999999999' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'advertisingNetworks', 'adsense-primary'), { status: 'paused' }));
+  await assertFails(deleteDoc(doc(unauthDb, 'advertisingNetworks', 'adsense-primary')));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'advertisingNetworks', 'adsense-primary')));
+  // Admin valid update succeeds, while private credential injection or immutable field tampering fails
+  await assertSucceeds(updateDoc(doc(adminDb, 'advertisingNetworks', 'adsense-primary'), {
+    description: 'Updated AdSense description',
+    updatedAt: '2026-12-10T05:01:00Z'
+  }));
+  await assertFails(updateDoc(doc(adminDb, 'advertisingNetworks', 'adsense-primary'), {
+    accountEmail: 'leak@eirvan.com',
+    adsTxtEntry: 'leaked'
+  }));
+  // Unallowlisted / spoofed script host or missing ca-pub format on active AdSense network rejected
+  await assertFails(setDoc(doc(adminDb, 'advertisingNetworks', 'bad-script-net'), {
+    ...validActiveAdSenseNetwork,
+    id: 'bad-script-net',
+    scriptUrl: 'https://evil.example.com/ads.js'
+  }));
+  await assertFails(setDoc(doc(adminDb, 'advertisingNetworks', 'bad-pub-net'), {
+    ...validActiveAdSenseNetwork,
+    id: 'bad-pub-net',
+    publisherId: 'not-a-ca-pub'
+  }));
+  // Compatible network with allowlisted CDN script succeeds; non-active ('configured'/'paused') stays Admin-only
+  await assertSucceeds(setDoc(doc(adminDb, 'advertisingNetworks', 'carbon-compat'), {
+    id: 'carbon-compat',
+    name: 'Carbon Compatible',
+    provider: 'compatible',
+    status: 'configured',
+    publisherId: 'eirvan_zone_1',
+    scriptUrl: 'https://cdn.carbonads.com/carbon.js',
+    autoAdsEnabled: false,
+    supportsNonPersonalizedAds: true,
+    createdAt: '2026-12-10T05:00:00Z',
+    updatedAt: '2026-12-10T05:00:00Z'
+  }));
+  await assertFails(getDoc(doc(unauthDb, 'advertisingNetworks', 'carbon-compat')));
+  await assertFails(getDoc(doc(ordinaryDb, 'advertisingNetworks', 'carbon-compat')));
+
+  // Private network config strictly Admin-only (read, list, and write denied publicly; reportingApiStatus locked)
+  const validPrivateNetwork = {
+    networkId: 'adsense-primary',
+    accountEmail: 'ops-adsense@eirvan.com',
+    reportingApiStatus: 'not_connected',
+    adsTxtEntry: 'google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0',
+    internalNotes: 'Primary AdSense publisher account',
+    updatedAt: '2026-12-10T05:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'advertisingNetworkPrivate', 'adsense-primary'), validPrivateNetwork));
+  await assertFails(getDoc(doc(unauthDb, 'advertisingNetworkPrivate', 'adsense-primary')));
+  await assertFails(getDoc(doc(ordinaryDb, 'advertisingNetworkPrivate', 'adsense-primary')));
+  await assertFails(getDocs(collection(unauthDb, 'advertisingNetworkPrivate')));
+  await assertFails(getDocs(collection(ordinaryDb, 'advertisingNetworkPrivate')));
+  await assertFails(setDoc(doc(unauthDb, 'advertisingNetworkPrivate', 'rogue-priv'), validPrivateNetwork));
+  await assertFails(updateDoc(doc(ordinaryDb, 'advertisingNetworkPrivate', 'adsense-primary'), { internalNotes: 'Tampered' }));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'advertisingNetworkPrivate', 'adsense-primary')));
+  await assertFails(setDoc(doc(adminDb, 'advertisingNetworkPrivate', 'adsense-bad-api'), {
+    ...validPrivateNetwork,
+    networkId: 'adsense-bad-api',
+    reportingApiStatus: 'connected'
+  }));
+
+  // Display Ad Placements: enabled placements public read, disabled Admin-only, strict schema
+  const validEnabledPlacement = {
+    id: 'plc_article_in_content_1',
+    name: 'In-Article Native Unit',
+    placementType: 'article-in-content',
+    networkId: 'adsense-primary',
+    adUnitCode: '1234567890',
+    adFormat: 'fluid',
+    responsiveSize: 'rectangle',
+    minHeightPx: 250,
+    deviceVisibility: { desktop: true, tablet: true, mobile: true },
+    enabled: true,
+    displayOrder: 10,
+    allowedCategories: ['Nutrition'],
+    excludedArticleIds: ['art-draft'],
+    excludedPageTypes: ['product', 'admin'],
+    maxPerPage: 1,
+    createdAt: '2026-12-10T05:00:00Z',
+    updatedAt: '2026-12-10T05:00:00Z'
+  };
+  const validDisabledPlacement = {
+    ...validEnabledPlacement,
+    id: 'plc_sidebar_disabled',
+    name: 'Disabled Sidebar Unit',
+    placementType: 'sidebar',
+    adUnitCode: '',
+    enabled: false
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'advertisingPlacements', 'plc_article_in_content_1'), validEnabledPlacement));
+  await assertSucceeds(setDoc(doc(adminDb, 'advertisingPlacements', 'plc_sidebar_disabled'), validDisabledPlacement));
+  await assertSucceeds(getDoc(doc(unauthDb, 'advertisingPlacements', 'plc_article_in_content_1')));
+  await assertSucceeds(getDocs(query(collection(unauthDb, 'advertisingPlacements'), where('enabled', '==', true))));
+  await assertFails(getDoc(doc(unauthDb, 'advertisingPlacements', 'plc_sidebar_disabled')));
+  await assertFails(getDocs(collection(unauthDb, 'advertisingPlacements')));
+  await assertFails(setDoc(doc(unauthDb, 'advertisingPlacements', 'plc_unauth_rogue'), validEnabledPlacement));
+  await assertFails(setDoc(doc(ordinaryDb, 'advertisingPlacements', 'plc_rogue'), validEnabledPlacement));
+  await assertFails(updateDoc(doc(unauthDb, 'advertisingPlacements', 'plc_article_in_content_1'), { adUnitCode: '9999999999' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'advertisingPlacements', 'plc_article_in_content_1'), { enabled: false }));
+  await assertFails(deleteDoc(doc(unauthDb, 'advertisingPlacements', 'plc_article_in_content_1')));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'advertisingPlacements', 'plc_article_in_content_1')));
+  await assertSucceeds(updateDoc(doc(adminDb, 'advertisingPlacements', 'plc_article_in_content_1'), {
+    displayOrder: 15,
+    updatedAt: '2026-12-10T05:02:00Z'
+  }));
+  // Enabled placement without valid adUnitCode, invalid minHeightPx, invalid placementType, or invalid maxPerPage fails
+  await assertFails(setDoc(doc(adminDb, 'advertisingPlacements', 'plc_bad_unit'), {
+    ...validEnabledPlacement,
+    id: 'plc_bad_unit',
+    adUnitCode: ''
+  }));
+  await assertFails(setDoc(doc(adminDb, 'advertisingPlacements', 'plc_bad_height'), {
+    ...validEnabledPlacement,
+    id: 'plc_bad_height',
+    minHeightPx: 10
+  }));
+  await assertFails(setDoc(doc(adminDb, 'advertisingPlacements', 'plc_bad_type'), {
+    ...validEnabledPlacement,
+    id: 'plc_bad_type',
+    placementType: 'checkout-payment'
+  }));
+  await assertFails(setDoc(doc(adminDb, 'advertisingPlacements', 'plc_bad_max'), {
+    ...validEnabledPlacement,
+    id: 'plc_bad_max',
+    maxPerPage: 10
+  }));
+
+  // Global Display Advertising Settings
+  const validAdGlobalSettings = {
+    id: 'global',
+    enabled: true,
+    activeNetworkId: 'adsense-primary',
+    publisherId: 'ca-pub-1234567890123456',
+    defaultDesktopEnabled: true,
+    defaultTabletEnabled: true,
+    defaultMobileEnabled: true,
+    maxAdsPerArticle: 3,
+    minArticleWordCount: 350,
+    enableHomepageAds: true,
+    enableArticleAds: true,
+    enableCategoryAds: true,
+    enableSearchAds: true,
+    enableStoreAds: true,
+    enableSidebarAds: true,
+    enableFooterAds: true,
+    previewMode: false,
+    requireConsent: true,
+    allowNonPersonalizedFallback: true,
+    consentBannerTitle: 'Privacy & Advertising Preferences',
+    consentBannerText: 'Choose personalized or non-personalized advertising preferences.',
+    disclosureText: 'Advertisement',
+    updatedAt: '2026-12-10T05:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'advertisingSettings', 'global'), validAdGlobalSettings));
+  await assertSucceeds(getDoc(doc(unauthDb, 'advertisingSettings', 'global')));
+  await assertFails(getDocs(collection(unauthDb, 'advertisingSettings')));
+  await assertFails(setDoc(doc(unauthDb, 'advertisingSettings', 'global'), validAdGlobalSettings));
+  await assertFails(setDoc(doc(ordinaryDb, 'advertisingSettings', 'global'), validAdGlobalSettings));
+  await assertFails(updateDoc(doc(unauthDb, 'advertisingSettings', 'global'), { enabled: false }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'advertisingSettings', 'global'), { publisherId: 'ca-pub-9999999999999999' }));
+  await assertFails(deleteDoc(doc(unauthDb, 'advertisingSettings', 'global')));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'advertisingSettings', 'global')));
+  await assertFails(deleteDoc(doc(adminDb, 'advertisingSettings', 'global')));
+  await assertFails(setDoc(doc(adminDb, 'advertisingSettings', 'other'), { ...validAdGlobalSettings, id: 'other' }));
+  await assertFails(updateDoc(doc(adminDb, 'advertisingSettings', 'global'), { maxAdsPerArticle: 99 }));
+
+  // Zero-PII Display Advertising Telemetry Events (/advertisingEvents)
+  const validAdEvent = {
+    id: 'adev_test_1',
+    eventType: 'render_attempt',
+    placementId: 'plc_article_in_content_1',
+    placementType: 'article-in-content',
+    networkId: 'adsense-primary',
+    deviceCategory: 'desktop',
+    routeType: 'article',
+    articleId: 'art-001',
+    createdAt: '2026-12-10T05:05:00Z'
+  };
+  await assertSucceeds(setDoc(doc(unauthDb, 'advertisingEvents', 'adev_test_1'), validAdEvent));
+  await assertFails(getDoc(doc(unauthDb, 'advertisingEvents', 'adev_test_1')));
+  await assertFails(getDocs(collection(ordinaryDb, 'advertisingEvents')));
+  await assertSucceeds(getDoc(doc(adminDb, 'advertisingEvents', 'adev_test_1')));
+  await assertSucceeds(getDocs(collection(adminDb, 'advertisingEvents')));
+  await assertFails(updateDoc(doc(unauthDb, 'advertisingEvents', 'adev_test_1'), { routeType: 'home' }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'advertisingEvents', 'adev_test_1'), { routeType: 'home' }));
+  await assertFails(updateDoc(doc(adminDb, 'advertisingEvents', 'adev_test_1'), { routeType: 'home' }));
+  await assertFails(deleteDoc(doc(unauthDb, 'advertisingEvents', 'adev_test_1')));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'advertisingEvents', 'adev_test_1')));
+  await assertFails(deleteDoc(doc(adminDb, 'advertisingEvents', 'adev_test_1')));
+  // PII keys, fabricated revenue/impressions/clicks metrics, unofficial eventTypes, & non-active networks rejected
+  await assertFails(setDoc(doc(unauthDb, 'advertisingEvents', 'adev_bad_pii'), {
+    ...validAdEvent,
+    id: 'adev_bad_pii',
+    ip: '198.51.100.10',
+    email: 'reader@example.com'
+  }));
+  await assertFails(setDoc(doc(unauthDb, 'advertisingEvents', 'adev_bad_metrics'), {
+    ...validAdEvent,
+    id: 'adev_bad_metrics',
+    revenue: 42.5,
+    impressions: 5000,
+    clicks: 120,
+    rpm: 8.5
+  }));
+  await assertFails(setDoc(doc(unauthDb, 'advertisingEvents', 'adev_bad_type'), {
+    ...validAdEvent,
+    id: 'adev_bad_type',
+    eventType: 'impression'
+  }));
+  await assertFails(setDoc(doc(unauthDb, 'advertisingEvents', 'adev_bad_net'), {
+    ...validAdEvent,
+    id: 'adev_bad_net',
+    networkId: 'adsense-draft'
+  }));
+
+  // Non-substantive Article.advertising updates preserve editorial approval while rejecting invalid schemas & enforcing all 10 array indices
+  await assertSucceeds(setDoc(doc(adminDb, 'articles', 'art-adv-pub-1'), validPublishedPayload));
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articles', 'art-adv-pub-1'), {
+      advertising: {
+        excludeAll: false,
+        excludedPlacementIds: Array.from({ length: 10 }, (_, idx) => `plc_${idx}`)
+      },
+      updatedAt: '2026-12-10T05:10:00Z'
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-adv-pub-1'), {
+      advertising: {
+        excludeAll: false,
+        excludedPlacementIds: ['bad/id/value']
+      }
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-adv-pub-1'), {
+      advertising: {
+        excludeAll: false,
+        excludedPlacementIds: Array.from({ length: 9 }, (_, idx) => `plc_${idx}`).concat(['bad/id/at_9'])
+      }
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-adv-pub-1'), {
+      advertising: {
+        excludeAll: false,
+        excludedPlacementIds: Array.from({ length: 11 }, (_, idx) => `plc_${idx}`)
+      }
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-adv-pub-1'), {
+      advertising: {
+        excludeAll: false,
+        forceOverride: true
+      }
+    })
+  );
+  // Combined update with tools + affiliateSections + sponsorship + advertising (10 excludedPlacementIds) + approval passes cleanly
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articles', 'art-adv-pub-1'), {
+      tools: [makeToolItem(0)],
+      affiliateSections: [makeAffSectionItem(0)],
+      sponsorship: {
+        enabled: true,
+        campaignId: 'camp-active-1',
+        advertiserId: 'adv-acme',
+        advertiserName: 'Acme Cloud Systems',
+        brandWebsiteUrl: 'https://acme.example.com',
+        disclosureLabel: 'Sponsored Article',
+        updatedAt: '2026-12-10T05:12:00Z'
+      },
+      advertising: {
+        excludeAll: false,
+        excludedPlacementIds: Array.from({ length: 10 }, (_, idx) => `plc_c_${idx}`)
+      },
+      reviewedAt: '2026-12-10T05:12:00Z',
+      reviewedRevisionHash: '4'.repeat(64),
+      approval: {
+        ...adminApprovalProof,
+        reviewedAt: '2026-12-10T05:12:00Z',
+        reviewedRevisionHash: '4'.repeat(64)
+      },
+      updatedAt: '2026-12-10T05:12:00Z'
+    })
+  );
+  await assertSucceeds(deleteDoc(doc(adminDb, 'articles', 'art-adv-pub-1')));
+
+  // Cleanup Display Advertising fixtures
+  await assertSucceeds(deleteDoc(doc(adminDb, 'advertisingPlacements', 'plc_article_in_content_1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'advertisingPlacements', 'plc_sidebar_disabled')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'advertisingNetworkPrivate', 'adsense-primary')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'advertisingNetworks', 'adsense-primary')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'advertisingNetworks', 'adsense-draft')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'advertisingNetworks', 'carbon-compat')));
+
+  // 11. Email-based Admin Whitelist (/adminEmails): Super Admin manages; user can only verify own email doc
+  const invitedAdminDoc = {
+    email: 'invited-editor@eirvan.com',
+    role: 'editor',
+    name: 'Invited Editor',
+    addedByUid: 'admin_001',
+    addedByEmail: 'ashfaqtayyab318@gmail.com',
+    createdAt: '2026-12-03T09:00:00Z',
+    updatedAt: '2026-12-03T09:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'adminEmails', 'invited-editor@eirvan.com'), invitedAdminDoc));
+  await assertSucceeds(getDocs(collection(adminDb, 'adminEmails')));
+  await assertFails(setDoc(doc(docAdminDb, 'adminEmails', 'rogue@eirvan.com'), { ...invitedAdminDoc, email: 'rogue@eirvan.com' }));
+  await assertFails(getDocs(collection(docAdminDb, 'adminEmails')));
+  await assertFails(getDoc(doc(ordinaryDb, 'adminEmails', 'invited-editor@eirvan.com')));
+  const invitedAdminDb = testEnv.authenticatedContext('invited_uid_1', {
+    email: 'invited-editor@eirvan.com',
+    email_verified: true
+  }).firestore();
+  await assertSucceeds(getDoc(doc(invitedAdminDb, 'adminEmails', 'invited-editor@eirvan.com')));
+  await assertSucceeds(getDoc(doc(invitedAdminDb, 'articles', 'art-draft')));
+  // Invited admin combined article create & update (tools + affiliateSections + sponsorship + advertising + approval) stays within 1,000-expression limit
+  const invitedCombinedPayload = {
+    ...validPublishedPayload,
+    id: 'art-invited-combined-1',
+    slug: 'art-invited-combined-1',
+    reviewer: {
+      uid: 'invited_uid_1',
+      email: 'invited-editor@eirvan.com',
+      name: 'Invited Editor'
+    },
+    reviewedAt: '2026-12-10T05:15:00Z',
+    reviewedRevisionHash: '5'.repeat(64),
+    approval: {
+      reviewerUid: 'invited_uid_1',
+      reviewerEmail: 'invited-editor@eirvan.com',
+      reviewerName: 'Invited Editor',
+      role: 'editor',
+      reviewedAt: '2026-12-10T05:15:00Z',
+      reviewedRevisionHash: '5'.repeat(64)
+    },
+    tools: [makeToolItem(0)],
+    affiliateSections: [makeAffSectionItem(0)],
+    sponsorship: {
+      enabled: true,
+      campaignId: 'camp-active-1',
+      advertiserId: 'adv-acme',
+      advertiserName: 'Acme Cloud Systems',
+      brandWebsiteUrl: 'https://acme.example.com',
+      disclosureLabel: 'Sponsored Article',
+      updatedAt: '2026-12-10T05:15:00Z'
+    },
+    advertising: {
+      excludeAll: false,
+      excludedPlacementIds: Array.from({ length: 10 }, (_, idx) => `plc_inv_${idx}`)
+    },
+    updatedAt: '2026-12-10T05:15:00Z'
+  };
+  await assertSucceeds(setDoc(doc(invitedAdminDb, 'articles', 'art-invited-combined-1'), invitedCombinedPayload));
+  await assertSucceeds(
+    updateDoc(doc(invitedAdminDb, 'articles', 'art-invited-combined-1'), {
+      ...invitedCombinedPayload,
+      reviewedAt: '2026-12-10T05:16:00Z',
+      reviewedRevisionHash: '6'.repeat(64),
+      approval: {
+        ...invitedCombinedPayload.approval,
+        reviewedAt: '2026-12-10T05:16:00Z',
+        reviewedRevisionHash: '6'.repeat(64)
+      },
+      updatedAt: '2026-12-10T05:16:00Z'
+    })
+  );
+  await assertSucceeds(deleteDoc(doc(invitedAdminDb, 'articles', 'art-invited-combined-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminEmails', 'invited-editor@eirvan.com')));
+
+  // 12. Admins collection client-write denial & existing unmatched document default deny
   await assertFails(getDoc(doc(unauthDb, 'admins', 'staff_99')));
   await assertFails(getDoc(doc(ordinaryDb, 'admins', 'staff_99')));
   await assertFails(setDoc(doc(unauthDb, 'admins', 'anon_admin'), { email: 'anon@evil.com' }));
@@ -767,18 +2255,16 @@ async function testFinalProposedRules() {
   await assertFails(setDoc(doc(adminDb, 'secret_collection', 'doc1'), { leak: true }));
 
   await testEnv.cleanup();
-  console.log('[PASS] Final Proposed Rules verified cleanly.');
+  console.log('[PASS] Hardened production firestore.rules verified cleanly.');
 }
 
 async function runAllEmulatorTests() {
-  console.log('=== STARTING FIRESTORE RULES EMULATOR TEST SUITE ===');
-  await testCurrentBaselineRulesBehavior();
-  await testProtectiveLockdownRules();
-  await testFinalProposedRules();
+  console.log('=== STARTING FIRESTORE RULES EMULATOR TEST SUITE (./firestore.rules) ===');
+  await testHardenedProductionFirestoreRules();
   console.log('=== ALL FIRESTORE EMULATOR TESTS PASSED ===');
 }
 
 runAllEmulatorTests().catch((err) => {
-  console.error('Emulator Test Execution Exception:', err);
+  console.error('Emulator Test Execution Exception:', err?.stack || err);
   process.exit(1);
 });

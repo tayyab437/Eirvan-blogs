@@ -21,8 +21,24 @@ ErrorDocument 404 /404.html
   RewriteCond %{HTTP_HOST} ^eirvan\.com$ [NC]
   RewriteRule ^(.*)$ https://eirvan.com/$1 [R=301,L]
 
-  # Allow direct access to discovery & syndication files
+  # Block direct web access to protected digital product files and manifests
+  RewriteRule ^protected-products(/.*)?$ - [F,L]
+
+  # Allow direct access to discovery, syndication, and PHP API endpoints
   RewriteRule ^\.well-known/ - [L]
+
+  # Forward Authorization: Bearer headers to PHP under Apache CGI/FastCGI/PHP-FPM without exposing response headers
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule ^api/ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+  RewriteRule ^api/ - [L]
+
+  # Serve dynamic live feeds reflecting newly published Firestore articles & digital products
+  RewriteRule ^sitemap\.xml$ /api/feed-dynamic.php?type=sitemap [L]
+  RewriteRule ^(rss|feed)\.xml$ /api/feed-dynamic.php?type=rss [L]
+
+  # Legacy store URLs -> canonical /store paths (301 Permanent, 1 hop)
+  RewriteRule ^products/?$ /store [R=301,L]
+  RewriteRule ^product/(.+?)/?$ /store/$1 [R=301,L]
 
   # Redirect moved historical article slugs cleanly in 1 hop (evaluated BEFORE generic /article/ rule)
 
@@ -46,6 +62,12 @@ ErrorDocument 404 /404.html
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteRule ^(.+)/$ /$1 [R=301,L]
 
+  # Serve dynamic live Tools & Digital Store SSR reflecting Firestore documents
+  RewriteRule ^tools/?$ /api/tools-ssr.php [L]
+  RewriteRule ^store/?$ /api/product-ssr.php [L]
+  RewriteRule ^store/affiliate/([^/]+)/?$ /index.html [L]
+  RewriteRule ^store/([^/]+)/?$ /api/product-ssr.php?slug=$1 [QSA,L]
+
   # Serve root index.html and static files directly
   RewriteRule ^$ index.html [L]
 
@@ -57,8 +79,13 @@ ErrorDocument 404 /404.html
   RewriteCond %{REQUEST_FILENAME}/index.html -f
   RewriteRule ^(.+?)/?$ $1/index.html [L]
 
+  # Dynamic PHP SSR fallback for newly published Firestore articles (HTTP 200 HTML+SEO if published, 301 if previousSlug, 404.html if missing)
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}/index.html !-f
+  RewriteRule ^articles/([^/]+)/?$ /api/article-ssr.php?slug=$1 [QSA,L]
+
   # SPA fallback strictly for interactive utility/admin routes; unknown paths trigger 404.html
-  RewriteRule ^(admin|bookmarks|search|checkout|product)(/.*)?$ /index.html [L]
+  RewriteRule ^(sponsor|sponsorships|admin|bookmarks|search|checkout)(/.*)?$ /index.html [L]
 </IfModule>
 
 <IfModule mod_headers.c>
@@ -68,7 +95,7 @@ ErrorDocument 404 /404.html
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 
-  Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com https://*.googletagmanager.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://firestore.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://www.googleapis.com https://www.google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.googletagmanager.com https://*.googletagmanager.com https://www.google.com https://stats.g.doubleclick.net https://*.g.doubleclick.net; frame-src 'self' https://www.googletagmanager.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self';"
+  Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com https://*.googletagmanager.com https://pagead2.googlesyndication.com https://*.googlesyndication.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://firestore.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://www.googleapis.com https://www.google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.googletagmanager.com https://*.googletagmanager.com https://pagead2.googlesyndication.com https://*.googlesyndication.com https://*.adtrafficquality.google https://www.google.com https://stats.g.doubleclick.net https://*.g.doubleclick.net; frame-src 'self' https://www.googletagmanager.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://*.googlesyndication.com https://ep2.adtrafficquality.google https://*.adtrafficquality.google https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self';"
 
   <FilesMatch "\.(json|xml|txt)$">
     Header set Access-Control-Allow-Origin "*"
@@ -79,7 +106,7 @@ ErrorDocument 404 /404.html
     Header set Cache-Control "max-age=3600, public, must-revalidate"
   </FilesMatch>
 
-  <FilesMatch "\.(js|css|avif|webp|png|jpg|jpeg|gif|svg|ico|woff|woff2)$">
+  <FilesMatch "\.(js|css|avif|webp|png|jpg|jpeg|jfif|gif|svg|ico|woff|woff2)$">
     Header set Cache-Control "max-age=3600, public"
   </FilesMatch>
 
@@ -101,6 +128,7 @@ ErrorDocument 404 /404.html
   AddType image/svg+xml .svg
   AddType image/avif .avif
   AddType image/webp .webp
+  AddType image/jpeg .jfif
   AddType video/mp4 .mp4
   AddType video/webm .webm
   AddType video/quicktime .mov
@@ -110,6 +138,20 @@ ErrorDocument 404 /404.html
 <FilesMatch "^(rss|feed)\.xml$">
   ForceType application/rss+xml
 </FilesMatch>
+
+<Files "firebase-public-config.json">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</Files>
+
+<IfModule mod_setenvif.c>
+  SetEnvIfNoCase ^Authorization$ "(.+)" HTTP_AUTHORIZATION=$1
+</IfModule>
 
 <IfModule mod_deflate.c>
   AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/json application/xml application/rss+xml image/svg+xml

@@ -2,10 +2,11 @@ import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'rea
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { ArticleCard } from './components/ArticleCard';
-import { ArticleView } from './components/ArticleView';
+import { getLoadedArticleView, loadArticleView } from './utils/articleViewLoader';
 import { AdBanner } from './components/AdBanner';
 import { FAQSection } from './components/FAQSection';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { ToolsPage } from './components/ToolsPage';
 import {
   StorageService,
   normalizeArticleRecord,
@@ -13,6 +14,7 @@ import {
   getEmbeddedPublicCatalog,
   getEmbeddedPublicCategories,
   getEmbeddedPublicAuthors,
+  getEmbeddedPublicProducts,
   getDefaultPublicAdSlots
 } from './services/storage';
 import {
@@ -25,11 +27,39 @@ import {
   MediaAsset,
   CategoryHubConfig
 } from './types/blog';
-import { isPublicPublishedArticle, updateRouteSEO } from './utils/seo';
+import {
+  isPublicPublishedArticle,
+  isPublicPublishedDigitalProduct,
+  updateRouteSEO
+} from './utils/seo';
 import { initOptionalAnalytics, trackRoutePageView } from './utils/analytics';
 import { CATEGORY_HUBS, getCategoryHubByName, getCategoryHubBySlug } from './data/categories';
-import { PRODUCTS } from './data/products';
-import { Product } from './types/products';
+import type { DigitalProduct } from './types/products';
+import type { PublicAffiliateCatalogBundle } from './types/affiliate';
+import type { PublicSponsorshipBundle } from './types/sponsorship';
+import type {
+  AdConsentPreferences,
+  AdDeviceCategory,
+  PublicAdvertisingBundle
+} from './types/advertising';
+import { selectActivePlacementsForSlot } from './utils/sponsorshipSecurity';
+import {
+  getDeviceCategoryFromWidth,
+  isRouteEligibleForDisplayAds,
+  resolveEligiblePlacementsForSurface,
+  shouldLoadAdNetworkScript
+} from './utils/advertisingSecurity';
+import {
+  DEFAULT_AD_CONSENT_PREFERENCES,
+  readAdConsentPreferences,
+  subscribeAdConsentPreferences
+} from './utils/adConsent';
+import { AdNetworkLoader } from './components/advertising/AdNetworkLoader';
+import { AdPlacement } from './components/advertising/AdPlacement';
+import {
+  AdConsentBanner,
+  AdConsentPreferencesModal
+} from './components/advertising/AdConsentBanner';
 import {
   useRouter,
   navigate,
@@ -164,11 +194,37 @@ const ProductsView = lazyWithRetry(() =>
 const ProductDetailView = lazyWithRetry(() =>
   import('./components/ProductDetailView').then(m => ({ default: m.ProductDetailView }))
 );
+const AffiliateStoreSection = lazyWithRetry(() =>
+  import('./components/affiliate/AffiliateStoreSection').then(m => ({
+    default: m.AffiliateStoreSection
+  }))
+);
+const AffiliateProductDetailView = lazyWithRetry(() =>
+  import('./components/affiliate/AffiliateProductDetailView').then(m => ({
+    default: m.AffiliateProductDetailView
+  }))
+);
 const CheckoutView = lazyWithRetry(() =>
   import('./components/CheckoutView').then(m => ({ default: m.CheckoutView }))
 );
 const AuthorProfilePage = lazyWithRetry(() =>
   import('./components/AuthorProfilePage').then(m => ({ default: m.AuthorProfilePage }))
+);
+const AdvertisePage = lazyWithRetry(() =>
+  import('./components/sponsorship/AdvertisePage').then(m => ({ default: m.AdvertisePage }))
+);
+const SponsoredStoreSection = lazyWithRetry(() =>
+  import('./components/sponsorship/SponsoredStoreSection').then(m => ({
+    default: m.SponsoredStoreSection
+  }))
+);
+const SponsoredPlacementCard = lazyWithRetry(() =>
+  import('./components/sponsorship/SponsoredPlacementCard').then(m => ({
+    default: m.SponsoredPlacementCard
+  }))
+);
+const SearchPage = lazyWithRetry(() =>
+  import('./components/SearchPage').then(m => ({ default: m.SearchPage }))
 );
 
 const HOME_PAGE_SIZE = 6;
@@ -180,10 +236,11 @@ export interface AppProps {
   ssrArticles?: Article[];
   ssrCategories?: CategoryHubConfig[];
   ssrAuthors?: AuthorProfile[];
+  ssrProducts?: DigitalProduct[];
 }
 
 export default function App(props: AppProps) {
-  const { ssrRoute, ssrArticles, ssrCategories, ssrAuthors } = props;
+  const { ssrRoute, ssrArticles, ssrCategories, ssrAuthors, ssrProducts } = props;
   const { route } = useRouter(ssrRoute);
 
   const useSsrInitialCatalog = Boolean(ssrArticles) || hasReactSsrRoot();
@@ -239,6 +296,8 @@ export default function App(props: AppProps) {
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
   const [initialArticlesSettled, setInitialArticlesSettled] = useState<boolean>(false);
   const [initialArticlesFetchSucceeded, setInitialArticlesFetchSucceeded] = useState<boolean>(false);
+  const [checkedDynamicSlug, setCheckedDynamicSlug] = useState<string | null>(null);
+  const hasHydratedForRouteSsrRef = useRef<boolean>(useSsrInitialCatalog);
   const initialHeadAllowedIndexRef = useRef<boolean>(
     typeof document !== 'undefined' &&
       !/\b(?:noindex|none)\b/i.test(
@@ -288,10 +347,248 @@ export default function App(props: AppProps) {
     return getCategoryHubBySlug(route.param) || null;
   }, [route.routeType, route.param, categories]);
 
+  const initialEmbeddedProducts = useMemo(
+    () => (useSsrInitialCatalog ? getEmbeddedPublicProducts() : []),
+    [useSsrInitialCatalog]
+  );
+  const [loadedProducts, setLoadedProducts] = useState<DigitalProduct[]>(() =>
+    ssrProducts ? ssrProducts : initialEmbeddedProducts
+  );
+  const [productsSettled, setProductsSettled] = useState<boolean>(
+    () => Boolean(ssrProducts) || (useSsrInitialCatalog && initialEmbeddedProducts.length > 0)
+  );
+  const [productsFetchAttempted, setProductsFetchAttempted] = useState<boolean>(false);
+  const [checkedProductSlug, setCheckedProductSlug] = useState<string | null>(null);
+  const [affiliateData, setAffiliateData] = useState<PublicAffiliateCatalogBundle | null>(null);
+  const [affiliateSettled, setAffiliateSettled] = useState<boolean>(false);
+  const [affiliateFetchAttempted, setAffiliateFetchAttempted] = useState<boolean>(false);
+  const [sponsorshipData, setSponsorshipData] = useState<PublicSponsorshipBundle | null>(null);
+  const [sponsorshipFetchAttempted, setSponsorshipFetchAttempted] = useState<boolean>(false);
+  const [advertisingData, setAdvertisingData] = useState<PublicAdvertisingBundle | null>(null);
+  const [advertisingFetchAttempted, setAdvertisingFetchAttempted] = useState<boolean>(false);
+  const [adConsent, setAdConsent] = useState<AdConsentPreferences>(DEFAULT_AD_CONSENT_PREFERENCES);
+  const [deviceCategory, setDeviceCategory] = useState<AdDeviceCategory>('desktop');
+  const [isAdChoicesOpen, setIsAdChoicesOpen] = useState<boolean>(false);
+  const trackedAdPageviewRef = useRef<string | null>(null);
+  const [storeSectionFilter, setStoreSectionFilter] = useState<'all' | 'digital' | 'affiliate' | 'sponsored'>('all');
+  const [articleViewReady, setArticleViewReady] = useState<boolean>(() => Boolean(getLoadedArticleView()));
+
+  useEffect(() => {
+    if (route.routeType === 'article' && !getLoadedArticleView()) {
+      loadArticleView().then(() => setArticleViewReady(true)).catch(() => {});
+    }
+  }, [route.routeType, articleViewReady]);
+
+  // Canonicalize legacy /products and /product/:slug URLs cleanly to /store
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const locPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (locPath === '/products') {
+      window.history.replaceState(null, '', `/store${window.location.search}`);
+    } else if (locPath.startsWith('/product/')) {
+      const slugPart = locPath.slice('/product/'.length);
+      if (slugPart) {
+        window.history.replaceState(null, '', `/store/${slugPart}${window.location.search}`);
+      }
+    }
+  }, [route.pathname]);
+
+  // Fetch published digital products via REST when visiting Store, Product Detail, or Checkout
+  useEffect(() => {
+    const needsProducts =
+      route.routeType === 'products' ||
+      route.routeType === 'product' ||
+      route.routeType.startsWith('checkout');
+    if (!needsProducts) return;
+
+    let isActive = true;
+
+    if (!productsFetchAttempted) {
+      setProductsFetchAttempted(true);
+      import('./services/firestore-rest')
+        .then(({ fetchPublishedDigitalProductsRest, isAutomatedCrawler }) => {
+          if (Boolean(ssrProducts) || (hasReactSsrRoot() && isAutomatedCrawler())) {
+            return null;
+          }
+          return fetchPublishedDigitalProductsRest();
+        })
+        .then(fetched => {
+          if (!isActive || !fetched) return;
+          setLoadedProducts(prev => {
+            const byId = new Map<string, DigitalProduct>();
+            fetched.forEach(p => byId.set(p.id, p));
+            prev.forEach(p => {
+              if (!byId.has(p.id)) byId.set(p.id, p);
+            });
+            return Array.from(byId.values());
+          });
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (isActive) setProductsSettled(true);
+        });
+    }
+
+    if (route.routeType === 'product' && route.param && checkedProductSlug !== route.param) {
+      const targetSlug = route.param;
+      const alreadyFound = loadedProducts.some(
+        p => p.slug === targetSlug || p.id === targetSlug
+      );
+      if (!alreadyFound) {
+        import('./services/firestore-rest')
+          .then(({ fetchDigitalProductBySlugRest }) => fetchDigitalProductBySlugRest(targetSlug))
+          .then(found => {
+            if (!isActive || !found) return;
+            setLoadedProducts(prev => {
+              const exists = prev.some(p => p.id === found.id || p.slug === found.slug);
+              return exists
+                ? prev.map(p => (p.id === found.id || p.slug === found.slug ? found : p))
+                : [found, ...prev];
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (isActive) {
+              setCheckedProductSlug(targetSlug);
+              setProductsSettled(true);
+            }
+          });
+      }
+    }
+
+    return () => {
+      isActive = false;
+    };
+  }, [route.routeType, route.param, productsFetchAttempted, checkedProductSlug, loadedProducts, ssrProducts]);
+
+  // Fetch published affiliate catalog via REST on Store, Affiliate Product Detail, or Article views
+  useEffect(() => {
+    const needsAffiliates =
+      route.routeType === 'products' ||
+      route.routeType === 'affiliate-product' ||
+      route.routeType === 'article';
+    if (!needsAffiliates) return;
+
+    let isActive = true;
+    if (!affiliateFetchAttempted) {
+      setAffiliateFetchAttempted(true);
+      import('./services/firestore-rest')
+        .then(({ fetchPublicAffiliateCatalogRest }) => fetchPublicAffiliateCatalogRest())
+        .then(bundle => {
+          if (!isActive || !bundle) return;
+          setAffiliateData(bundle);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (isActive) setAffiliateSettled(true);
+        });
+    } else if (route.routeType === 'affiliate-product' && route.param && !affiliateData) {
+      import('./services/firestore-rest')
+        .then(({ fetchPublicAffiliateCatalogRest }) => fetchPublicAffiliateCatalogRest())
+        .then(bundle => {
+          if (!isActive || !bundle) return;
+          setAffiliateData(bundle);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (isActive) setAffiliateSettled(true);
+        });
+    }
+    return () => {
+      isActive = false;
+    };
+  }, [route.routeType, route.param, affiliateFetchAttempted, affiliateData]);
+
+  // Fetch public active Sponsorships & Paid Promotions bundle (zero private advertiser contacts/deals)
+  useEffect(() => {
+    const needsSponsorships =
+      route.routeType === 'home' ||
+      route.routeType === 'article' ||
+      route.routeType === 'products' ||
+      route.routeType === 'advertise';
+    if (!needsSponsorships || sponsorshipFetchAttempted) return;
+
+    let isActive = true;
+    setSponsorshipFetchAttempted(true);
+    import('./services/firestore-rest')
+      .then(({ fetchPublicSponsorshipBundleRest, isAutomatedCrawler }) => {
+        if (hasHydratedForRouteSsrRef.current && isAutomatedCrawler()) return null;
+        return fetchPublicSponsorshipBundleRest();
+      })
+      .then(bundle => {
+        if (!isActive || !bundle) return;
+        setSponsorshipData(bundle);
+      })
+      .catch(() => {});
+
+    return () => {
+      isActive = false;
+    };
+  }, [route.routeType, sponsorshipFetchAttempted]);
+
+  // Sync ad consent preferences & responsive device category strictly post-mount (hydration-safe)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setAdConsent(readAdConsentPreferences());
+    const unsub = subscribeAdConsentPreferences(next => setAdConsent(next));
+
+    const updateDevice = () => setDeviceCategory(getDeviceCategoryFromWidth(window.innerWidth));
+    updateDevice();
+    window.addEventListener('resize', updateDevice);
+    return () => {
+      unsub();
+      window.removeEventListener('resize', updateDevice);
+    };
+  }, []);
+
+  // Fetch public-safe Display Advertising bundle once on non-blocked public routes
+  useEffect(() => {
+    if (advertisingFetchAttempted) return;
+    if (
+      route.routeType === 'admin' ||
+      route.routeType === 'product' ||
+      route.routeType.startsWith('checkout')
+    ) {
+      return;
+    }
+
+    let isActive = true;
+    setAdvertisingFetchAttempted(true);
+    import('./services/firestore-rest')
+      .then(({ fetchPublicDisplayAdvertisingBundleRest, isAutomatedCrawler }) => {
+        if (hasHydratedForRouteSsrRef.current && isAutomatedCrawler()) return null;
+        return fetchPublicDisplayAdvertisingBundleRest();
+      })
+      .then(bundle => {
+        if (!isActive || !bundle) return;
+        setAdvertisingData(bundle);
+      })
+      .catch(() => {});
+
+    return () => {
+      isActive = false;
+    };
+  }, [route.routeType, advertisingFetchAttempted]);
+
   const activeProduct = useMemo(() => {
     if (route.routeType !== 'product' || !route.param) return null;
-    return PRODUCTS.find(p => p.slug === route.param || p.id === route.param) || null;
-  }, [route.routeType, route.param]);
+    return (
+      loadedProducts.find(
+        p =>
+          isPublicPublishedDigitalProduct(p) &&
+          (p.slug === route.param || p.id === route.param)
+      ) || null
+    );
+  }, [route.routeType, route.param, loadedProducts]);
+
+  const activeAffiliateProduct = useMemo(() => {
+    if (route.routeType !== 'affiliate-product' || !route.param || !affiliateData) return null;
+    return (
+      affiliateData.products.find(
+        p => p.status === 'published' && (p.slug === route.param || p.id === route.param)
+      ) || null
+    );
+  }, [route.routeType, route.param, affiliateData]);
 
   const activeAuthor = useMemo(() => {
     if (route.routeType !== 'author' || !route.param) return null;
@@ -309,6 +606,8 @@ export default function App(props: AppProps) {
   const isAdminView = route.routeType === 'admin' && adminUser !== null;
   const isProductsCatalogView = route.routeType === 'products';
   const isProductDetailView = route.routeType === 'product' && activeProduct !== null;
+  const isAffiliateDetailView =
+    route.routeType === 'affiliate-product' && activeAffiliateProduct !== null;
   const isCheckoutView = route.routeType.startsWith('checkout');
 
   // Optional GA4 initialization (only activates if VITE_GA_MEASUREMENT_ID env var is configured)
@@ -322,11 +621,18 @@ export default function App(props: AppProps) {
     const localArticles = StorageService.getArticles();
     const bookmarkedIds = new Set(localArticles.filter(a => a.isBookmarked).map(a => a.id));
     if (bookmarkedIds.size > 0) {
-      setArticles(prev =>
-        prev.map(a => (bookmarkedIds.has(a.id) ? { ...a, isBookmarked: true } : a))
-      );
+      setArticles(prev => {
+        const changed = prev.some(a => bookmarkedIds.has(a.id) && !a.isBookmarked);
+        return changed
+          ? prev.map(a => (bookmarkedIds.has(a.id) ? { ...a, isBookmarked: true } : a))
+          : prev;
+      });
     }
-    setAdSlots(StorageService.getAdSlots());
+    try {
+      if (localStorage.getItem('cp_ad_slots_v1')) {
+        setAdSlots(StorageService.getAdSlots());
+      }
+    } catch {}
   }, []);
 
   const isAppMountedRef = useRef(true);
@@ -402,7 +708,18 @@ export default function App(props: AppProps) {
           setArticles(prev => {
             const { merged } = appArticleViewSync.reconcileInitialArticles(prev, freshArticles);
             StorageService.saveArticles(merged);
-            return merged;
+            const articleSig = (a: (typeof prev)[number]) => {
+              const toolsSig = (a.tools || [])
+                .map(t => `${t.id}@${t.updatedAt}:${t.isEnabled ? 1 : 0}`)
+                .join(',');
+              const affSig = (a.affiliateSections || [])
+                .map(s => `${s.id}@${s.updatedAt}:${s.isEnabled ? 1 : 0}:${s.productIds.join('+')}`)
+                .join(',');
+              return `${a.id}:${a.slug}:${a.updatedAt}:${a.title}:${a.contentHtml ? 1 : 0}:${toolsSig}:${affSig}`;
+            };
+            const prevSig = prev.map(articleSig).join('|');
+            const nextSig = merged.map(articleSig).join('|');
+            return prevSig === nextSig ? prev : merged;
           });
           immediateRefreshIds.forEach(articleId => {
             void syncAuthoritativeArticleViews(articleId);
@@ -453,6 +770,72 @@ export default function App(props: AppProps) {
       }
     };
   }, []);
+
+  // Targeted fast lookup for newly published articles or summary-only catalog entries during SPA navigation
+  useEffect(() => {
+    if (route.routeType !== 'article' || !route.param) return;
+    if (activeArticle && activeArticle.contentHtml && activeArticle.contentHtml.trim().length > 0) return;
+    const targetSlug = route.param;
+    if (checkedDynamicSlug === targetSlug) return;
+
+    let isActive = true;
+    import('./services/firestore-rest')
+      .then(({ fetchArticleBySlugRest }) => fetchArticleBySlugRest(targetSlug))
+      .then(fetched => {
+        if (!isActive) return;
+        if (fetched && isPublicPublishedArticle(fetched)) {
+          setArticles(prev => {
+            const exists = prev.some(a => a.id === fetched.id || a.slug === fetched.slug);
+            const next = exists
+              ? prev.map(a => (a.id === fetched.id || a.slug === fetched.slug ? { ...a, ...fetched } : a))
+              : [fetched, ...prev];
+            StorageService.saveArticles(next);
+            return next;
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (isActive) {
+          setCheckedDynamicSlug(targetSlug);
+          setInitialArticlesSettled(true);
+        }
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [route.routeType, route.param, activeArticle, checkedDynamicSlug]);
+
+  // Refresh published articles immediately if a visitor navigates to /tools before background sync completes
+  useEffect(() => {
+    if (route.routeType !== 'tools' || initialArticlesFetchSucceeded) return;
+    let isActive = true;
+    import('./services/firestore-rest')
+      .then(({ fetchPublishedArticlesRest, isAutomatedCrawler }) => {
+        if (hasHydratedForRouteSsrRef.current && isAutomatedCrawler()) return null;
+        return fetchPublishedArticlesRest();
+      })
+      .then(freshArticles => {
+        if (!isActive || !freshArticles) return;
+        setInitialArticlesFetchSucceeded(true);
+        if (freshArticles.length > 0) {
+          appArticleViewSync.completeInitialFetch(freshArticles);
+          setArticles(prev => {
+            const { merged } = appArticleViewSync.reconcileInitialArticles(prev, freshArticles);
+            StorageService.saveArticles(merged);
+            return merged;
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (isActive) setInitialArticlesSettled(true);
+      });
+    return () => {
+      isActive = false;
+    };
+  }, [route.routeType, initialArticlesFetchSucceeded]);
 
   // Activate Firebase Authentication subscriber strictly for admin route, login modal, or returning admin session
   useEffect(() => {
@@ -584,13 +967,16 @@ export default function App(props: AppProps) {
   const totalCategoryPages = Math.max(1, Math.ceil(activeCategoryArticles.length / HOME_PAGE_SIZE));
 
   const isAwaitingColdArticleResolution =
-    route.routeType === 'article' && !activeArticle && !initialArticlesSettled;
+    route.routeType === 'article' &&
+    !activeArticle &&
+    (!initialArticlesSettled || (Boolean(route.param) && checkedDynamicSlug !== route.param));
   const isAwaitingColdCatalogResolution =
     !initialArticlesSettled &&
     publishedArticles.length === 0 &&
     (route.routeType === 'home' ||
       route.routeType === 'category' ||
       route.routeType === 'author' ||
+      route.routeType === 'tools' ||
       route.routeType === 'article');
 
   // Unmatched article or unknown route resolves safely to 404 metadata (only after initial catalog check settles)
@@ -604,10 +990,17 @@ export default function App(props: AppProps) {
       return { ...route, routeType: 'not-found' as const };
     }
     if (route.routeType === 'product' && !activeProduct) {
-      return { ...route, routeType: 'not-found' as const };
+      return !productsSettled
+        ? route
+        : { ...route, routeType: 'not-found' as const };
+    }
+    if (route.routeType === 'affiliate-product' && !activeAffiliateProduct) {
+      return !affiliateSettled
+        ? route
+        : { ...route, routeType: 'not-found' as const };
     }
     return route;
-  }, [route, activeArticle, activeCategoryHub, activeProduct, isAwaitingColdArticleResolution]);
+  }, [route, activeArticle, activeCategoryHub, activeProduct, activeAffiliateProduct, isAwaitingColdArticleResolution, productsSettled, affiliateSettled]);
 
   const activeAuthorArticleCount = useMemo(() => {
     if (!activeAuthor) return 0;
@@ -619,11 +1012,13 @@ export default function App(props: AppProps) {
   // Unified route <head> SEO update (never downgrade static indexability while awaiting or on failed cold Firestore fetch)
   useEffect(() => {
     if (isAwaitingColdArticleResolution || isAwaitingColdCatalogResolution) return;
+    if (route.routeType === 'product' && !activeProduct && !productsSettled) return;
+    if (route.routeType === 'affiliate-product' && !activeAffiliateProduct && !affiliateSettled) return;
     if (
       initialHeadAllowedIndexRef.current &&
       !initialArticlesFetchSucceeded &&
       effectiveRoute.routeType === 'not-found' &&
-      (route.routeType === 'article' || route.routeType === 'category' || route.routeType === 'author' || route.routeType === 'home')
+      (route.routeType === 'article' || route.routeType === 'category' || route.routeType === 'author' || route.routeType === 'tools' || route.routeType === 'home')
     ) {
       return;
     }
@@ -636,6 +1031,8 @@ export default function App(props: AppProps) {
     updateRouteSEO(effectiveRoute, {
       article: activeArticle,
       author: activeAuthor,
+      product: activeProduct,
+      affiliateProduct: activeAffiliateProduct,
       totalPages:
         effectiveRoute.routeType === 'category' ? totalCategoryPages : totalHomePages,
       homeArticleCount: preserveHomeIndex ? 1 : publishedArticles.length,
@@ -644,8 +1041,13 @@ export default function App(props: AppProps) {
     });
   }, [
     effectiveRoute,
+    route.routeType,
     activeArticle,
     activeAuthor,
+    activeProduct,
+    activeAffiliateProduct,
+    productsSettled,
+    affiliateSettled,
     totalHomePages,
     totalCategoryPages,
     publishedArticles.length,
@@ -704,11 +1106,11 @@ export default function App(props: AppProps) {
     navigate(getArticlePath(art.slug));
   };
 
-  const handleSelectProduct = (prod: Product) => {
-    navigate(`/product/${prod.slug}`);
+  const handleSelectProduct = (prod: DigitalProduct) => {
+    navigate(`/store/${prod.slug}`);
   };
 
-  const handleInitiateCheckout = (prod: Product) => {
+  const handleInitiateCheckout = (prod: DigitalProduct) => {
     navigate(`/checkout?product=${prod.slug}`);
   };
 
@@ -766,6 +1168,45 @@ export default function App(props: AppProps) {
   const topLeaderboardAd = adSlots.find(s => s.type === 'leaderboard' && s.isEnabled);
   const nativeMidAd = adSlots.find(s => s.type === 'native-card' && s.isEnabled);
 
+  const homepageFeaturedSponsors = useMemo(() => {
+    if (!sponsorshipData) return [];
+    return selectActivePlacementsForSlot({
+      placements: sponsorshipData.placements,
+      campaigns: sponsorshipData.campaigns,
+      slot: 'homepage-featured',
+      settings: sponsorshipData.settings
+    });
+  }, [sponsorshipData]);
+
+  const homepageMidSponsors = useMemo(() => {
+    if (!sponsorshipData) return [];
+    return selectActivePlacementsForSlot({
+      placements: sponsorshipData.placements,
+      campaigns: sponsorshipData.campaigns,
+      slot: 'homepage-section',
+      settings: sponsorshipData.settings
+    });
+  }, [sponsorshipData]);
+
+  const hasStoreSponsorships = useMemo(() => {
+    if (!sponsorshipData || !sponsorshipData.settings.enableStorePlacements) return false;
+    const featured = selectActivePlacementsForSlot({
+      placements: sponsorshipData.placements,
+      campaigns: sponsorshipData.campaigns,
+      slot: 'store-featured',
+      settings: sponsorshipData.settings
+    });
+    const cat = selectActivePlacementsForSlot({
+      placements: sponsorshipData.placements,
+      campaigns: sponsorshipData.campaigns,
+      slot: 'store-category',
+      settings: sponsorshipData.settings
+    });
+    return featured.length > 0 || cat.length > 0 || sponsorshipData.sponsoredProducts.some(
+      sp => sp.placementSlots.includes('store-featured') || sp.placementSlots.includes('store-category')
+    );
+  }, [sponsorshipData]);
+
   const checkoutStep: 'cart' | 'details' | 'payment' | 'confirmation' =
     route.routeType === 'checkout-details'
       ? 'details'
@@ -777,8 +1218,166 @@ export default function App(props: AppProps) {
 
   const activeCategoryName = activeCategoryHub ? activeCategoryHub.name : 'all';
 
+  const activeDisplayNetwork = useMemo(() => {
+    if (!advertisingData) return null;
+    return (
+      advertisingData.networks.find(
+        n => n.id === advertisingData.settings.activeNetworkId
+      ) || null
+    );
+  }, [advertisingData]);
+
+  const headerDisplayAd = useMemo(() => {
+    if (!advertisingData) return null;
+    return resolveEligiblePlacementsForSurface({
+      placements: advertisingData.placements,
+      networks: advertisingData.networks,
+      settings: advertisingData.settings,
+      consent: adConsent,
+      placementTypes: ['header'],
+      routeType: effectiveRoute.routeType,
+      pathname: effectiveRoute.pathname,
+      deviceCategory,
+      category: activeCategoryHub?.name || activeArticle?.category,
+      article: activeArticle,
+      categoryArticlesCount:
+        effectiveRoute.routeType === 'category' ? activeCategoryArticles.length : undefined,
+      isLoginModalOpen
+    });
+  }, [
+    advertisingData,
+    adConsent,
+    effectiveRoute.routeType,
+    effectiveRoute.pathname,
+    deviceCategory,
+    activeCategoryHub?.name,
+    activeArticle,
+    activeCategoryArticles.length,
+    isLoginModalOpen
+  ]);
+
+  const homepageDisplayAd = useMemo(() => {
+    if (!advertisingData || effectiveRoute.routeType !== 'home') return null;
+    return resolveEligiblePlacementsForSurface({
+      placements: advertisingData.placements,
+      networks: advertisingData.networks,
+      settings: advertisingData.settings,
+      consent: adConsent,
+      placementTypes: ['homepage'],
+      routeType: 'home',
+      pathname: effectiveRoute.pathname,
+      deviceCategory,
+      isLoginModalOpen
+    });
+  }, [advertisingData, adConsent, effectiveRoute.routeType, effectiveRoute.pathname, deviceCategory, isLoginModalOpen]);
+
+  const storeDisplayAd = useMemo(() => {
+    if (!advertisingData || !isProductsCatalogView) return null;
+    return resolveEligiblePlacementsForSurface({
+      placements: advertisingData.placements,
+      networks: advertisingData.networks,
+      settings: advertisingData.settings,
+      consent: adConsent,
+      placementTypes: ['store'],
+      routeType: 'products',
+      pathname: effectiveRoute.pathname,
+      deviceCategory,
+      isLoginModalOpen
+    });
+  }, [advertisingData, adConsent, isProductsCatalogView, effectiveRoute.pathname, deviceCategory, isLoginModalOpen]);
+
+  const footerDisplayAd = useMemo(() => {
+    if (!advertisingData) return null;
+    return resolveEligiblePlacementsForSurface({
+      placements: advertisingData.placements,
+      networks: advertisingData.networks,
+      settings: advertisingData.settings,
+      consent: adConsent,
+      placementTypes: ['footer'],
+      routeType: effectiveRoute.routeType,
+      pathname: effectiveRoute.pathname,
+      deviceCategory,
+      category: activeCategoryHub?.name || activeArticle?.category,
+      article: activeArticle,
+      categoryArticlesCount:
+        effectiveRoute.routeType === 'category' ? activeCategoryArticles.length : undefined,
+      isLoginModalOpen
+    });
+  }, [
+    advertisingData,
+    adConsent,
+    effectiveRoute.routeType,
+    effectiveRoute.pathname,
+    deviceCategory,
+    activeCategoryHub?.name,
+    activeArticle,
+    activeCategoryArticles.length,
+    isLoginModalOpen
+  ]);
+
+  useEffect(() => {
+    if (!advertisingData || !activeDisplayNetwork) return;
+    if (isAwaitingColdArticleResolution) return;
+    const eligible = shouldLoadAdNetworkScript({
+      settings: advertisingData.settings,
+      network: activeDisplayNetwork,
+      consent: adConsent,
+      routeType: effectiveRoute.routeType,
+      pathname: effectiveRoute.pathname,
+      isLoginModalOpen,
+      article: activeArticle,
+      categoryArticlesCount:
+        effectiveRoute.routeType === 'category' ? activeCategoryArticles.length : undefined
+    });
+    if (!eligible) return;
+
+    const visitKey = `${route.visitSeq ?? 1}:${effectiveRoute.routeType}:${effectiveRoute.pathname}:${activeArticle?.id || ''}`;
+    if (trackedAdPageviewRef.current === visitKey) return;
+    trackedAdPageviewRef.current = visitKey;
+
+    import('./services/firestore-rest')
+      .then(({ trackAdvertisingEventRest }) =>
+        trackAdvertisingEventRest({
+          eventType: 'eligible_pageview',
+          placementId: 'page',
+          placementType: 'page',
+          networkId: activeDisplayNetwork.id,
+          deviceCategory,
+          routeType: effectiveRoute.routeType,
+          ...(activeArticle?.id ? { articleId: activeArticle.id } : {})
+        })
+      )
+      .catch(() => {});
+  }, [
+    advertisingData,
+    activeDisplayNetwork,
+    adConsent,
+    effectiveRoute.routeType,
+    effectiveRoute.pathname,
+    route.visitSeq,
+    isLoginModalOpen,
+    activeArticle,
+    activeCategoryArticles.length,
+    deviceCategory,
+    isAwaitingColdArticleResolution
+  ]);
+
   return (
     <LanguageProvider>
+      {advertisingData && (
+        <AdNetworkLoader
+          settings={advertisingData.settings}
+          network={activeDisplayNetwork}
+          consent={adConsent}
+          routeType={effectiveRoute.routeType}
+          pathname={effectiveRoute.pathname}
+          isLoginModalOpen={isLoginModalOpen}
+          article={activeArticle}
+          categoryArticlesCount={
+            effectiveRoute.routeType === 'category' ? activeCategoryArticles.length : undefined
+          }
+        />
+      )}
       <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
         <OfflineIndicator />
 
@@ -793,13 +1392,33 @@ export default function App(props: AppProps) {
           bookmarkCount={bookmarkedArticles.length}
           onToggleBookmarksView={() => navigate(isBookmarksView ? '/' : '/bookmarks')}
           isBookmarksView={isBookmarksView}
-          isProductsView={isProductsCatalogView || isProductDetailView}
+          isProductsView={isProductsCatalogView || isProductDetailView || isAffiliateDetailView}
+          onOpenStore={() => navigate('/store')}
+          isToolsView={route.routeType === 'tools'}
+          onOpenTools={() => navigate('/tools')}
           isAboutView={route.routeType === 'about'}
           onOpenAbout={() => navigate('/about')}
           categories={categories}
         />
 
         <main className="flex-1">
+          {headerDisplayAd &&
+            headerDisplayAd.mode !== 'blocked' &&
+            headerDisplayAd.placements.slice(0, 1).map(plc => (
+              <div key={`header-ad-${plc.id}`} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+                <AdPlacement
+                  placement={plc}
+                  network={headerDisplayAd.network}
+                  mode={headerDisplayAd.mode}
+                  deviceCategory={deviceCategory}
+                  routeType={effectiveRoute.routeType}
+                  articleId={activeArticle?.id}
+                  disclosureText={advertisingData?.settings.disclosureText}
+                  nonPersonalized={headerDisplayAd.nonPersonalized}
+                  className="my-0!"
+                />
+              </div>
+            ))}
           {route.routeType === 'admin' ? (
             isAuthLoading ? (
               <div className="max-w-md mx-auto my-16 p-8 bg-white rounded-2xl border border-stone-200 text-center space-y-4">
@@ -874,14 +1493,33 @@ export default function App(props: AppProps) {
               <NotFoundPage onOpenSearch={() => setIsSearchOpen(true)} />
             </Suspense>
           ) : activeArticle ? (
-            <ArticleView
-              article={activeArticle}
-              allArticles={publishedArticles}
-              adSlots={adSlots}
-              onBack={() => navigate('/')}
-              onSelectArticle={handleSelectArticle}
-              onToggleBookmark={handleToggleBookmark}
-            />
+            (() => {
+              const LoadedArticleView = getLoadedArticleView();
+              if (!LoadedArticleView) {
+                return (
+                  <div className="max-w-4xl mx-auto my-20 p-10 text-center space-y-3">
+                    <div className="w-8 h-8 rounded-full border-2 border-blue-900 border-t-transparent animate-spin mx-auto" />
+                    <p className="text-xs font-mono text-stone-500">Loading dispatch...</p>
+                  </div>
+                );
+              }
+              return (
+                <LoadedArticleView
+                  article={activeArticle}
+                  allArticles={publishedArticles}
+                  adSlots={adSlots}
+                  affiliateData={affiliateData}
+                  sponsorshipData={sponsorshipData}
+                  advertisingBundle={advertisingData}
+                  adConsent={adConsent}
+                  deviceCategory={deviceCategory}
+                  onBack={() => navigate('/')}
+                  onSelectArticle={handleSelectArticle}
+                  onSelectAffiliateProduct={slug => navigate(`/store/affiliate/${slug}`)}
+                  onToggleBookmark={handleToggleBookmark}
+                />
+              );
+            })()
           ) : activeCategoryHub ? (
             <Suspense fallback={<div className="max-w-7xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading desk...</div>}>
               <CategoryHubPage
@@ -889,10 +1527,43 @@ export default function App(props: AppProps) {
                 articles={activeCategoryArticles}
                 currentPage={route.page || 1}
                 pageSize={HOME_PAGE_SIZE}
+                advertisingBundle={advertisingData}
+                adConsent={adConsent}
+                deviceCategory={deviceCategory}
                 onSelectArticle={handleSelectArticle}
                 onToggleBookmark={handleToggleBookmark}
               />
             </Suspense>
+          ) : route.routeType === 'search' ? (
+            <Suspense fallback={<div className="max-w-6xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading search archive...</div>}>
+              <SearchPage
+                articles={publishedArticles}
+                initialQuery={route.queryParams.q || ''}
+                advertisingBundle={advertisingData}
+                adConsent={adConsent}
+                deviceCategory={deviceCategory}
+                onSelectArticle={handleSelectArticle}
+                onToggleBookmark={handleToggleBookmark}
+              />
+            </Suspense>
+          ) : route.routeType === 'tools' ? (
+            <ToolsPage
+              articles={publishedArticles}
+              categories={categories}
+              isLoadingCatalog={isAwaitingColdCatalogResolution}
+              onSelectArticle={handleSelectArticle}
+              onHydrateArticle={hydrated => {
+                setArticles(prev => {
+                  const exists = prev.some(a => a.id === hydrated.id || a.slug === hydrated.slug);
+                  const next = exists
+                    ? prev.map(a => (a.id === hydrated.id || a.slug === hydrated.slug ? { ...a, ...hydrated } : a))
+                    : [hydrated, ...prev];
+                  StorageService.saveArticles(next);
+                  return next;
+                });
+              }}
+              onBackToHome={() => navigate('/')}
+            />
           ) : route.routeType === 'about' ? (
             <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
               <AboutPage
@@ -921,21 +1592,141 @@ export default function App(props: AppProps) {
             <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading...</div>}>
               <PrivacyPage onBackToHome={() => navigate('/')} />
             </Suspense>
-          ) : isProductsCatalogView ? (
-            <Suspense fallback={<div className="max-w-6xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading catalog...</div>}>
-              <ProductsView onSelectProduct={handleSelectProduct} onInitiateCheckout={handleInitiateCheckout} />
+          ) : route.routeType === 'advertise' ? (
+            <Suspense fallback={<div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading sponsorships...</div>}>
+              <AdvertisePage
+                onBackToHome={() => navigate('/')}
+                sponsorshipBundle={sponsorshipData}
+              />
             </Suspense>
+          ) : isProductsCatalogView ? (
+            <Suspense fallback={<div className="max-w-6xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading store...</div>}>
+              {(Boolean(affiliateData && affiliateData.products.some(p => p.status === 'published' && p.showInStore)) || hasStoreSponsorships) && (
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-stone-500">
+                    Store Sections
+                  </span>
+                  <div className="inline-flex flex-wrap rounded-lg border border-stone-200 bg-white p-1 gap-1">
+                    {(
+                      [
+                        { id: 'all', label: 'All Store' },
+                        { id: 'digital', label: 'EIRVAN Digital Downloads' },
+                        ...(affiliateData && affiliateData.products.some(p => p.status === 'published' && p.showInStore)
+                          ? [{ id: 'affiliate' as const, label: 'Partner Gear & Recommendations' }]
+                          : []),
+                        ...(hasStoreSponsorships
+                          ? [{ id: 'sponsored' as const, label: 'Sponsored Partners' }]
+                          : [])
+                      ] as Array<{ id: 'all' | 'digital' | 'affiliate' | 'sponsored'; label: string }>
+                    ).map(tab => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setStoreSectionFilter(tab.id)}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          storeSectionFilter === tab.id
+                            ? 'bg-stone-900 text-white'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {sponsorshipData && (storeSectionFilter === 'all' || storeSectionFilter === 'sponsored') && (
+                <SponsoredStoreSection bundle={sponsorshipData} variant="featured" />
+              )}
+
+              {(storeSectionFilter === 'all' || storeSectionFilter === 'digital') && (
+                <ProductsView
+                  products={loadedProducts.filter(p => isPublicPublishedDigitalProduct(p))}
+                  isLoading={!productsSettled && loadedProducts.length === 0}
+                  onSelectProduct={handleSelectProduct}
+                  onInitiateCheckout={handleInitiateCheckout}
+                  onDownloadRecorded={(prodId: string) => {
+                    setLoadedProducts(prev =>
+                      prev.map(p => (p.id === prodId ? { ...p, downloadCount: (p.downloadCount || 0) + 1 } : p))
+                    );
+                  }}
+                />
+              )}
+
+              {sponsorshipData && (storeSectionFilter === 'all' || storeSectionFilter === 'sponsored') && (
+                <SponsoredStoreSection bundle={sponsorshipData} variant="catalog" />
+              )}
+
+              {(storeSectionFilter === 'all' || storeSectionFilter === 'affiliate') && affiliateData && (
+                <AffiliateStoreSection
+                  products={affiliateData.products}
+                  offers={affiliateData.offers}
+                  platforms={affiliateData.platforms}
+                  settings={affiliateData.settings}
+                  onSelectAffiliateProduct={(slug: string) => navigate(`/store/affiliate/${slug}`)}
+                />
+              )}
+
+              {storeDisplayAd &&
+                storeDisplayAd.mode !== 'blocked' &&
+                storeDisplayAd.placements.slice(0, 1).map(plc => (
+                  <div key={`store-ad-${plc.id}`} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-6">
+                    <AdPlacement
+                      placement={plc}
+                      network={storeDisplayAd.network}
+                      mode={storeDisplayAd.mode}
+                      deviceCategory={deviceCategory}
+                      routeType="products"
+                      disclosureText={advertisingData?.settings.disclosureText}
+                      nonPersonalized={storeDisplayAd.nonPersonalized}
+                    />
+                  </div>
+                ))}
+            </Suspense>
+          ) : route.routeType === 'affiliate-product' && !activeAffiliateProduct && !affiliateSettled ? (
+            <div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">
+              Loading recommended product...
+            </div>
+          ) : isAffiliateDetailView && activeAffiliateProduct && affiliateData ? (
+            <Suspense fallback={<div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading product...</div>}>
+              <AffiliateProductDetailView
+                product={activeAffiliateProduct}
+                allProducts={affiliateData.products}
+                offers={affiliateData.offers}
+                platforms={affiliateData.platforms}
+                settings={affiliateData.settings}
+                onBack={() => navigate('/store')}
+                onSelectAffiliateProduct={(slug: string) => navigate(`/store/affiliate/${slug}`)}
+              />
+            </Suspense>
+          ) : route.routeType === 'product' && !activeProduct && !productsSettled ? (
+            <div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">
+              Loading digital product...
+            </div>
           ) : isProductDetailView && activeProduct ? (
-            <Suspense fallback={<div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading monograph...</div>}>
+            <Suspense fallback={<div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading digital product...</div>}>
               <ProductDetailView
                 product={activeProduct}
+                relatedProducts={loadedProducts
+                  .filter(p => p.id !== activeProduct.id && isPublicPublishedDigitalProduct(p))
+                  .slice(0, 3)}
                 onInitiateCheckout={handleInitiateCheckout}
-                onBack={() => navigate('/products')}
+                onBack={() => navigate('/store')}
+                onDownloadRecorded={(prodId: string) => {
+                  setLoadedProducts(prev =>
+                    prev.map(p => (p.id === prodId ? { ...p, downloadCount: (p.downloadCount || 0) + 1 } : p))
+                  );
+                }}
               />
             </Suspense>
           ) : isCheckoutView ? (
             <Suspense fallback={<div className="max-w-4xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading checkout...</div>}>
-              <CheckoutView initialStep={checkoutStep} selectedProductSlug={route.queryParams.product} />
+              <CheckoutView
+                initialStep={checkoutStep}
+                products={loadedProducts.filter(p => isPublicPublishedDigitalProduct(p))}
+                selectedProductSlug={route.queryParams.product}
+              />
             </Suspense>
           ) : route.routeType === 'author' && activeAuthor ? (
             <Suspense fallback={<div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading author profile...</div>}>
@@ -1055,6 +1846,29 @@ export default function App(props: AppProps) {
                   </nav>
                 </header>
 
+                {/* FEATURED HOMEPAGE SPONSOR SPOTLIGHT (Page 1) */}
+                {currentHomePage === 1 && sponsorshipData && homepageFeaturedSponsors.length > 0 && (
+                  <Suspense fallback={null}>
+                    <section aria-label="Featured Sponsor Placements" className="space-y-4">
+                      {homepageFeaturedSponsors.slice(0, 1).map(plc => (
+                        <SponsoredPlacementCard
+                          key={plc.id}
+                          placement={plc}
+                          product={
+                            plc.sponsoredProductId
+                              ? sponsorshipData.sponsoredProducts.find(sp => sp.id === plc.sponsoredProductId)
+                              : undefined
+                          }
+                          campaign={sponsorshipData.campaigns.find(c => c.id === plc.campaignId)}
+                          settings={sponsorshipData.settings}
+                          source="homepage"
+                          className="my-0!"
+                        />
+                      ))}
+                    </section>
+                  </Suspense>
+                )}
+
                 {/* SECTION 2: LEAD FEATURED STORY (Page 1) */}
                 {currentHomePage === 1 && leadArticle && (
                   <section aria-label="Featured Story">
@@ -1172,11 +1986,47 @@ export default function App(props: AppProps) {
                 )}
 
                 {/* SECTION 5: MID-PAGE NATIVE SPONSOR SLOT */}
-                {nativeMidAd && (
+                {sponsorshipData && homepageMidSponsors.length > 0 ? (
+                  <Suspense fallback={null}>
+                    <div className="space-y-4">
+                      {homepageMidSponsors.slice(0, 2).map(plc => (
+                        <SponsoredPlacementCard
+                          key={plc.id}
+                          placement={plc}
+                          product={
+                            plc.sponsoredProductId
+                              ? sponsorshipData.sponsoredProducts.find(sp => sp.id === plc.sponsoredProductId)
+                              : undefined
+                          }
+                          campaign={sponsorshipData.campaigns.find(c => c.id === plc.campaignId)}
+                          settings={sponsorshipData.settings}
+                          source="homepage"
+                          className="my-0!"
+                        />
+                      ))}
+                    </div>
+                  </Suspense>
+                ) : nativeMidAd ? (
                   <div className="py-2">
                     <AdBanner slot={nativeMidAd} onRefreshData={refreshData} />
                   </div>
-                )}
+                ) : null}
+
+                {homepageDisplayAd &&
+                  homepageDisplayAd.mode !== 'blocked' &&
+                  homepageDisplayAd.placements.slice(0, 1).map(plc => (
+                    <AdPlacement
+                      key={`home-ad-${plc.id}`}
+                      placement={plc}
+                      network={homepageDisplayAd.network}
+                      mode={homepageDisplayAd.mode}
+                      deviceCategory={deviceCategory}
+                      routeType="home"
+                      disclosureText={advertisingData?.settings.disclosureText}
+                      nonPersonalized={homepageDisplayAd.nonPersonalized}
+                      className="my-0!"
+                    />
+                  ))}
 
                 {/* SECTION 6: TRENDING & RECENT ARCHIVE WITH CRAWLABLE PAGINATION */}
                 <section aria-label="Published Briefings Archive" className="space-y-6">
@@ -1226,8 +2076,8 @@ export default function App(props: AppProps) {
                         <Link href="/about" className="text-blue-900 hover:underline">
                           About &amp; Masthead →
                         </Link>
-                        <Link href="/products" className="text-blue-900 hover:underline">
-                          Reference Monographs →
+                        <Link href="/store" className="text-blue-900 hover:underline">
+                          Digital Store →
                         </Link>
                         <Link href="/contact" className="text-blue-900 hover:underline">
                           Editorial Desk Contact →
@@ -1420,6 +2270,23 @@ export default function App(props: AppProps) {
               </div>
             </div>
           )}
+          {footerDisplayAd &&
+            footerDisplayAd.mode !== 'blocked' &&
+            footerDisplayAd.placements.slice(0, 1).map(plc => (
+              <div key={`footer-ad-${plc.id}`} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+                <AdPlacement
+                  placement={plc}
+                  network={footerDisplayAd.network}
+                  mode={footerDisplayAd.mode}
+                  deviceCategory={deviceCategory}
+                  routeType={effectiveRoute.routeType}
+                  articleId={activeArticle?.id}
+                  disclosureText={advertisingData?.settings.disclosureText}
+                  nonPersonalized={footerDisplayAd.nonPersonalized}
+                  className="my-0!"
+                />
+              </div>
+            ))}
         </main>
 
         {route.routeType !== 'admin' && (
@@ -1429,9 +2296,26 @@ export default function App(props: AppProps) {
             onOpenAbout={() => navigate('/about')}
             onOpenTerms={() => navigate('/terms')}
             onOpenPrivacy={() => navigate('/privacy')}
+            onOpenAdChoices={() => setIsAdChoicesOpen(true)}
             categories={categories}
           />
         )}
+
+        {advertisingData && (
+          <AdConsentBanner
+            settings={advertisingData.settings}
+            consent={adConsent}
+            routeType={effectiveRoute.routeType}
+            isLoginModalOpen={isLoginModalOpen}
+            onConsentChange={setAdConsent}
+          />
+        )}
+
+        <AdConsentPreferencesModal
+          isOpen={isAdChoicesOpen}
+          onClose={() => setIsAdChoicesOpen(false)}
+          onConsentChange={setAdConsent}
+        />
 
         <ErrorBoundary fallbackTitle="Dialog Unavailable">
           <Suspense fallback={null}>
@@ -1448,6 +2332,9 @@ export default function App(props: AppProps) {
                 isOpen={isSearchOpen}
                 onClose={() => setIsSearchOpen(false)}
                 onSelectArticle={handleSelectArticle}
+                advertisingBundle={advertisingData}
+                adConsent={adConsent}
+                deviceCategory={deviceCategory}
               />
             )}
             {isSubscribeOpen && (

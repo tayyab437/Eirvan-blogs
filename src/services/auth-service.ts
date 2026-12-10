@@ -1,5 +1,6 @@
 import { getFirebaseAuth, getFirebaseDB } from './firebase-config';
 import type { User } from 'firebase/auth';
+import { addDynamicAuthorizedReviewerEmail } from '../utils/editorialApproval';
 
 export interface AdminUser {
   uid: string;
@@ -7,7 +8,24 @@ export interface AdminUser {
   emailVerified: boolean;
   role: string;
   isSuperAdmin?: boolean;
+  verifiedInAdmins?: boolean;
   displayName?: string | null;
+}
+
+const ADMIN_EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
+
+export function normalizeAdminEmail(email?: string | null): string {
+  return typeof email === 'string' ? email.trim().toLowerCase() : '';
+}
+
+export function isValidAdminEmailFormat(email?: string | null): boolean {
+  const normalized = normalizeAdminEmail(email);
+  return (
+    normalized.length >= 5 &&
+    normalized.length <= 254 &&
+    !normalized.includes('..') &&
+    ADMIN_EMAIL_REGEX.test(normalized)
+  );
 }
 
 // Primary Super Administrator account (case-insensitive)
@@ -50,12 +68,14 @@ export async function verifyAdminStatus(user: User | null): Promise<AdminUser | 
   }
 
   const superAdmin = isSuperAdminEmail(user.email);
+  const normalizedEmail = normalizeAdminEmail(user.email);
 
   // 1. Firebase Auth custom admin claim (trusted identity token claim)
   try {
     if (typeof user.getIdTokenResult === 'function') {
       const tokenResult = await user.getIdTokenResult();
       if (tokenResult?.claims?.admin === true) {
+        addDynamicAuthorizedReviewerEmail(normalizedEmail);
         return {
           uid: user.uid,
           email: user.email,
@@ -66,6 +86,7 @@ export async function verifyAdminStatus(user: User | null): Promise<AdminUser | 
               ? tokenResult.claims.role
               : 'Claim Administrator',
           isSuperAdmin: superAdmin,
+          verifiedInAdmins: true,
           displayName: user.displayName || user.email.split('@')[0]
         };
       }
@@ -76,28 +97,58 @@ export async function verifyAdminStatus(user: User | null): Promise<AdminUser | 
 
   // 2. Direct whitelist match
   if (isAuthorizedAdminEmail(user.email)) {
+    addDynamicAuthorizedReviewerEmail(normalizedEmail);
     return {
       uid: user.uid,
       email: user.email,
       emailVerified: true,
       role: superAdmin ? 'Super Administrator' : 'Authorized Administrator',
       isSuperAdmin: superAdmin,
+      verifiedInAdmins: superAdmin,
       displayName: user.displayName || user.email.split('@')[0]
     };
   }
 
-  // 3. Database whitelist lookup in /admins/{uid}
+  // 3. Database whitelist lookups: /adminEmails/{email} (invite-by-email) and /admins/{uid} (legacy UID)
   try {
     const [db, { doc, getDoc }] = await Promise.all([
       getFirebaseDB(),
       import('firebase/firestore')
     ]);
+
+    if (isValidAdminEmailFormat(normalizedEmail)) {
+      const emailDoc = await getDoc(doc(db, 'adminEmails', normalizedEmail));
+      if (emailDoc.exists()) {
+        const emailData = emailDoc.data();
+        const storedEmail = typeof emailData?.email === 'string' ? emailData.email.trim().toLowerCase() : '';
+        if (storedEmail === normalizedEmail) {
+          addDynamicAuthorizedReviewerEmail(normalizedEmail);
+          const roleLabel =
+            emailData?.role === 'editor' ? 'Editorial Reviewer' : 'Authorized Administrator';
+          const customName =
+            typeof emailData?.name === 'string' && emailData.name.trim()
+              ? emailData.name.trim()
+              : null;
+          return {
+            uid: user.uid,
+            email: user.email,
+            emailVerified: true,
+            role: superAdmin ? 'Super Administrator' : roleLabel,
+            isSuperAdmin: superAdmin,
+            verifiedInAdmins: true,
+            displayName: customName || user.displayName || user.email.split('@')[0]
+          };
+        }
+      }
+    }
+
     const adminDoc = await getDoc(doc(db, 'admins', user.uid));
     if (adminDoc.exists()) {
       const data = adminDoc.data();
-      if (typeof data?.email === 'string' && data.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+      if (typeof data?.email === 'string' && data.email.trim().toLowerCase() !== normalizedEmail) {
         return null;
       }
+      addDynamicAuthorizedReviewerEmail(normalizedEmail);
       const docRole = typeof data?.role === 'string' ? data.role : 'Verified Administrator';
       return {
         uid: user.uid,
@@ -105,6 +156,7 @@ export async function verifyAdminStatus(user: User | null): Promise<AdminUser | 
         emailVerified: true,
         role: superAdmin ? 'Super Administrator' : docRole,
         isSuperAdmin: superAdmin || docRole === 'Super Administrator',
+        verifiedInAdmins: true,
         displayName: user.displayName || user.email.split('@')[0]
       };
     }

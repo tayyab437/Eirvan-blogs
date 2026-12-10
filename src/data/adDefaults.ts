@@ -33,14 +33,14 @@ export const DEFAULT_AD_SLOTS: PublicAdSlot[] = [
   },
   {
     id: 'ad-sidebar-rectangle',
-    name: 'Sticky Sidebar Medium Rectangle (300x250)',
+    name: 'Eirvan Technologies — SEO Services (300x250)',
     type: 'rectangle',
     dimensions: '300 × 250 px',
-    sponsorName: 'BioSynthetica Research',
-    headline: 'Clinical Biomarker Tracking for Research Practitioners',
-    tagline: 'Standardized laboratory assay integrations and Longitudinal Health Metrics.',
-    ctaText: 'View Research Kit',
-    ctaUrl: 'https://example.com/biosynthetica',
+    sponsorName: 'Eirvan Technologies',
+    headline: 'SEO Services & Organic Search Growth',
+    tagline: 'Technical SEO, on-page audits & link building. Contact: Tayyab Ashfaq',
+    ctaText: 'WhatsApp: +923176369458',
+    ctaUrl: 'https://wa.me/923176369458',
     badgeLabel: 'Sponsored',
     isEnabled: true
   }

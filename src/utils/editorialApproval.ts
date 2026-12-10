@@ -1,4 +1,5 @@
 import { Article } from '../types/blog';
+import { normalizeArticleTools } from './interactiveTools';
 
 /**
  * Default authorized editorial reviewer emails aligned cleanly with firestore.rules and auth-service.ts.
@@ -114,12 +115,39 @@ export function sha256Hex(input: string): string {
     .join('');
 }
 
+const dynamicAuthorizedReviewerEmails = new Set<string>();
+
+export function setDynamicAuthorizedReviewerEmails(emails: string[]): void {
+  dynamicAuthorizedReviewerEmails.clear();
+  for (const email of emails) {
+    if (typeof email === 'string') {
+      const normalized = email.trim().toLowerCase();
+      if (normalized) {
+        dynamicAuthorizedReviewerEmails.add(normalized);
+      }
+    }
+  }
+}
+
+export function addDynamicAuthorizedReviewerEmail(email?: string | null): void {
+  if (!email || typeof email !== 'string') return;
+  const normalized = email.trim().toLowerCase();
+  if (normalized) {
+    dynamicAuthorizedReviewerEmails.add(normalized);
+  }
+}
+
+export function getDynamicAuthorizedReviewerEmails(): string[] {
+  return Array.from(dynamicAuthorizedReviewerEmails);
+}
+
 export function isAuthorizedReviewerEmail(email?: string | null, extraAuthorizedEmails: string[] = []): boolean {
   if (!email || typeof email !== 'string') return false;
   const normalized = email.trim().toLowerCase();
   if (!normalized) return false;
   return (
     AUTHORIZED_REVIEWER_EMAILS.some(e => e.toLowerCase() === normalized) ||
+    dynamicAuthorizedReviewerEmails.has(normalized) ||
     extraAuthorizedEmails.some(e => e.trim().toLowerCase() === normalized)
   );
 }
@@ -130,6 +158,19 @@ export function isAuthorizedReviewerEmail(email?: string | null, extraAuthorized
  * and automatically invalidates prior approval sign-off.
  */
 export function computeArticleRevisionHash(article: Partial<Article>): string {
+  const normalizedTools = normalizeArticleTools(article.tools).map(t => ({
+    id: t.id,
+    title: t.title,
+    description: t.description,
+    instructions: t.instructions || '',
+    html: t.html.replace(/\r\n/g, '\n'),
+    css: t.css.replace(/\r\n/g, '\n'),
+    js: t.js.replace(/\r\n/g, '\n'),
+    position: t.position,
+    headingId: t.headingId || '',
+    isEnabled: t.isEnabled
+  }));
+
   const canonicalPayload = {
     title: (article.title || '').trim(),
     slug: (article.slug || '').trim().toLowerCase(),
@@ -173,7 +214,8 @@ export function computeArticleRevisionHash(article: Partial<Article>): string {
         publishedDate: (s.publishedDate || '').trim(),
         dateStatus: s.dateStatus || (s.publishedDate ? 'published' : 'undated-evergreen')
       }))
-      .filter(s => s.title && s.url)
+      .filter(s => s.title && s.url),
+    ...(normalizedTools.length > 0 ? { tools: normalizedTools } : {})
   };
 
   return sha256Hex(JSON.stringify(canonicalPayload));

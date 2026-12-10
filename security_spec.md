@@ -9,6 +9,10 @@
 6. **Categories & Topic Clusters (`/categories/{categoryId}`)**: Public editorial taxonomy readable by all visitors (`get`, `list`) for navigation, category hubs, and static SEO builds. All mutations (`create`, `update`, `delete`) are restricted strictly to verified Admins with strict schema, slug regex, bounded `clusters` (1–30), and bounded `faqs` (0–20) checks.
 7. **Editorial Masthead Authors (`/authors/{authorId}`)**: Public contributor profiles readable by all visitors (`get`, `list`) for About/Masthead, Author Dossier pages, Story Composer, and static SEO builds. All mutations (`create`, `update`, `delete`) are restricted strictly to verified Admins with strict schema, slug regex, bounded `expertise` (1–20), and allowlisted `socialLinks` checks.
 8. **Admin Whitelist (`/admins/{adminId}`)**: Admin-only read; all client writes strictly prohibited.
+9. **Interactive Article Tools (`/articles/{articleId}.tools`)**: Optional bounded list (`<= 10` items) of `ArticleInteractiveTool` maps authored/modified strictly by verified Admins, with bounded `html` (`<= 40KB`), `css` (`<= 30KB`), `js` (`<= 40KB`), strict placement enum, and mandatory `tools` tracking inside `hasSubstantiveArticleChanges()` and revision-hash editorial approval. Tool code executes exclusively inside `<iframe sandbox="allow-scripts">` (no `allow-same-origin`, no parent DOM/cookie/storage access).
+10. **Digital Products Public Catalog (`/digitalProducts/{productId}`)**: Published listings (`status == 'published'`) are readable publicly; draft listings remain strictly Admin-only. Public docs allowlist ONLY safe display/format metadata (`files` items contain `id`, `fileName`, `label`, `format`, `mimeType`, `sizeBytes`, `isSample`, `isPrimary`, `uploadedAt` — zero protected server disk keys or URLs). Non-admin updates are blocked except strict `+1` integer increment on `downloadCount` for published products.
+11. **Digital Products Private Storage Manifest (`/digitalProductPrivate/{productId}`)**: Strictly Admin-only for all reads and writes; stores protected server `storageKey` and `sha256` file digests isolated from public queries.
+12. **Digital Product Orders (`/digitalProductOrders/{orderId}`)**: Verified buyers may read only their own orders (`customerUid == request.auth.uid`) and create only `pending` orders tied to a published product with matching identity. Promoting an order to `paid` or modifying settlement fields is strictly Admin-only (or verified payment gateway backend).
 
 ## 2. Adversarial "Dirty Dozen" Payloads (All Must Return `PERMISSION_DENIED`)
 1. Anonymous `LIST /adMetrics` -> Denied.
@@ -24,3 +28,6 @@
 11. Unauthenticated or ordinary verified user `GET /media/m1`, `LIST /media`, `CREATE /media/m2`, or `DELETE /media/m1` -> Denied.
 12. Unauthenticated or ordinary user `CREATE/UPDATE/DELETE /categories/*` or `/authors/*`; or Admin creating invalid slug, empty `clusters: []`, empty `expertise: []`, or shadow field -> Denied.
 13. Any user (including admin) `WRITE /admins/new_uid` or `WRITE /unknown_collection/doc` -> Denied.
+14. Ordinary user `UPDATE /articles/art-pub` injecting `tools` or Admin writing invalid/oversized `tools` (`> 10` items, invalid `position`, shadow key, or stale `approval` on published `tools` edit) -> Denied.
+15. Unauthenticated/ordinary user `GET /digitalProducts/prod-draft`, `GET/LIST /digitalProductPrivate/*`, creating a `paid` order directly in `/digitalProductOrders/*`, or promoting own order to `paid` -> Denied.
+

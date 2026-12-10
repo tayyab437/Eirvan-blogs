@@ -13,12 +13,15 @@ export interface RouteState {
     | 'article'
     | 'products'
     | 'product'
+    | 'affiliate-product'
     | 'checkout-cart'
     | 'checkout-details'
     | 'checkout-payment'
     | 'checkout-confirmation'
     | 'bookmarks'
+    | 'tools'
     | 'about'
+    | 'advertise'
     | 'editorial-policy'
     | 'corrections-policy'
     | 'contact'
@@ -123,8 +126,20 @@ export function parseRoute(
     return { path: normalizedPath, pathname: normalizedPath, search, queryParams, visitSeq, routeType: 'bookmarks' };
   }
 
+  if (normalizedPath === '/tools') {
+    return { path: normalizedPath, pathname: normalizedPath, search, queryParams, visitSeq, routeType: 'tools' };
+  }
+
   if (normalizedPath === '/about') {
     return { path: normalizedPath, pathname: normalizedPath, search, queryParams, visitSeq, routeType: 'about' };
+  }
+
+  if (
+    normalizedPath === '/advertise' ||
+    normalizedPath === '/sponsor' ||
+    normalizedPath === '/sponsorships'
+  ) {
+    return { path: '/advertise', pathname: '/advertise', search, queryParams, visitSeq, routeType: 'advertise' };
   }
 
   if (normalizedPath === '/editorial-policy') {
@@ -155,8 +170,8 @@ export function parseRoute(
     return { path: normalizedPath, pathname: normalizedPath, search, queryParams, visitSeq, routeType: 'search' };
   }
 
-  if (normalizedPath === '/products' || normalizedPath === '/store') {
-    return { path: '/products', pathname: '/products', search, queryParams, visitSeq, routeType: 'products' };
+  if (normalizedPath === '/store' || normalizedPath === '/products') {
+    return { path: '/store', pathname: '/store', search, queryParams, visitSeq, routeType: 'products' };
   }
 
   if (normalizedPath === '/checkout' || normalizedPath === '/checkout/cart') {
@@ -175,11 +190,25 @@ export function parseRoute(
     return { path: normalizedPath, pathname: normalizedPath, search, queryParams, visitSeq, routeType: 'checkout-confirmation' };
   }
 
-  const productMatch = normalizedPath.match(/^\/product\/([^/]+)$/);
-  if (productMatch) {
+  const affiliateProductMatch = normalizedPath.match(/^\/store\/affiliate\/([^/]+)$/);
+  if (affiliateProductMatch) {
     return {
-      path: normalizedPath,
-      pathname: normalizedPath,
+      path: `/store/affiliate/${affiliateProductMatch[1]}`,
+      pathname: `/store/affiliate/${affiliateProductMatch[1]}`,
+      search,
+      queryParams,
+      visitSeq,
+      routeType: 'affiliate-product',
+      param: affiliateProductMatch[1]
+    };
+  }
+
+  const productMatch = normalizedPath.match(/^\/(?:store|product)\/([^/]+)$/);
+  if (productMatch) {
+    const canonicalProductPath = `/store/${productMatch[1]}`;
+    return {
+      path: canonicalProductPath,
+      pathname: canonicalProductPath,
       search,
       queryParams,
       visitSeq,

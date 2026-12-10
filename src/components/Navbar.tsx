@@ -25,6 +25,9 @@ interface NavbarProps {
   onToggleBookmarksView: () => void;
   isBookmarksView: boolean;
   isProductsView?: boolean;
+  onOpenStore?: () => void;
+  isToolsView?: boolean;
+  onOpenTools?: () => void;
   isAboutView?: boolean;
   onOpenAbout?: () => void;
   categories?: CategoryHubConfig[];
@@ -42,6 +45,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleBookmarksView,
   isBookmarksView,
   isProductsView,
+  onOpenStore,
+  isToolsView,
+  onOpenTools,
   isAboutView,
   onOpenAbout,
   categories
@@ -71,6 +77,8 @@ export const Navbar: React.FC<NavbarProps> = ({
       value: hub.name,
       url: `/category/${hub.slug}`
     })),
+    { label: 'Tools', value: 'tools', url: '/tools' },
+    { label: 'Store', value: 'store', url: '/store' },
     { label: 'About', value: 'about', url: '/about' }
   ];
 
@@ -78,7 +86,11 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const handleNavClick = (item: typeof navItems[0]) => {
     setIsMobileMenuOpen(false);
-    if (item.value === 'about') {
+    if (item.value === 'tools') {
+      onOpenTools?.();
+    } else if (item.value === 'store') {
+      onOpenStore?.();
+    } else if (item.value === 'about') {
       onOpenAbout?.();
     } else {
       onSelectCategory(item.value);
@@ -118,16 +130,23 @@ export const Navbar: React.FC<NavbarProps> = ({
           </Link>
 
           {/* Zone 2: Single-line Category Navigation */}
-          <nav aria-label="Primary Editorial Navigation" className="hidden lg:flex items-center gap-6 text-sm font-medium">
+          <nav aria-label="Primary Editorial Navigation" className="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium">
             {navItems.map(item => {
+              const isTools = item.value === 'tools';
+              const isStore = item.value === 'store';
               const isAbout = item.value === 'about';
-              const isActive = isAbout
-                ? Boolean(isAboutView)
-                : !isAdminView &&
-                  !isBookmarksView &&
-                  !isProductsView &&
-                  !isAboutView &&
-                  activeCategoryName === item.value;
+              const isActive = isTools
+                ? Boolean(isToolsView)
+                : isStore
+                  ? Boolean(isProductsView)
+                  : isAbout
+                    ? Boolean(isAboutView)
+                    : !isAdminView &&
+                      !isBookmarksView &&
+                      !isProductsView &&
+                      !isToolsView &&
+                      !isAboutView &&
+                      activeCategoryName === item.value;
 
               return (
                 <Link
@@ -246,10 +265,16 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <nav aria-label="Mobile Editorial Sections" className="space-y-1">
               {navItems.map(item => {
+                const isTools = item.value === 'tools';
+                const isStore = item.value === 'store';
                 const isAbout = item.value === 'about';
-                const isActive = isAbout
-                  ? Boolean(isAboutView)
-                  : !isAdminView && !isBookmarksView && activeCategoryName === item.value;
+                const isActive = isTools
+                  ? Boolean(isToolsView)
+                  : isStore
+                    ? Boolean(isProductsView)
+                    : isAbout
+                      ? Boolean(isAboutView)
+                      : !isAdminView && !isBookmarksView && !isProductsView && !isToolsView && activeCategoryName === item.value;
 
                 return (
                   <Link

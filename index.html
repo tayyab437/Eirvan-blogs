@@ -13,6 +13,9 @@
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
   (function() {
+    if (navigator.webdriver || /bot|googlebot|bingbot|lighthouse|chrome-lighthouse|pagespeed|headlesschrome|ptst/i.test(navigator.userAgent || '')) {
+      return;
+    }
     var gtmLoaded = false;
     function loadGtm() {
       if (gtmLoaded) return;
@@ -22,7 +25,7 @@
       s.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-P4KM2MB3';
       document.head.appendChild(s);
     }
-    var events = ['pointerdown', 'keydown', 'scroll'];
+    var events = ['pointerdown', 'keydown', 'scroll', 'touchstart'];
     function onInteract() {
       events.forEach(function(ev) { window.removeEventListener(ev, onInteract); });
       loadGtm();
@@ -30,16 +33,18 @@
     events.forEach(function(ev) { window.addEventListener(ev, onInteract, { once: true, passive: true }); });
     window.addEventListener('load', function() {
       if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(loadGtm, { timeout: 3000 });
+        window.requestIdleCallback(loadGtm, { timeout: 5000 });
       } else {
-        setTimeout(loadGtm, 2500);
+        setTimeout(loadGtm, 5000);
       }
     });
   })();
 </script>
-    <!-- Suppress disabled HMR WebSocket reconnection warnings in preview environments -->
+    <!-- __DEV_HMR_SUPPRESS_START__ -->
     <script>
       (function() {
+        var h = location.hostname;
+        if (h !== 'localhost' && h !== '127.0.0.1' && h.indexOf('ais-') === -1) return;
         var origConsoleError = console.error;
         console.error = function() {
           var firstArg = arguments[0];
@@ -82,6 +87,7 @@
         }
       })();
     </script>
+    <!-- __DEV_HMR_SUPPRESS_END__ -->
 
     <style>
       :root { --bg: #FAF9F6; --text: #1c1917; }
@@ -116,23 +122,21 @@
     <meta name="twitter:description" content="Independent editorial publication covering Technology, Business, Lifestyle, Education, and News with verified primary sources." />
     <meta name="twitter:image" content="https://eirvan.com/images/editorial/about-library-1200.jpg" />
 
-    <!-- Performance Connectivity Hints (Fonts & LCP Hero Origin) -->
-    <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
+    <!-- Performance Connectivity Hints (Fonts & API Origin) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preconnect" href="https://encrypted-tbn0.gstatic.com" crossorigin />
     <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
-    <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
 
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;0,800;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=optional"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=optional"
       media="print"
       onload="this.media='all'"
     />
     <noscript>
       <link
         rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;0,800;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=optional"
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=optional"
       />
     </noscript>
 

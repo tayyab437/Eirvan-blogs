@@ -1,768 +1,560 @@
-import React, { useState, useEffect } from 'react';
-import { Product, CheckoutStep, CheckoutCustomerInfo, CheckoutPaymentInfo, OrderConfirmation } from '../types/products';
-import { PRODUCTS } from '../data/products';
-import { navigate, Link } from '../utils/router';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ShieldCheck,
-  Lock,
-  ArrowRight,
+  AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   CreditCard,
-  Building,
-  Mail,
-  User,
-  MapPin,
   Download,
-  Sparkles,
+  Loader2,
+  Lock,
+  LogOut,
+  ShieldCheck,
   ShoppingBag,
-  Zap,
-  Globe,
-  Tag
+  UserCheck,
 } from 'lucide-react';
+import type { CheckoutStep, DigitalProduct, DigitalProductOrder } from '../types/products';
+import { DIGITAL_PRODUCT_TYPE_LABELS } from '../types/products';
+import { formatProductPrice, getEffectiveProductPrice } from '../data/products';
+import {
+  PAKISTAN_PAYMENT_GATEWAYS,
+  activePaymentGatewayAdapter,
+  triggerProtectedProductDownload,
+} from '../services/payment-gateway';
+import { FirebaseAdminService } from '../services/firebase-admin';
+import { Link, navigate } from '../utils/router';
 
 interface CheckoutViewProps {
   initialStep: CheckoutStep;
+  products: DigitalProduct[];
   selectedProductSlug?: string;
 }
 
 export const CheckoutView: React.FC<CheckoutViewProps> = ({
   initialStep,
-  selectedProductSlug
+  products,
+  selectedProductSlug,
 }) => {
-  // Find product from slug or default to flagship pass
-  const [selectedProduct, setSelectedProduct] = useState<Product>(() => {
-    if (selectedProductSlug) {
-      const match = PRODUCTS.find(p => p.slug === selectedProductSlug);
-      if (match) return match;
-    }
-    return PRODUCTS[0];
-  });
+  const [selectedSlug, setSelectedSlug] = useState<string>(
+    selectedProductSlug || products[0]?.slug || ''
+  );
 
-  const [quantity, setQuantity] = useState<number>(1);
-  const [promoCode, setPromoCode] = useState<string>('');
-  const [discountPercent, setDiscountPercent] = useState<number>(0);
-  const [promoAppliedMessage, setPromoAppliedMessage] = useState<string>('');
-
-  const [customerInfo, setCustomerInfo] = useState<CheckoutCustomerInfo>({
-    email: '',
-    firstName: '',
-    lastName: '',
-    company: '',
-    address: '100 Montgomery St, Suite 1200',
-    city: 'San Francisco',
-    country: 'United States',
-    postalCode: '94104',
-    vatNumber: ''
-  });
-
-  const [paymentInfo, setPaymentInfo] = useState<CheckoutPaymentInfo>({
-    method: 'card',
-    cardholderName: '',
-    cardNumber: '•••• •••• •••• 4242',
-    expiry: '12/28',
-    cvc: '888'
-  });
-
-  const [completedOrder, setCompletedOrder] = useState<OrderConfirmation | null>(() => {
-    try {
-      const saved = localStorage.getItem('eirvan_last_order');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [errorMsg, setErrorMsg] = useState<string>('');
-
-  // Update selected product if slug prop changes
   useEffect(() => {
     if (selectedProductSlug) {
-      const match = PRODUCTS.find(p => p.slug === selectedProductSlug);
-      if (match) setSelectedProduct(match);
+      setSelectedSlug(selectedProductSlug);
+    } else if (!selectedSlug && products[0]?.slug) {
+      setSelectedSlug(products[0].slug);
     }
-  }, [selectedProductSlug]);
+  }, [selectedProductSlug, products, selectedSlug]);
 
-  const handleApplyPromo = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = promoCode.trim().toUpperCase();
-    if (clean === 'ALPHA20' || clean === 'RESEARCH20') {
-      setDiscountPercent(20);
-      setPromoAppliedMessage('20% Institutional Discount Applied!');
-      setErrorMsg('');
-    } else if (clean === 'EIRVAN10') {
-      setDiscountPercent(10);
-      setPromoAppliedMessage('10% Welcome Discount Applied!');
-      setErrorMsg('');
-    } else {
-      setErrorMsg('Invalid promo code. Try ALPHA20 for 20% off.');
-      setPromoAppliedMessage('');
+  const selectedProduct = useMemo(() => {
+    return (
+      products.find(p => p.slug === selectedSlug || p.id === selectedSlug) || products[0] || null
+    );
+  }, [products, selectedSlug]);
+
+  const [buyerUser, setBuyerUser] = useState<{
+    uid: string;
+    email: string;
+    displayName: string;
+    emailVerified: boolean;
+  } | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [customerOrders, setCustomerOrders] = useState<DigitalProductOrder[]>([]);
+  const [isCreatingOrder, setIsCreatingOrder] = useState(false);
+  const [createdOrder, setCreatedOrder] = useState<DigitalProductOrder | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusSuccess, setStatusSuccess] = useState<string | null>(null);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+
+  // Subscribe to Firebase buyer session & customer orders
+  useEffect(() => {
+    let active = true;
+    let unsubAuth: (() => void) | null = null;
+    let unsubOrders: (() => void) | null = null;
+
+    Promise.all([
+      import('../services/firebase-config'),
+      import('firebase/auth'),
+      import('../services/firebase-sync'),
+    ])
+      .then(async ([{ getFirebaseAuth }, { onAuthStateChanged }, { FirebaseSyncService }]) => {
+        if (!active) return;
+        const { auth } = await getFirebaseAuth();
+        if (!active) return;
+        unsubAuth = onAuthStateChanged(auth, user => {
+          if (unsubOrders) {
+            unsubOrders();
+            unsubOrders = null;
+          }
+          if (!active) return;
+          setIsAuthReady(true);
+          if (!user || !user.email) {
+            setBuyerUser(null);
+            setCustomerOrders([]);
+            return;
+          }
+          setBuyerUser({
+            uid: user.uid,
+            email: user.email,
+            displayName: user.displayName || user.email.split('@')[0] || 'Reader',
+            emailVerified: Boolean(user.emailVerified),
+          });
+          void FirebaseSyncService.subscribeCustomerOrders(user.uid, list => {
+            if (active) setCustomerOrders(list);
+          }).then(fn => {
+            if (active) unsubOrders = fn;
+            else fn();
+          });
+        });
+      })
+      .catch(() => {
+        if (active) setIsAuthReady(true);
+      });
+
+    return () => {
+      active = false;
+      if (unsubAuth) unsubAuth();
+      if (unsubOrders) unsubOrders();
+    };
+  }, []);
+
+  const handleGoogleSignIn = async () => {
+    setStatusError(null);
+    try {
+      const [{ getFirebaseAuth }, { signInWithPopup }] = await Promise.all([
+        import('../services/firebase-config'),
+        import('firebase/auth'),
+      ]);
+      const { auth, googleProvider } = await getFirebaseAuth();
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setStatusError(
+        err instanceof Error ? err.message : 'Unable to sign in with Google right now.'
+      );
     }
   };
 
-  const rawSubtotal = selectedProduct.price * quantity;
-  const discountAmount = Number(((rawSubtotal * discountPercent) / 100).toFixed(2));
-  const subtotalAfterDiscount = rawSubtotal - discountAmount;
-  const estimatedTax = Number((subtotalAfterDiscount * 0.08).toFixed(2));
-  const finalTotal = Number((subtotalAfterDiscount + estimatedTax).toFixed(2));
-
-  const stepsList: { id: CheckoutStep; label: string; url: string }[] = [
-    { id: 'cart', label: '1. Review Plan', url: `/checkout?product=${selectedProduct.slug}` },
-    { id: 'details', label: '2. Customer Info', url: `/checkout/details?product=${selectedProduct.slug}` },
-    { id: 'payment', label: '3. Secure Payment', url: `/checkout/payment?product=${selectedProduct.slug}` },
-    { id: 'confirmation', label: '4. Confirmation', url: `/checkout/confirmation` }
-  ];
-
-  const handleGoToDetails = () => {
-    navigate(`/checkout/details?product=${selectedProduct.slug}`);
+  const handleSignOut = async () => {
+    try {
+      const [{ getFirebaseAuth }, { signOut }] = await Promise.all([
+        import('../services/firebase-config'),
+        import('firebase/auth'),
+      ]);
+      const { auth } = await getFirebaseAuth();
+      await signOut(auth);
+    } catch {}
   };
 
-  const handleGoToPayment = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customerInfo.email || !customerInfo.firstName || !customerInfo.lastName) {
-      setErrorMsg('Please provide your email and full name to continue.');
+  const handleCreatePendingOrder = async () => {
+    if (!selectedProduct) return;
+    setStatusError(null);
+    setStatusSuccess(null);
+
+    if (!buyerUser || !buyerUser.emailVerified) {
+      setStatusError('Please sign in with a verified Google account first so your order links safely.');
       return;
     }
-    setErrorMsg('');
-    navigate(`/checkout/payment?product=${selectedProduct.slug}`);
+
+    setIsCreatingOrder(true);
+    try {
+      const order = await FirebaseAdminService.createPendingDigitalProductOrder({
+        product: selectedProduct,
+        gatewayProvider: activePaymentGatewayAdapter.id,
+        customerName: buyerUser.displayName,
+      });
+
+      const session = await activePaymentGatewayAdapter.createCheckoutSession({
+        orderId: order.id,
+        product: selectedProduct,
+        customerUid: buyerUser.uid,
+        customerEmail: buyerUser.email,
+        customerName: buyerUser.displayName,
+        returnUrl: `${window.location.origin}/checkout/confirmation?product=${selectedProduct.slug}`,
+      });
+
+      setCreatedOrder(order);
+
+      if (session.supported && session.checkoutUrl) {
+        window.location.assign(session.checkoutUrl);
+        return;
+      }
+
+      setStatusSuccess(
+        session.unavailableReason ||
+          `Pending order reference ${order.id} created. Payment gateway processing is currently pending activation.`
+      );
+      navigate(`/checkout/confirmation?product=${selectedProduct.slug}`, { replace: true });
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Unable to register checkout order.');
+    } finally {
+      setIsCreatingOrder(false);
+    }
   };
 
-  const handleExecutePayment = (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsProcessing(true);
-    setErrorMsg('');
-
-    setTimeout(() => {
-      setIsProcessing(false);
-      const newOrder: OrderConfirmation = {
-        orderId: `EIR-${Math.floor(100000 + Math.random() * 900000)}-PRO`,
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        customer: customerInfo,
-        items: [
-          {
-            product: selectedProduct,
-            quantity,
-            subtotal: rawSubtotal
-          }
-        ],
-        discount: discountAmount,
-        tax: estimatedTax,
-        total: finalTotal,
-        paymentMethod: paymentInfo.method === 'card' ? 'Visa / Mastercard (•••• 4242)' : paymentInfo.method === 'crypto' ? 'USDC Settlement' : 'Digital Wallet',
-        downloadToken: `DL-EIRVAN-${Math.random().toString(36).substring(2, 10).toUpperCase()}`
-      };
-
-      setCompletedOrder(newOrder);
-      try {
-        localStorage.setItem('eirvan_last_order', JSON.stringify(newOrder));
-      } catch {}
-
-      navigate('/checkout/confirmation');
-    }, 750);
+  const handleDownloadPaidOrder = async (order: DigitalProductOrder) => {
+    const product = products.find(p => p.id === order.productId);
+    const primary =
+      product?.files.find(f => f.isPrimary && !f.isSample) || product?.files[0];
+    setDownloadingKey(order.id);
+    setStatusError(null);
+    try {
+      const res = await triggerProtectedProductDownload({
+        productId: order.productId,
+        slug: order.productSlug,
+        fileId: primary?.id,
+        fileName: primary?.fileName,
+        orderId: order.id,
+      });
+      setStatusSuccess(`Download started: ${res.fileName}`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Download verification failed.');
+    } finally {
+      setDownloadingKey(null);
+    }
   };
+
+  const handleFreeProductDownload = async (product: DigitalProduct) => {
+    const primary = product.files.find(f => f.isPrimary && !f.isSample) || product.files[0];
+    if (!primary) return;
+    setDownloadingKey(product.id);
+    setStatusError(null);
+    try {
+      const res = await triggerProtectedProductDownload({
+        productId: product.id,
+        slug: product.slug,
+        fileId: primary.id,
+        fileName: primary.fileName,
+      });
+      setStatusSuccess(`Download started: ${res.fileName}`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Free download failed.');
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
+  const existingPaidOrder = selectedProduct
+    ? customerOrders.find(o => o.productId === selectedProduct.id && o.status === 'paid') || null
+    : null;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-10">
-      {/* Checkout Progress Stepper with Explicit URL Badges */}
-      <div className="bg-white rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-xs">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {stepsList.map((step, idx) => {
-            const isCurrent = initialStep === step.id;
-            const isPassed =
-              (initialStep === 'details' && step.id === 'cart') ||
-              (initialStep === 'payment' && (step.id === 'cart' || step.id === 'details')) ||
-              (initialStep === 'confirmation');
-
-            return (
-              <div
-                key={step.id}
-                onClick={() => {
-                  if (isPassed && step.id !== 'confirmation') {
-                    navigate(step.url);
-                  }
-                }}
-                className={`p-3 rounded-2xl border transition-all text-left ${
-                  isCurrent
-                    ? 'bg-blue-50/80 border-blue-500 shadow-xs text-blue-900 font-bold'
-                    : isPassed
-                    ? 'bg-emerald-50/50 border-emerald-200 text-slate-700 cursor-pointer hover:bg-emerald-50'
-                    : 'bg-slate-50 border-slate-200 text-slate-400 opacity-60'
-                }`}
-              >
-                <div className="flex items-center justify-between text-xs font-mono mb-1">
-                  <span className="truncate">{step.label}</span>
-                  {isPassed && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
-                </div>
-                <div className="text-[10px] font-mono text-slate-400 truncate">
-                  {step.url.split('?')[0]}
-                </div>
-              </div>
-            );
-          })}
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8">
+      <header className="border-b border-stone-200 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <div className="text-xs font-mono uppercase tracking-widest text-stone-500">
+            EIRVAN Digital Store · Checkout &amp; Order Portal
+          </div>
+          <h1 className="text-3xl font-serif font-bold text-stone-900 mt-1">
+            {initialStep === 'confirmation' ? 'Orders & Verified Downloads' : 'Digital Edition Checkout'}
+          </h1>
         </div>
-      </div>
+        <Link
+          href="/store"
+          className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Return to Store</span>
+        </Link>
+      </header>
 
-      {errorMsg && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
-          <span>{errorMsg}</span>
+      {statusError && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{statusError}</span>
         </div>
       )}
 
-      {/* STEP 1: REVIEW CART / PLAN (/checkout) */}
-      {initialStep === 'cart' && (
+      {statusSuccess && (
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{statusSuccess}</span>
+        </div>
+      )}
+
+      {/* Buyer Identity Bar */}
+      <section
+        aria-label="Customer Account Verification"
+        className="bg-white border border-stone-200 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      >
+        <div className="space-y-1">
+          <div className="text-xs font-mono uppercase tracking-wider text-stone-500 font-semibold flex items-center gap-1.5">
+            <UserCheck className="w-4 h-4 text-blue-900" />
+            <span>Customer Account &amp; Order Ownership</span>
+          </div>
+          {!isAuthReady ? (
+            <p className="text-xs text-stone-500">Checking account session...</p>
+          ) : buyerUser ? (
+            <p className="text-sm text-stone-800">
+              Signed in as <strong>{buyerUser.displayName}</strong> ({buyerUser.email})
+            </p>
+          ) : (
+            <p className="text-xs text-stone-600">
+              Sign in with Google to link your digital product order and unlock paid deliverables cleanly.
+            </p>
+          )}
+        </div>
+
+        {buyerUser ? (
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="px-3.5 py-2 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign Out</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void handleGoogleSignIn()}
+            className="px-4 py-2.5 rounded-lg bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer shrink-0"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Continue with Google</span>
+          </button>
+        )}
+      </section>
+
+      {/* Product Checkout Box */}
+      {selectedProduct && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div>
-                <span className="text-[11px] font-mono uppercase tracking-wider text-blue-600 font-bold">Step 1 of 4</span>
-                <h1 className="text-2xl font-serif font-black text-slate-900">Review Selection</h1>
+          <div className="lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 space-y-6">
+            <div className="space-y-2 border-b border-stone-100 pb-4">
+              <div className="text-[11px] font-mono uppercase text-blue-900 font-semibold">
+                {DIGITAL_PRODUCT_TYPE_LABELS[selectedProduct.productType]} · {selectedProduct.category}
               </div>
-              <span className="text-xs font-mono text-slate-400">URL: /checkout</span>
+              <h2 className="text-2xl font-serif font-bold text-stone-900">
+                {selectedProduct.title}
+              </h2>
+              <p className="text-xs sm:text-sm text-stone-600">{selectedProduct.shortDescription}</p>
             </div>
 
-            {/* Selected Product Card */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-              <img
-                src={selectedProduct.featuredImage}
-                alt={selectedProduct.title}
-                className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0"
-              />
-              <div className="flex-1 space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-mono uppercase bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-bold">
-                    {selectedProduct.category}
-                  </span>
-                  <span className="text-xs font-mono text-slate-500">{selectedProduct.format}</span>
-                </div>
-                <h2 className="text-base font-serif font-bold text-slate-900 leading-snug">
-                  {selectedProduct.title}
-                </h2>
-                <p className="text-xs text-slate-500 line-clamp-1">{selectedProduct.subtitle}</p>
+            {products.length > 1 && (
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                  Switch Selected Digital Product
+                </label>
+                <select
+                  value={selectedProduct.slug}
+                  onChange={e => {
+                    setSelectedSlug(e.target.value);
+                    navigate(`/checkout/payment?product=${e.target.value}`, { replace: true });
+                  }}
+                  className="w-full px-3.5 py-2 text-xs bg-stone-50 border border-stone-200 rounded-lg"
+                >
+                  {products.map(p => (
+                    <option key={p.id} value={p.slug}>
+                      {p.title} — {p.accessType === 'free' ? 'Free' : formatProductPrice(getEffectiveProductPrice(p), p.currency)}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div className="text-right sm:pl-4">
-                <span className="text-xl font-serif font-black text-slate-900">${selectedProduct.price}</span>
-                {selectedProduct.originalPrice && (
-                  <span className="text-xs text-slate-400 line-through block font-mono">
-                    ${selectedProduct.originalPrice}
+            )}
+
+            {selectedProduct.accessType === 'free' ? (
+              <div className="p-5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3">
+                <div className="text-sm font-serif font-bold text-stone-900">
+                  Open Access Free Resource
+                </div>
+                <p className="text-xs text-stone-700">
+                  No checkout payment is required for this resource. Download the protected package directly below.
+                </p>
+                <button
+                  type="button"
+                  disabled={downloadingKey === selectedProduct.id}
+                  onClick={() => void handleFreeProductDownload(selectedProduct)}
+                  className="px-5 py-2.5 rounded-lg bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  {downloadingKey === selectedProduct.id ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>Download Free Deliverable</span>
+                </button>
+              </div>
+            ) : existingPaidOrder ? (
+              <div className="p-5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3">
+                <div className="text-sm font-serif font-bold text-stone-900">
+                  Verified Purchase Confirmed ({existingPaidOrder.id})
+                </div>
+                <p className="text-xs text-stone-700">
+                  Your account owns this digital edition. You can download your protected files anytime.
+                </p>
+                <button
+                  type="button"
+                  disabled={downloadingKey === existingPaidOrder.id}
+                  onClick={() => void handleDownloadPaidOrder(existingPaidOrder)}
+                  className="px-5 py-2.5 rounded-lg bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Purchased Files</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {/* Honest Gateway Pending Architecture Card (Never simulates fake card fields or fake payment) */}
+                <div className="p-5 rounded-xl bg-[#FAF9F6] border border-stone-200 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-mono uppercase font-bold text-blue-900">
+                    <CreditCard className="w-4 h-4" />
+                    <span>{activePaymentGatewayAdapter.displayName}</span>
+                  </div>
+                  <p className="text-xs text-stone-700 leading-relaxed">
+                    {activePaymentGatewayAdapter.getConfigurationSummary()}
+                  </p>
+                  <div className="text-[11px] text-stone-600 space-y-1 pt-2 border-t border-stone-200">
+                    <div className="font-semibold text-stone-800">Supported Gateway Adapters Prepared:</div>
+                    <div>
+                      {PAKISTAN_PAYMENT_GATEWAYS.filter(g => g.status !== 'deprecated')
+                        .map(g => `${g.name} (${g.currencies.join('/')})`)
+                        .join(' · ')}
+                    </div>
+                  </div>
+                </div>
+
+                {createdOrder && (
+                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 text-xs space-y-1 font-mono">
+                    <div className="text-stone-900 font-bold">Order Registered: {createdOrder.id}</div>
+                    <div className="text-stone-600">
+                      Status: <span className="uppercase font-semibold">{createdOrder.status}</span> ·{' '}
+                      Amount: {formatProductPrice(createdOrder.amount, createdOrder.currency)}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                  <Link
+                    href={`/store/${selectedProduct.slug}`}
+                    className="text-xs font-semibold text-stone-600 hover:text-stone-900 inline-flex items-center gap-1"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Product Details</span>
+                  </Link>
+
+                  <button
+                    type="button"
+                    disabled={isCreatingOrder || !buyerUser}
+                    onClick={() => void handleCreatePendingOrder()}
+                    className="px-5 py-3 rounded-xl bg-stone-900 hover:bg-blue-900 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    {isCreatingOrder ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ArrowRight className="w-4 h-4" />
+                    )}
+                    <span>
+                      {buyerUser
+                        ? 'Register Order Reference (Gateway Pending)'
+                        : 'Sign In Above to Continue'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Order Summary Sidebar */}
+          <aside className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
+            <h3 className="text-base font-serif font-bold text-stone-900 border-b border-stone-100 pb-3">
+              Order Summary
+            </h3>
+            <div className="space-y-2 text-xs">
+              <div className="flex justify-between gap-2 text-stone-700">
+                <span>Item</span>
+                <span className="font-semibold text-stone-900 text-right">{selectedProduct.title}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-stone-700">
+                <span>Files Attached</span>
+                <span className="font-mono">{selectedProduct.files.length}</span>
+              </div>
+              <div className="flex justify-between items-baseline pt-3 border-t border-stone-200 text-base font-serif font-bold text-stone-900">
+                <span>Total</span>
+                <span className="font-mono text-blue-900">
+                  {selectedProduct.accessType === 'free'
+                    ? 'Free'
+                    : formatProductPrice(getEffectiveProductPrice(selectedProduct), selectedProduct.currency)}
+                </span>
+              </div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 text-[11px] text-stone-600 flex items-start gap-2">
+              <Lock className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
+              <span>
+                No card numbers or CVC codes are stored on EIRVAN servers. Paid checkout redirects through verified merchant processors once enabled.
+              </span>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Customer Purchase History & Order Status Table */}
+      <section
+        aria-label="Purchase History"
+        className="bg-white border border-stone-200 rounded-2xl overflow-hidden"
+      >
+        <div className="p-5 border-b border-stone-200 flex items-center justify-between bg-stone-50">
+          <div className="flex items-center gap-2">
+            <ShoppingBag className="w-4 h-4 text-blue-900" />
+            <h2 className="font-serif font-bold text-base text-stone-900">
+              Your Purchase History ({customerOrders.length})
+            </h2>
+          </div>
+          <span className="text-[11px] font-mono text-stone-500">
+            Real-time verified Firestore order ledger
+          </span>
+        </div>
+
+        {!buyerUser ? (
+          <div className="p-8 text-center text-xs text-stone-600">
+            Sign in with Google above to view your past orders and download verified digital purchases.
+          </div>
+        ) : customerOrders.length === 0 ? (
+          <div className="p-8 text-center text-xs text-stone-500">
+            No orders found for {buyerUser.email}.
+          </div>
+        ) : (
+          <div className="divide-y divide-stone-100">
+            {customerOrders.map(order => (
+              <div
+                key={order.id}
+                className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="font-serif font-bold text-sm text-stone-900">
+                    {order.productTitle}
+                  </div>
+                  <div className="font-mono text-[11px] text-stone-500">
+                    Order {order.id} · {formatProductPrice(order.amount, order.currency)} ·{' '}
+                    <span className="uppercase font-semibold">{order.status}</span> ·{' '}
+                    {order.createdAt ? order.createdAt.split('T')[0] : ''}
+                  </div>
+                </div>
+
+                {order.status === 'paid' ? (
+                  <button
+                    type="button"
+                    disabled={downloadingKey === order.id}
+                    onClick={() => void handleDownloadPaidOrder(order)}
+                    className="px-4 py-2 rounded-lg bg-stone-900 hover:bg-blue-900 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    {downloadingKey === order.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    <span>Download Deliverable</span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-stone-500">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Awaiting verified gateway settlement</span>
                   </span>
                 )}
               </div>
-            </div>
-
-            {/* Alternative Product Switcher */}
-            <div className="space-y-2 pt-2">
-              <label className="text-xs font-mono uppercase tracking-wider text-slate-500 font-bold block">
-                Switch or Select Alternative Research Dossier:
-              </label>
-              <select
-                aria-label="Select alternative publication"
-                value={selectedProduct.id}
-                onChange={(e) => {
-                  const match = PRODUCTS.find(p => p.id === e.target.value);
-                  if (match) {
-                    setSelectedProduct(match);
-                    navigate(`/checkout?product=${match.slug}`, { replace: true, scroll: false });
-                  }
-                }}
-                className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-              >
-                {PRODUCTS.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} — ${p.price} ({p.format})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Promo Code Form */}
-            <form onSubmit={handleApplyPromo} className="pt-4 border-t border-slate-100 flex gap-2">
-              <div className="relative flex-1">
-                <Tag className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                <input
-                  type="text"
-                  placeholder="Promo code (e.g. ALPHA20)"
-                  aria-label="Promotional Code"
-                  value={promoCode}
-                  onChange={(e) => setPromoCode(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono uppercase focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                />
-              </div>
-              <button
-                type="submit"
-                className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                Apply
-              </button>
-            </form>
-            {promoAppliedMessage && (
-              <p className="text-xs text-emerald-600 font-medium">{promoAppliedMessage}</p>
-            )}
-
-            <div className="pt-4 flex items-center justify-between">
-              <Link href="/products" className="text-xs font-mono text-slate-500 hover:text-slate-800 flex items-center gap-1">
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Return to Store</span>
-              </Link>
-              <button
-                onClick={handleGoToDetails}
-                className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer hover:scale-[1.01]"
-              >
-                <span>Continue to Customer Info</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
+            ))}
           </div>
-
-          {/* Right Summary */}
-          <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-4">
-            <h3 className="text-lg font-serif font-bold text-slate-900 border-b border-slate-100 pb-3">Order Breakdown</h3>
-            <div className="space-y-2.5 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>Subtotal:</span>
-                <span className="font-mono font-semibold">${rawSubtotal.toFixed(2)}</span>
-              </div>
-              {discountPercent > 0 && (
-                <div className="flex justify-between text-emerald-600 font-semibold">
-                  <span>Discount ({discountPercent}%):</span>
-                  <span className="font-mono">-${discountAmount.toFixed(2)}</span>
-                </div>
-              )}
-              <div className="flex justify-between text-slate-600">
-                <span>Estimated Tax (8%):</span>
-                <span className="font-mono">${estimatedTax.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-base font-serif font-black text-slate-900 pt-3 border-t border-slate-200">
-                <span>Total Due:</span>
-                <span className="font-mono text-blue-600">${finalTotal.toFixed(2)}</span>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-500 space-y-1.5 font-mono">
-              <div className="flex items-center gap-2 text-slate-700 font-semibold">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Guaranteed Institutional Deliverables</span>
-              </div>
-              <p>Includes complete high-resolution figures, editable datasets, and tax-compliant commercial licensing.</p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 2: CUSTOMER & BILLING INFO (/checkout/details) */}
-      {initialStep === 'details' && (
-        <form onSubmit={handleGoToPayment} className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div>
-                <span className="text-[11px] font-mono uppercase tracking-wider text-blue-600 font-bold">Step 2 of 4</span>
-                <h1 className="text-2xl font-serif font-black text-slate-900">Customer &amp; Billing Details</h1>
-              </div>
-              <span className="text-xs font-mono text-slate-400">URL: /checkout/details</span>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                  Work / Personal Email *
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                  <input
-                    type="email"
-                    required
-                    placeholder="analyst@firm.com"
-                    value={customerInfo.email}
-                    onChange={(e) => setCustomerInfo({ ...customerInfo, email: e.target.value })}
-                    className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                  />
-                </div>
-                <span className="text-[10px] text-slate-400 font-mono mt-1 block">Your license key and download link will be dispatched here.</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                    First Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Jane"
-                    value={customerInfo.firstName}
-                    onChange={(e) => setCustomerInfo({ ...customerInfo, firstName: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                    Last Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Doe"
-                    value={customerInfo.lastName}
-                    onChange={(e) => setCustomerInfo({ ...customerInfo, lastName: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                    Company / Organization (Optional)
-                  </label>
-                  <div className="relative">
-                    <Building className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                    <input
-                      type="text"
-                      placeholder="Apex Quantitative Capital"
-                      value={customerInfo.company}
-                      onChange={(e) => setCustomerInfo({ ...customerInfo, company: e.target.value })}
-                      className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                    VAT / Tax Exemption ID (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="US-EIN or EU-VAT"
-                    value={customerInfo.vatNumber}
-                    onChange={(e) => setCustomerInfo({ ...customerInfo, vatNumber: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden font-mono"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                  Billing Street Address
-                </label>
-                <div className="relative">
-                  <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                  <input
-                    type="text"
-                    value={customerInfo.address}
-                    onChange={(e) => setCustomerInfo({ ...customerInfo, address: e.target.value })}
-                    className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">City</label>
-                  <input
-                    type="text"
-                    value={customerInfo.city}
-                    onChange={(e) => setCustomerInfo({ ...customerInfo, city: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">Postal Code</label>
-                  <input
-                    type="text"
-                    value={customerInfo.postalCode}
-                    onChange={(e) => setCustomerInfo({ ...customerInfo, postalCode: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">Country</label>
-                  <input
-                    type="text"
-                    value={customerInfo.country}
-                    onChange={(e) => setCustomerInfo({ ...customerInfo, country: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-4 flex items-center justify-between border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => navigate(`/checkout?product=${selectedProduct.slug}`)}
-                className="text-xs font-mono text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Cart</span>
-              </button>
-              <button
-                type="submit"
-                className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer hover:scale-[1.01]"
-              >
-                <span>Continue to Payment</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Right Summary */}
-          <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-4">
-            <h3 className="text-lg font-serif font-bold text-slate-900 border-b border-slate-100 pb-3">Selected Plan</h3>
-            <div className="text-xs space-y-1">
-              <div className="font-semibold text-slate-900">{selectedProduct.title}</div>
-              <div className="text-slate-500 font-mono">{selectedProduct.format}</div>
-            </div>
-            <div className="pt-3 border-t border-slate-100 flex justify-between items-baseline font-serif">
-              <span className="text-xs font-mono uppercase text-slate-500">Total:</span>
-              <span className="text-2xl font-black text-blue-600 font-mono">${finalTotal.toFixed(2)}</span>
-            </div>
-          </div>
-        </form>
-      )}
-
-      {/* STEP 3: SECURE PAYMENT (/checkout/payment) */}
-      {initialStep === 'payment' && (
-        <form onSubmit={handleExecutePayment} className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div>
-                <span className="text-[11px] font-mono uppercase tracking-wider text-blue-600 font-bold">Step 3 of 4</span>
-                <h1 className="text-2xl font-serif font-black text-slate-900">Select Payment Method</h1>
-              </div>
-              <span className="text-xs font-mono text-slate-400">URL: /checkout/payment</span>
-            </div>
-
-            {/* Payment Mode Selector */}
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { id: 'card', label: 'Credit Card', icon: CreditCard },
-                { id: 'apple-pay', label: 'Digital Wallet', icon: Zap },
-                { id: 'crypto', label: 'USDC Web3', icon: Globe }
-              ].map(mode => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  onClick={() => setPaymentInfo({ ...paymentInfo, method: mode.id as any })}
-                  className={`p-3 rounded-2xl border text-center transition-all cursor-pointer ${
-                    paymentInfo.method === mode.id
-                      ? 'bg-blue-50 border-blue-500 text-blue-900 font-bold shadow-xs'
-                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <mode.icon className="w-5 h-5 mx-auto mb-1 text-blue-600" />
-                  <span className="text-xs">{mode.label}</span>
-                </button>
-              ))}
-            </div>
-
-            {paymentInfo.method === 'card' && (
-              <div className="space-y-4 pt-2">
-                <div>
-                  <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                    Cardholder Full Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Jane Doe"
-                    value={paymentInfo.cardholderName || (customerInfo.firstName ? `${customerInfo.firstName} ${customerInfo.lastName}` : 'Jane Doe')}
-                    onChange={(e) => setPaymentInfo({ ...paymentInfo, cardholderName: e.target.value })}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                    Card Number
-                  </label>
-                  <div className="relative">
-                    <CreditCard className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                    <input
-                      type="text"
-                      required
-                      value={paymentInfo.cardNumber}
-                      onChange={(e) => setPaymentInfo({ ...paymentInfo, cardNumber: e.target.value })}
-                      className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono tracking-wider focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                      Expiration (MM/YY)
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={paymentInfo.expiry}
-                      onChange={(e) => setPaymentInfo({ ...paymentInfo, expiry: e.target.value })}
-                      className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-center focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-mono uppercase text-slate-600 font-bold mb-1">
-                      Security CVC
-                    </label>
-                    <input
-                      type="password"
-                      maxLength={4}
-                      required
-                      value={paymentInfo.cvc}
-                      onChange={(e) => setPaymentInfo({ ...paymentInfo, cvc: e.target.value })}
-                      className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-center focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {paymentInfo.method === 'apple-pay' && (
-              <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-2">
-                <Zap className="w-8 h-8 text-blue-600 mx-auto" />
-                <h4 className="font-serif font-bold text-slate-900 text-sm">Instant Express Checkout</h4>
-                <p className="text-xs text-slate-500">Biometric Touch ID / Face ID payment will trigger when you click Authorize.</p>
-              </div>
-            )}
-
-            {paymentInfo.method === 'crypto' && (
-              <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-2 font-mono">
-                <Globe className="w-8 h-8 text-indigo-600 mx-auto" />
-                <h4 className="font-bold text-slate-900 text-xs">USDC Settlement on Solana / Base</h4>
-                <p className="text-[11px] text-slate-500">Zero transaction fees. Immediate digital token dispatch upon transaction block finality.</p>
-              </div>
-            )}
-
-            <div className="pt-4 flex items-center justify-between border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => navigate(`/checkout/details?product=${selectedProduct.slug}`)}
-                className="text-xs font-mono text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Customer Info</span>
-              </button>
-              <button
-                type="submit"
-                disabled={isProcessing}
-                className="px-8 py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold transition-all shadow-lg shadow-blue-500/25 flex items-center gap-2 cursor-pointer hover:scale-[1.01] disabled:opacity-50"
-              >
-                <Lock className="w-4 h-4 text-cyan-300" />
-                <span>{isProcessing ? 'Authorizing Payment...' : `Complete Payment ($${finalTotal.toFixed(2)})`}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Right Summary */}
-          <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-4">
-            <h3 className="text-lg font-serif font-bold text-slate-900 border-b border-slate-100 pb-3">Final Order Review</h3>
-            <div className="space-y-2 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>Product:</span>
-                <span className="font-semibold text-slate-900 truncate max-w-[200px]">{selectedProduct.title}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Email:</span>
-                <span className="font-mono text-slate-900">{customerInfo.email || 'analyst@firm.com'}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Subtotal:</span>
-                <span className="font-mono">${rawSubtotal.toFixed(2)}</span>
-              </div>
-              {discountPercent > 0 && (
-                <div className="flex justify-between text-emerald-600">
-                  <span>Discount:</span>
-                  <span className="font-mono">-${discountAmount.toFixed(2)}</span>
-                </div>
-              )}
-              <div className="flex justify-between text-slate-600">
-                <span>Sales Tax:</span>
-                <span className="font-mono">${estimatedTax.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-base font-serif font-black text-slate-900 pt-3 border-t border-slate-200">
-                <span>Total:</span>
-                <span className="font-mono text-blue-600">${finalTotal.toFixed(2)}</span>
-              </div>
-            </div>
-          </div>
-        </form>
-      )}
-
-      {/* STEP 4: ORDER CONFIRMATION (/checkout/confirmation) */}
-      {initialStep === 'confirmation' && (
-        <div className="max-w-3xl mx-auto bg-white rounded-3xl p-8 sm:p-12 border border-slate-200 shadow-lg text-center space-y-8">
-          <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto border border-emerald-200 shadow-xs">
-            <CheckCircle2 className="w-8 h-8" />
-          </div>
-
-          <div className="space-y-2">
-            <div className="text-xs font-mono uppercase tracking-widest text-emerald-700 font-bold">
-              Transaction Approved · Institutional License Issued
-            </div>
-            <h1 className="text-3xl sm:text-4xl font-serif font-black text-slate-900">
-              Thank You for Your Order
-            </h1>
-            <p className="text-slate-600 text-sm max-w-lg mx-auto">
-              Your order confirmation and digital materials have been processed. Direct downloads and tax invoices are available immediately below.
-            </p>
-          </div>
-
-          {completedOrder && (
-            <div className="bg-slate-50 rounded-2xl p-6 border border-slate-200 text-left space-y-4 text-xs font-mono">
-              <div className="flex flex-wrap justify-between items-center pb-3 border-b border-slate-200">
-                <div>
-                  <span className="text-slate-400 block text-[10px]">Order Reference</span>
-                  <span className="text-sm font-bold text-slate-900">{completedOrder.orderId}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px]">Date of Transaction</span>
-                  <span className="text-slate-700">{completedOrder.date}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px]">Payment Method</span>
-                  <span className="text-slate-700">{completedOrder.paymentMethod}</span>
-                </div>
-              </div>
-
-              <div className="space-y-2 pt-1">
-                {completedOrder.items.map((it, idx) => (
-                  <div key={idx} className="flex justify-between items-center">
-                    <span className="font-sans font-semibold text-slate-900 text-sm">{it.product.title}</span>
-                    <span className="font-bold text-slate-900">${it.subtotal.toFixed(2)}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-3 border-t border-slate-200 flex justify-between items-baseline font-bold text-sm">
-                <span>Total Amount Paid:</span>
-                <span className="text-emerald-700">${completedOrder.total.toFixed(2)}</span>
-              </div>
-            </div>
-          )}
-
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
-            <button
-              onClick={() => {
-                alert(`Instant download triggered! Token: ${completedOrder?.downloadToken || 'DL-EIRVAN-84920'}. Generating 2026 DRM-Free PDF and repository access.`);
-              }}
-              className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer hover:scale-[1.02]"
-            >
-              <Download className="w-4 h-4" />
-              <span>Download Monograph / Access Portal</span>
-            </button>
-            <Link
-              href="/"
-              className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
-            >
-              <span>Return to Intelligence Dispatch</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          <div className="text-[11px] font-mono text-slate-400 border-t border-slate-100 pt-6">
-            Permanent URL: <span className="text-slate-600">https://eirvan.com/checkout/confirmation</span> · Questions? Contact <span className="text-blue-600">billing@eirvan.com</span>
-          </div>
-        </div>
-      )}
+        )}
+      </section>
     </div>
   );
 };

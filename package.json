@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && npx tsx scripts/build-static-seo.ts && esbuild server.ts --bundle --platform=node --outfile=server.js --format=esm --packages=external",
+    "build": "NODE_ENV=production vite build && NODE_ENV=production npx tsx scripts/build-static-seo.ts && esbuild server.ts --bundle --platform=node --outfile=server.js --format=esm --packages=external",
     "build:release": "STRICT_FIRESTORE_BUILD=1 npm run build",
     "start": "node server.js",
     "preview": "vite preview",

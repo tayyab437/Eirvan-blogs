@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import App, { AppProps } from '../src/App';
+import { ArticleView } from '../src/components/ArticleView';
+import { setLoadedArticleView } from '../src/utils/articleViewLoader';
 import { Article, CategoryHubConfig, PublicAdSlot } from '../src/types/blog';
 import { AuthorProfile } from '../src/types/author';
 import { SEED_ARTICLES } from '../src/data/seedArticles';
@@ -33,17 +35,20 @@ import {
   isDeadLegacyFlatUploadPath,
   isPublicIndexableArticle,
   isPublicPublishedArticle,
+  isPublicPublishedDigitalProduct,
   toAbsoluteImageUrl,
   toAbsoluteSiteUrl
 } from '../src/utils/seo';
 import { generateSitemapXml } from '../src/utils/sitemap';
 import { generateRSSFeed } from '../src/utils/rss';
+import { normalizeArticleTools } from '../src/utils/interactiveTools';
 import {
   reconcileArticleCatalog,
   CatalogPrecedenceMode,
   CatalogReconciliationReport
 } from '../src/utils/reconcileCatalog';
-import { PRODUCTS } from '../src/data/products';
+import { DigitalProduct } from '../src/types/products';
+import { normalizeDigitalProductRecord } from '../src/data/products';
 
 const ROOT_DIR = process.cwd();
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
@@ -96,7 +101,7 @@ function stripPrivateFields(article: Article): Article {
 }
 
 function sanitizePublicOutputArticle(article: Article): Article {
-  const publicSafe = stripPrivateFields(article);
+  const { tools: rawTools, ...publicSafe } = stripPrivateFields(article);
   const sanitizedFeaturedImage = isDeadLegacyFlatUploadPath(publicSafe.featuredImage)
     ? '/images/editorial/about-library-1200.webp'
     : publicSafe.featuredImage;
@@ -104,10 +109,58 @@ function sanitizePublicOutputArticle(article: Article): Article {
     publicSafe.socialImage && isDeadLegacyFlatUploadPath(publicSafe.socialImage)
       ? sanitizedFeaturedImage
       : publicSafe.socialImage;
+  const normalizedTools = normalizeArticleTools(rawTools).filter(t => t.isEnabled !== false);
   return {
     ...publicSafe,
     featuredImage: sanitizedFeaturedImage,
-    socialImage: sanitizedSocialImage
+    socialImage: sanitizedSocialImage,
+    ...(normalizedTools.length > 0 ? { tools: normalizedTools } : {})
+  };
+}
+
+function toSummaryPublicArticle(article: Article): Article {
+  const sanitized = sanitizePublicOutputArticle(article);
+  const enabledTools = normalizeArticleTools(sanitized.tools)
+    .filter(t => t.isEnabled !== false)
+    .map(t => ({
+      ...t,
+      html: '',
+      css: '',
+      js: ''
+    }));
+  return {
+    id: sanitized.id,
+    slug: sanitized.slug,
+    previousSlugs: sanitized.previousSlugs,
+    title: sanitized.title,
+    summary: sanitized.summary,
+    contentHtml: '',
+    category: sanitized.category,
+    tags: sanitized.tags,
+    featuredImage: sanitized.featuredImage,
+    socialImage: sanitized.socialImage,
+    imageAlt: sanitized.imageAlt,
+    author: sanitized.author,
+    reviewer: sanitized.reviewer,
+    humanReviewed: sanitized.humanReviewed,
+    aiAssisted: sanitized.aiAssisted,
+    publishedAt: sanitized.publishedAt,
+    updatedAt: sanitized.updatedAt,
+    scheduledAt: sanitized.scheduledAt,
+    readTimeMinutes: sanitized.readTimeMinutes,
+    views: sanitized.views,
+    isFeatured: sanitized.isFeatured,
+    isTrending: sanitized.isTrending,
+    status: sanitized.status,
+    canonicalUrl: sanitized.canonicalUrl,
+    relatedArticleIds: sanitized.relatedArticleIds,
+    robotsDirective: sanitized.robotsDirective,
+    metaTitle: sanitized.metaTitle || sanitized.title,
+    metaDescription: sanitized.metaDescription || sanitized.summary,
+    headings: [],
+    targetKeywords: Array.isArray(sanitized.targetKeywords) ? sanitized.targetKeywords : [],
+    faqs: Array.isArray(sanitized.faqs) ? sanitized.faqs.slice(0, 2) : [],
+    ...(enabledTools.length > 0 ? { tools: enabledTools } : {})
   };
 }
 
@@ -297,8 +350,14 @@ async function loadArticlesForBuild(): Promise<{
       return buildReportFallback('0 valid remote Firestore documents returned');
     }
 
+    const extraAuthorizedEmails = (process.env.AUTHORIZED_REVIEWER_EMAILS || '')
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean);
+
     const reconciliation = reconcileArticleCatalog(remoteRawArticles, SEED_ARTICLES, {
-      mode: precedenceMode
+      mode: precedenceMode,
+      ...(extraAuthorizedEmails.length > 0 ? { authorizedEmails: extraAuthorizedEmails } : {})
     });
 
     if (isStrict && precedenceMode === 'remote-authoritative' && reconciliation.flaggedConflictCount > 0) {
@@ -530,6 +589,93 @@ async function loadAuthorsForBuild(): Promise<{
   }
 }
 
+function sanitizePublicOutputProduct(raw: DigitalProduct): DigitalProduct {
+  const normalized = normalizeDigitalProductRecord(raw);
+  return {
+    ...normalized,
+    files: normalized.files.map(f => ({
+      id: f.id,
+      fileName: f.fileName,
+      label: f.label,
+      format: f.format,
+      mimeType: f.mimeType,
+      sizeBytes: f.sizeBytes,
+      isSample: Boolean(f.isSample),
+      isPrimary: Boolean(f.isPrimary),
+      uploadedAt: f.uploadedAt
+    }))
+  };
+}
+
+async function loadDigitalProductsForBuild(): Promise<{
+  products: DigitalProduct[];
+  source: string;
+}> {
+  const configPath = path.join(ROOT_DIR, 'firebase-applet-config.json');
+  if (!fs.existsSync(configPath)) {
+    return { products: [], source: 'no_firebase_config' };
+  }
+  try {
+    const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8')) as FirebaseClientConfig;
+    if (!cfg.projectId || !cfg.apiKey) {
+      return { products: [], source: 'incomplete_firebase_config' };
+    }
+    const dbId = cfg.firestoreDatabaseId || '(default)';
+    const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery?key=${encodeURIComponent(cfg.apiKey)}`;
+    const res = await fetchJsonWithTimeout(runQueryUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'digitalProducts' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'status' },
+              op: 'EQUAL',
+              value: { stringValue: 'published' }
+            }
+          },
+          limit: 200
+        }
+      })
+    });
+    if (!res.ok) {
+      return { products: [], source: `firestore_rest_products_http_${res.status}` };
+    }
+    const rows = (await res.json()) as Array<{ document?: Record<string, any> }>;
+    if (!Array.isArray(rows)) {
+      return { products: [], source: 'firestore_rest_products_empty' };
+    }
+    const list: DigitalProduct[] = [];
+    for (const row of rows) {
+      if (!row?.document?.fields) continue;
+      const obj: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(row.document.fields)) {
+        obj[k] = decodeFirestoreValue(v as Record<string, any>);
+      }
+      if (!obj.id && typeof row.document.name === 'string') {
+        obj.id = row.document.name.split('/').pop();
+      }
+      if (!obj.id) continue;
+      const clean = sanitizePublicOutputProduct(obj as unknown as DigitalProduct);
+      if (isPublicPublishedDigitalProduct(clean)) {
+        list.push(clean);
+      }
+    }
+    list.sort((a, b) => {
+      if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+      return Date.parse(b.publishedAt || b.updatedAt) - Date.parse(a.publishedAt || a.updatedAt);
+    });
+    return {
+      products: list,
+      source: `firestore_rest_runQuery(digitalProducts, count=${list.length})`
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { products: [], source: `firestore_rest_products_error (${msg})` };
+  }
+}
+
 function renderPictureHtml(url: string, alt: string, className = 'w-full h-auto object-cover', eager = false): string {
   const img = getResponsiveImageSet(url);
   const loadingAttr = eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
@@ -597,8 +743,10 @@ function renderSiteHeaderHtml(): string {
         <img src="/images/brand/eirvan-icon-192.webp" alt="" width="32" height="32" decoding="sync" loading="eager" class="w-8 h-8 rounded-lg object-cover shrink-0" />
         <span class="font-serif font-bold text-stone-900 text-xl tracking-tight whitespace-nowrap">EIRVAN</span>
       </a>
-      <nav aria-label="Primary Editorial Navigation" class="hidden lg:flex items-center gap-6 text-sm font-medium">
+      <nav aria-label="Primary Editorial Navigation" class="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium">
         ${links}
+        <a href="/tools" class="py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 text-stone-600 hover:text-stone-900 border-transparent hover:border-stone-300">Tools</a>
+        <a href="/store" class="py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 text-stone-600 hover:text-stone-900 border-transparent hover:border-stone-300">Store</a>
         <a href="/about" class="py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 text-stone-600 hover:text-stone-900 border-transparent hover:border-stone-300">About</a>
       </nav>
       <div class="flex items-center gap-2 shrink-0">
@@ -638,6 +786,8 @@ function renderSiteFooterHtml(): string {
     <div>
       <strong class="font-mono uppercase text-stone-900 block mb-2">Standards &amp; Trust</strong>
       <ul class="space-y-1.5">
+        <li><a href="/tools">Interactive Tools</a></li>
+        <li><a href="/store">Digital Store</a></li>
         <li><a href="/about">About &amp; Masthead</a></li>
         <li><a href="/editorial-policy">Editorial Policy</a></li>
         <li><a href="/corrections-policy">Corrections Policy</a></li>
@@ -812,7 +962,7 @@ function renderHomepageHtml(articles: Article[], page: number, totalPages: numbe
         <div class="flex flex-wrap items-center gap-3 text-xs font-semibold pt-1">
           <a href="/editorial-policy" class="text-blue-900 hover:underline">Editorial Policy →</a>
           <a href="/about" class="text-blue-900 hover:underline">About &amp; Masthead →</a>
-          <a href="/products" class="text-blue-900 hover:underline">Reference Monographs →</a>
+          <a href="/store" class="text-blue-900 hover:underline">Digital Store →</a>
           <a href="/contact" class="text-blue-900 hover:underline">Editorial Desk Contact →</a>
         </div>
       </div>`;
@@ -1118,10 +1268,10 @@ function renderTrustStaticPageHtml(routeType: RouteState['routeType']): string {
       lead: 'Open citation licensing, sponsorship disclosures, and non-advisory notices.',
       body: `<p>Non-commercial academic citation with canonical attribution is welcomed. Financial and biological health reporting does not constitute individualized financial or medical advice.</p>`
     },
-    products: {
-      title: 'EIRVAN Reference Monographs & Institutional Editions',
-      lead: 'Structured reference monographs compiled from EIRVAN research desks.',
-      body: `<ul>${PRODUCTS.map(p => `<li><strong>${escapeHtml(p.title)}</strong> — ${escapeHtml(p.subtitle)}</li>`).join('')}</ul>`
+    advertise: {
+      title: 'Advertise & Sponsor on EIRVAN — Brand Partnerships & Disclosure Policy',
+      lead: 'High-trust sponsored articles, product placements, and promotional packages with strict editorial separation.',
+      body: `<p>EIRVAN maintains a transparent firewall between independent journalism and commercial partnerships. Every sponsored article, product placement, and promotional block carries clear disclosure labels in accordance with our <a href="/editorial-policy">Editorial Policy</a>. Submit sponsorship inquiries via our partner form on this page or review <a href="/store">EIRVAN Store</a> placements.</p>`
     },
     'not-found': {
       title: 'Page Not Found (HTTP 404) — EIRVAN',
@@ -1149,6 +1299,7 @@ function injectHeadAndRootHtml(
   options: {
     article?: Article;
     author?: (typeof AUTHORS)[number];
+    product?: DigitalProduct;
     totalPages?: number;
     homeArticleCount?: number;
     categoryArticleCount?: number;
@@ -1156,7 +1307,9 @@ function injectHeadAndRootHtml(
     catalogArticles?: Article[];
     catalogCategories?: CategoryHubConfig[];
     catalogAuthors?: AuthorProfile[];
+    catalogProducts?: DigitalProduct[];
     reactSsr?: boolean;
+    articlePreloadHrefs?: string[];
   } = {}
 ): string {
   const meta = buildRouteHeadMetadata(route, options);
@@ -1182,7 +1335,8 @@ function injectHeadAndRootHtml(
 
   let lcpPreloadTags = '';
   if (lcpHeroImageUrl) {
-    const optimizedLcp = getOptimizedImageUrl(lcpHeroImageUrl, 1200);
+    const preloadWidth = route.routeType === 'home' ? 800 : 1200;
+    const optimizedLcp = getOptimizedImageUrl(lcpHeroImageUrl, preloadWidth);
     const absLcp = toAbsoluteImageUrl(optimizedLcp);
     try {
       const u = new URL(absLcp);
@@ -1191,6 +1345,11 @@ function injectHeadAndRootHtml(
       }
     } catch {}
     lcpPreloadTags += `    <link rel="preload" as="image" href="${escapeHtml(absLcp)}" fetchpriority="high" referrerpolicy="no-referrer" data-seo-hero="true" />\n`;
+  }
+  if (route.routeType === 'article' && options.articlePreloadHrefs && options.articlePreloadHrefs.length > 0) {
+    for (const href of options.articlePreloadHrefs) {
+      lcpPreloadTags += `    <link rel="modulepreload" crossorigin href="${escapeHtml(href)}" data-seo-hero="true" />\n`;
+    }
   }
 
   const seoHeadBlock = `  <title>${escapeHtml(meta.title)}</title>
@@ -1214,6 +1373,9 @@ ${jsonLdScripts}`;
 
   let html = templateHtml;
 
+  // Strip dev-only HMR WebSocket suppressor script from production static HTML
+  html = html.replace(/<!-- __DEV_HMR_SUPPRESS_START__ -->[\s\S]*?<!-- __DEV_HMR_SUPPRESS_END__ -->\s*/gi, '');
+
   // Replace default template <title>, meta description/robots/canonical/OG/Twitter and JSON-LD block cleanly.
   // Only overwrite google-site-verification if VITE_GSC_VERIFICATION_TOKEN env var is explicitly supplied,
   // preserving any verification tag checked into index.html.
@@ -1234,6 +1396,7 @@ ${jsonLdScripts}`;
   html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_CATALOG__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
   html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_CATEGORIES__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
   html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_AUTHORS__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
+  html = html.replace(/<script[^>]*id="__EIRVAN_PUBLIC_PRODUCTS__"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
 
   // Inject hero LCP preconnect + preload immediately after <meta name="viewport" ...> BEFORE scripts, inline CSS, and modulepreloads
   if (lcpPreloadTags) {
@@ -1270,8 +1433,15 @@ ${jsonLdScripts}`;
     throw new Error('Template HTML does not contain an expected #root mount container.');
   }
 
-  // Embed strictly approved public catalog & categories JSON for synchronous cold-load hydration
-  const catalogArticles = (options.catalogArticles || []).map(sanitizePublicOutputArticle);
+  // Embed strictly approved public catalog & categories JSON for synchronous cold-load hydration.
+  // Only the active article on an article route retains full contentHtml/sources/faqs; all other entries ship summary metadata only.
+  const activeId = options.article?.id;
+  const activeSlug = options.article?.slug;
+  const catalogArticles = (options.catalogArticles || []).map(art =>
+    activeId && (art.id === activeId || art.slug === activeSlug)
+      ? sanitizePublicOutputArticle(art)
+      : toSummaryPublicArticle(art)
+  );
   if (catalogArticles.length > 0) {
     const safeCatalogJson = JSON.stringify(catalogArticles).replace(/</g, '\\u003c');
     html = html.replace(
@@ -1293,6 +1463,14 @@ ${jsonLdScripts}`;
     html = html.replace(
       /<\/body>/i,
       () => `  <script id="__EIRVAN_PUBLIC_AUTHORS__" type="application/json">${safeAuthorsJson}</script>\n  </body>`
+    );
+  }
+  const catalogProducts = (options.catalogProducts || []).map(sanitizePublicOutputProduct);
+  if (catalogProducts.length > 0 || route.routeType === 'products' || route.routeType === 'product') {
+    const safeProductsJson = JSON.stringify(catalogProducts).replace(/</g, '\\u003c');
+    html = html.replace(
+      /<\/body>/i,
+      () => `  <script id="__EIRVAN_PUBLIC_PRODUCTS__" type="application/json">${safeProductsJson}</script>\n  </body>`
     );
   }
 
@@ -1388,8 +1566,24 @@ ErrorDocument 404 /404.html
   RewriteCond %{HTTP_HOST} ^eirvan\\.com$ [NC]
   RewriteRule ^(.*)$ https://eirvan.com/$1 [R=301,L]
 
-  # Allow direct access to discovery & syndication files
+  # Block direct web access to protected digital product files and manifests
+  RewriteRule ^protected-products(/.*)?$ - [F,L]
+
+  # Allow direct access to discovery, syndication, and PHP API endpoints
   RewriteRule ^\\.well-known/ - [L]
+
+  # Forward Authorization: Bearer headers to PHP under Apache CGI/FastCGI/PHP-FPM without exposing response headers
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule ^api/ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+  RewriteRule ^api/ - [L]
+
+  # Serve dynamic live feeds reflecting newly published Firestore articles & digital products
+  RewriteRule ^sitemap\\.xml$ /api/feed-dynamic.php?type=sitemap [L]
+  RewriteRule ^(rss|feed)\\.xml$ /api/feed-dynamic.php?type=rss [L]
+
+  # Legacy store URLs -> canonical /store paths (301 Permanent, 1 hop)
+  RewriteRule ^products/?$ /store [R=301,L]
+  RewriteRule ^product/(.+?)/?$ /store/$1 [R=301,L]
 
   # Redirect moved historical article slugs cleanly in 1 hop (evaluated BEFORE generic /article/ rule)
 ${previousSlugRedirects.join('\n')}
@@ -1413,6 +1607,12 @@ ${previousSlugRedirects.join('\n')}
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteRule ^(.+)/$ /$1 [R=301,L]
 
+  # Serve dynamic live Tools & Digital Store SSR reflecting Firestore documents
+  RewriteRule ^tools/?$ /api/tools-ssr.php [L]
+  RewriteRule ^store/?$ /api/product-ssr.php [L]
+  RewriteRule ^store/affiliate/([^/]+)/?$ /index.html [L]
+  RewriteRule ^store/([^/]+)/?$ /api/product-ssr.php?slug=$1 [QSA,L]
+
   # Serve root index.html and static files directly
   RewriteRule ^$ index.html [L]
 
@@ -1424,8 +1624,13 @@ ${previousSlugRedirects.join('\n')}
   RewriteCond %{REQUEST_FILENAME}/index.html -f
   RewriteRule ^(.+?)/?$ $1/index.html [L]
 
+  # Dynamic PHP SSR fallback for newly published Firestore articles (HTTP 200 HTML+SEO if published, 301 if previousSlug, 404.html if missing)
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}/index.html !-f
+  RewriteRule ^articles/([^/]+)/?$ /api/article-ssr.php?slug=$1 [QSA,L]
+
   # SPA fallback strictly for interactive utility/admin routes; unknown paths trigger 404.html
-  RewriteRule ^(admin|bookmarks|search|checkout|product)(/.*)?$ /index.html [L]
+  RewriteRule ^(sponsor|sponsorships|admin|bookmarks|search|checkout)(/.*)?$ /index.html [L]
 </IfModule>
 
 <IfModule mod_headers.c>
@@ -1435,7 +1640,7 @@ ${previousSlugRedirects.join('\n')}
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 
-  Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com https://*.googletagmanager.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://firestore.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://www.googleapis.com https://www.google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.googletagmanager.com https://*.googletagmanager.com https://www.google.com https://stats.g.doubleclick.net https://*.g.doubleclick.net; frame-src 'self' https://www.googletagmanager.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self';"
+  Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com https://*.googletagmanager.com https://pagead2.googlesyndication.com https://*.googlesyndication.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://firestore.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0804123492.firebaseapp.com https://*.firebasestorage.app https://firebasestorage.googleapis.com https://www.googleapis.com https://www.google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.googletagmanager.com https://*.googletagmanager.com https://pagead2.googlesyndication.com https://*.googlesyndication.com https://*.adtrafficquality.google https://www.google.com https://stats.g.doubleclick.net https://*.g.doubleclick.net; frame-src 'self' https://www.googletagmanager.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://*.googlesyndication.com https://ep2.adtrafficquality.google https://*.adtrafficquality.google https://gen-lang-client-0804123492.firebaseapp.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self';"
 
   <FilesMatch "\\.(json|xml|txt)$">
     Header set Access-Control-Allow-Origin "*"
@@ -1446,7 +1651,7 @@ ${previousSlugRedirects.join('\n')}
     Header set Cache-Control "max-age=3600, public, must-revalidate"
   </FilesMatch>
 
-  <FilesMatch "\\.(js|css|avif|webp|png|jpg|jpeg|gif|svg|ico|woff|woff2)$">
+  <FilesMatch "\\.(js|css|avif|webp|png|jpg|jpeg|jfif|gif|svg|ico|woff|woff2)$">
     Header set Cache-Control "max-age=3600, public"
   </FilesMatch>
 
@@ -1468,6 +1673,7 @@ ${previousSlugRedirects.join('\n')}
   AddType image/svg+xml .svg
   AddType image/avif .avif
   AddType image/webp .webp
+  AddType image/jpeg .jfif
   AddType video/mp4 .mp4
   AddType video/webm .webm
   AddType video/quicktime .mov
@@ -1477,6 +1683,20 @@ ${previousSlugRedirects.join('\n')}
 <FilesMatch "^(rss|feed)\\.xml$">
   ForceType application/rss+xml
 </FilesMatch>
+
+<Files "firebase-public-config.json">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</Files>
+
+<IfModule mod_setenvif.c>
+  SetEnvIfNoCase ^Authorization$ "(.+)" HTTP_AUTHORIZATION=$1
+</IfModule>
 
 <IfModule mod_deflate.c>
   AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/json application/xml application/rss+xml image/svg+xml
@@ -1523,6 +1743,9 @@ ${categoryLines}
 ${articleLines}
 
 ## Governance & Trust
+- [Interactive Tools & Calculators](${SITE_URL}/tools)
+- [Digital Store](${SITE_URL}/store)
+- [Advertise &amp; Sponsor](${SITE_URL}/advertise)
 - [About & Masthead](${SITE_URL}/about)
 - [Editorial Policy](${SITE_URL}/editorial-policy)
 - [Corrections Policy](${SITE_URL}/corrections-policy)
@@ -1554,6 +1777,7 @@ function buildLlmsFullTxt(publishedArticles: Article[]): string {
 ${categorySections}
 
 ## Governance, Verification & Discovery
+- Digital Store: ${SITE_URL}/store
 - Editorial Standards: ${SITE_URL}/editorial-policy
 - Corrections & Versioning: ${SITE_URL}/corrections-policy
 - Masthead & About: ${SITE_URL}/about
@@ -1607,6 +1831,7 @@ export interface StaticSeoBuildOptions {
   outDir?: string;
   templateHtml?: string;
   articles?: Article[];
+  products?: DigitalProduct[];
   categories?: CategoryHubConfig[];
   authors?: AuthorProfile[];
   stagingArticles?: Article[];
@@ -1618,6 +1843,7 @@ export interface StaticSeoBuildSummary {
   outDir: string;
   publishedArticles: Article[];
   indexablePublishedArticles: Article[];
+  publishedProducts: DigitalProduct[];
   imgPruneStats: { kept: number; removed: number };
   source: string;
 }
@@ -1625,8 +1851,19 @@ export interface StaticSeoBuildSummary {
 export async function generateStaticSeoSite(
   options: StaticSeoBuildOptions = {}
 ): Promise<StaticSeoBuildSummary> {
+  setLoadedArticleView(ArticleView);
   const outDir = options.outDir || DIST_DIR;
   const syncPublicDir = options.syncPublicDir ?? true;
+
+  const assetsDir = path.join(outDir, 'assets');
+  const articlePreloadHrefs: string[] = [];
+  if (fs.existsSync(assetsDir)) {
+    for (const file of fs.readdirSync(assetsDir)) {
+      if (/^(?:ArticleView|sanitize-vendor)-[^.]+\.js$/.test(file)) {
+        articlePreloadHrefs.push(`/assets/${file}`);
+      }
+    }
+  }
 
   let templateHtml = options.templateHtml;
   if (!templateHtml) {
@@ -1648,10 +1885,13 @@ export async function generateStaticSeoSite(
     }
   );
 
-  // Always wipe stale articles, category, and author directories before strict public release generation
+  // Always wipe stale articles, category, author, store, and legacy products directories before strict public release generation
   fs.rmSync(path.join(outDir, 'articles'), { recursive: true, force: true });
   fs.rmSync(path.join(outDir, 'category'), { recursive: true, force: true });
   fs.rmSync(path.join(outDir, 'author'), { recursive: true, force: true });
+  fs.rmSync(path.join(outDir, 'store'), { recursive: true, force: true });
+  fs.rmSync(path.join(outDir, 'products'), { recursive: true, force: true });
+  fs.rmSync(path.join(outDir, 'advertise'), { recursive: true, force: true });
 
   let allArticles: Article[];
   let stagingArticles: Article[];
@@ -1678,6 +1918,23 @@ export async function generateStaticSeoSite(
     console.log(`[STATIC-SEO] Authors: ${authLoaded.source}`);
   }
   const activeAuthors = [...AUTHORS];
+
+  let rawProducts: DigitalProduct[];
+  if (options.products) {
+    rawProducts = options.products.map(sanitizePublicOutputProduct);
+  } else if (options.articles) {
+    rawProducts = [];
+  } else {
+    const prodLoaded = await loadDigitalProductsForBuild();
+    rawProducts = prodLoaded.products;
+    console.log(`[STATIC-SEO] Digital Products: ${prodLoaded.source}`);
+  }
+  const publishedProducts = rawProducts
+    .filter(p => isPublicPublishedDigitalProduct(p))
+    .sort((a, b) => {
+      if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+      return Date.parse(b.publishedAt || b.updatedAt) - Date.parse(a.publishedAt || a.updatedAt);
+    });
 
   if (options.articles) {
     allArticles = options.articles.map(stripPrivateFields);
@@ -1711,21 +1968,23 @@ export async function generateStaticSeoSite(
 
   const renderAppSsrBodyHtml = (
     route: RouteState,
-    ssrArticles: Article[]
+    ssrArticles: Article[],
+    ssrProducts: DigitalProduct[] = publishedProducts
   ): string => {
     const html = renderToString(
       React.createElement<AppProps>(App, {
         ssrRoute: route,
         ssrArticles,
         ssrCategories: activeCategories,
-        ssrAuthors: activeAuthors
+        ssrAuthors: activeAuthors,
+        ssrProducts
       })
     );
     return html.replace(/^(?:<link\b[^>]*\/?>\s*)+/i, '');
   };
 
   // 1. Prerender Homepage (/ and /page/:n) via React renderToString for exact hydrateRoot DOM parity
-  const ssrSafeCatalog = indexablePublishedArticles.map(sanitizePublicOutputArticle);
+  const ssrSummaryCatalog = indexablePublishedArticles.map(toSummaryPublicArticle);
   const totalHomePages = Math.max(1, Math.ceil(indexablePublishedArticles.length / HOME_PAGE_SIZE));
   for (let p = 1; p <= totalHomePages; p++) {
     const pathname = p === 1 ? '/' : `/page/${p}`;
@@ -1737,7 +1996,7 @@ export async function generateStaticSeoSite(
       routeType: 'home',
       page: p
     };
-    const bodyHtml = renderAppSsrBodyHtml(route, ssrSafeCatalog);
+    const bodyHtml = renderAppSsrBodyHtml(route, ssrSummaryCatalog);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       totalPages: totalHomePages,
       homeArticleCount: indexablePublishedArticles.length,
@@ -1760,16 +2019,18 @@ export async function generateStaticSeoSite(
       routeType: 'article',
       param: article.slug
     };
-    const articleSsrCatalog = ssrSafeCatalog.some(a => a.id === article.id)
-      ? ssrSafeCatalog
-      : [sanitizePublicOutputArticle(article), ...ssrSafeCatalog];
+    const sanitizedFullArticle = sanitizePublicOutputArticle(article);
+    const articleSsrCatalog = ssrSummaryCatalog.some(a => a.id === article.id)
+      ? ssrSummaryCatalog.map(a => (a.id === article.id ? sanitizedFullArticle : a))
+      : [sanitizedFullArticle, ...ssrSummaryCatalog];
     const bodyHtml = renderAppSsrBodyHtml(route, articleSsrCatalog);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       article,
       catalogArticles: indexablePublishedArticles,
       catalogCategories: activeCategories,
       catalogAuthors: activeAuthors,
-      reactSsr: true
+      reactSsr: true,
+      articlePreloadHrefs
     });
     writeRouteFile(`articles/${article.slug}/index.html`, pageHtml, outDir);
   }
@@ -1855,7 +2116,68 @@ export async function generateStaticSeoSite(
     writeRouteFile(`author/${author.slug}/index.html`, pageHtml, outDir);
   }
 
-  // 5. Prerender Trust, Legal & Utility Pages + 404.html
+  // 5. Prerender Interactive Tools Directory (/tools/index.html) via React renderToString for exact hydrateRoot DOM parity
+  {
+    const toolsRoute: RouteState = {
+      path: '/tools',
+      pathname: '/tools',
+      search: '',
+      queryParams: {},
+      routeType: 'tools'
+    };
+    const toolsBodyHtml = renderAppSsrBodyHtml(toolsRoute, ssrSummaryCatalog);
+    const toolsPageHtml = injectHeadAndRootHtml(templateHtml, toolsRoute, toolsBodyHtml, {
+      catalogArticles: indexablePublishedArticles,
+      catalogCategories: activeCategories,
+      catalogAuthors: activeAuthors,
+      reactSsr: true
+    });
+    writeRouteFile('tools/index.html', toolsPageHtml, outDir);
+  }
+
+  // 5b. Prerender Digital Store (/store/index.html) & Published Digital Products (/store/<slug>/index.html)
+  {
+    const storeRoute: RouteState = {
+      path: '/store',
+      pathname: '/store',
+      search: '',
+      queryParams: {},
+      routeType: 'products'
+    };
+    const storeBodyHtml = renderAppSsrBodyHtml(storeRoute, ssrSummaryCatalog, publishedProducts);
+    const storePageHtml = injectHeadAndRootHtml(templateHtml, storeRoute, storeBodyHtml, {
+      catalogArticles: indexablePublishedArticles,
+      catalogCategories: activeCategories,
+      catalogAuthors: activeAuthors,
+      catalogProducts: publishedProducts,
+      reactSsr: true
+    });
+    writeRouteFile('store/index.html', storePageHtml, outDir);
+
+    for (const product of publishedProducts) {
+      const prodPath = `/store/${product.slug}`;
+      const prodRoute: RouteState = {
+        path: prodPath,
+        pathname: prodPath,
+        search: '',
+        queryParams: {},
+        routeType: 'product',
+        param: product.slug
+      };
+      const prodBodyHtml = renderAppSsrBodyHtml(prodRoute, ssrSummaryCatalog, publishedProducts);
+      const prodPageHtml = injectHeadAndRootHtml(templateHtml, prodRoute, prodBodyHtml, {
+        product,
+        catalogArticles: indexablePublishedArticles,
+        catalogCategories: activeCategories,
+        catalogAuthors: activeAuthors,
+        catalogProducts: publishedProducts,
+        reactSsr: true
+      });
+      writeRouteFile(`store/${product.slug}/index.html`, prodPageHtml, outDir);
+    }
+  }
+
+  // 6. Prerender Trust, Legal & Utility Pages + 404.html
   const staticPages: { routeType: RouteState['routeType']; file: string; pathname: string }[] = [
     { routeType: 'about', file: 'about/index.html', pathname: '/about' },
     { routeType: 'editorial-policy', file: 'editorial-policy/index.html', pathname: '/editorial-policy' },
@@ -1863,7 +2185,7 @@ export async function generateStaticSeoSite(
     { routeType: 'contact', file: 'contact/index.html', pathname: '/contact' },
     { routeType: 'privacy', file: 'privacy/index.html', pathname: '/privacy' },
     { routeType: 'terms', file: 'terms/index.html', pathname: '/terms' },
-    { routeType: 'products', file: 'products/index.html', pathname: '/products' },
+    { routeType: 'advertise', file: 'advertise/index.html', pathname: '/advertise' },
     { routeType: 'not-found', file: '404.html', pathname: '/not-found' }
   ];
 
@@ -1884,14 +2206,38 @@ export async function generateStaticSeoSite(
     writeRouteFile(sp.file, pageHtml, outDir);
   }
 
-  // 6. Generate Dynamic Sitemap, RSS, Robots, LLMs, ARD, & Apache .htaccess (strictly from approved publishedArticles)
-  const sitemapXml = generateSitemapXml(indexablePublishedArticles, { pageSize: HOME_PAGE_SIZE });
+  // 7. Generate Dynamic Sitemap, RSS, Robots, LLMs, ARD, & Apache .htaccess (strictly from approved publishedArticles & publishedProducts)
+  const sitemapXml = generateSitemapXml(indexablePublishedArticles, {
+    pageSize: HOME_PAGE_SIZE,
+    products: publishedProducts
+  });
   const rssXml = generateRSSFeed(indexablePublishedArticles);
   const robotsTxt = buildRobotsTxt();
   const llmsTxt = buildLlmsTxt(indexablePublishedArticles);
   const llmsFullTxt = buildLlmsFullTxt(indexablePublishedArticles);
   const ardJson = buildArdJson();
   const htaccess = buildHtaccess(publishedArticles);
+
+  const firebaseConfigPath = path.join(ROOT_DIR, 'firebase-applet-config.json');
+  let publicFirebaseConfigJson: string | null = null;
+  if (fs.existsSync(firebaseConfigPath)) {
+    try {
+      const parsedCfg = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as FirebaseClientConfig;
+      if (parsedCfg.projectId && parsedCfg.apiKey) {
+        publicFirebaseConfigJson = JSON.stringify(
+          {
+            projectId: parsedCfg.projectId,
+            apiKey: parsedCfg.apiKey,
+            firestoreDatabaseId: parsedCfg.firestoreDatabaseId || '(default)'
+          },
+          null,
+          2
+        );
+      }
+    } catch {
+      // Ignore malformed local config; PHP fallback also checks ../../firebase-applet-config.json in dev
+    }
+  }
 
   writeRouteFile('sitemap.xml', sitemapXml, outDir);
   writeRouteFile('rss.xml', rssXml, outDir);
@@ -1903,6 +2249,9 @@ export async function generateStaticSeoSite(
   writeRouteFile('.well-known/ard.json', ardJson, outDir);
   writeRouteFile('.well-known/ai-catalog.json', ardJson, outDir);
   writeRouteFile('.htaccess', htaccess, outDir);
+  if (publicFirebaseConfigJson) {
+    writeRouteFile('api/firebase-public-config.json', publicFirebaseConfigJson, outDir);
+  }
 
   if (syncPublicDir) {
     // Sync static discovery artifacts into public/ so local Vite dev server mirrors production output
@@ -1917,18 +2266,44 @@ export async function generateStaticSeoSite(
     fs.writeFileSync(path.join(PUBLIC_DIR, '.well-known', 'ard.json'), ardJson, 'utf8');
     fs.writeFileSync(path.join(PUBLIC_DIR, '.well-known', 'ai-catalog.json'), ardJson, 'utf8');
     fs.writeFileSync(path.join(PUBLIC_DIR, '.htaccess'), htaccess, 'utf8');
+    if (publicFirebaseConfigJson) {
+      fs.mkdirSync(path.join(PUBLIC_DIR, 'api'), { recursive: true });
+      fs.writeFileSync(path.join(PUBLIC_DIR, 'api', 'firebase-public-config.json'), publicFirebaseConfigJson, 'utf8');
+    }
   }
 
-  // Remove unapproved draft images, non-Apache sidecar files, and accidental source maps from output directory
+  // Remove unapproved draft images, non-Apache sidecar files, scratch aistudio assets, and move hidden source maps out of dist/
   const imgPruneStats = pruneUnapprovedArticleImages(publishedArticles, outDir);
   for (const unusedSidecar of ['_headers', '_redirects']) {
     fs.rmSync(path.join(outDir, unusedSidecar), { force: true });
+  }
+  fs.rmSync(path.join(outDir, 'assets', 'aistudio'), { recursive: true, force: true });
+
+  const privateSourceMapDir = path.join(ROOT_DIR, '.sourcemaps');
+  if (outDir === DIST_DIR) {
+    fs.rmSync(privateSourceMapDir, { recursive: true, force: true });
+  }
+  for (const relSubDir of ['', 'assets']) {
+    const targetDir = relSubDir ? path.join(outDir, relSubDir) : outDir;
+    if (!fs.existsSync(targetDir)) continue;
+    for (const entry of fs.readdirSync(targetDir)) {
+      if (!entry.endsWith('.map')) continue;
+      const srcMapPath = path.join(targetDir, entry);
+      if (outDir === DIST_DIR) {
+        const destMapPath = path.join(privateSourceMapDir, relSubDir, entry);
+        fs.mkdirSync(path.dirname(destMapPath), { recursive: true });
+        fs.renameSync(srcMapPath, destMapPath);
+      } else {
+        fs.rmSync(srcMapPath, { force: true });
+      }
+    }
   }
 
   return {
     outDir,
     publishedArticles,
     indexablePublishedArticles,
+    publishedProducts,
     imgPruneStats,
     source
   };

@@ -10,10 +10,15 @@
 - [News](https://eirvan.com/category/news): Timely news reporting on global semiconductor capacity expansions, market settlement reforms, AI safety governance, and scientific institutional milestones.
 
 ## Featured Dispatches
+- [How to Choose the Best Web Hosting Provider: A Complete Practical Guide](https://eirvan.com/articles/how-to-choose-best-web-hosting-provider): Learn how to compare shared, VPS, dedicated, cloud, and managed WordPress hosting. Evaluate performance, security, support, renewal costs, migration risks, and provider terms with a practical comparison worksheet.
+- [IELTS Band Score Calculator: Calculate Your Overall Band and Check Your Requirements](https://eirvan.com/articles/ielts-band-score-calculator-overall-band-requirements): Calculate estimated IELTS Listening, Reading and overall band scores, understand official rounding, and review English-language requirements for Canada, the UK and Australia.
 - [What Is Spirituality? Meaning, Practices, and How to Begin](https://eirvan.com/articles/what-is-spirituality-meaning-practices-how-to-begin): Explore the meaning of spirituality, how it differs from religion, secular approaches, common spiritual practices, spiritual awakening, and what research says about spirituality and mental health.
 - [Online Courses in the UK: How to Choose the Right Course, Check Accreditation and Find Funding](https://eirvan.com/articles/online-courses-uk-choose-check-accreditation-funding): A practical six-step guide to comparing online courses in the UK, checking accreditation and recognition, evaluating learning platforms, calculating costs, exploring funding and verifying employer value.
 
 ## Governance & Trust
+- [Interactive Tools & Calculators](https://eirvan.com/tools)
+- [Digital Store](https://eirvan.com/store)
+- [Advertise &amp; Sponsor](https://eirvan.com/advertise)
 - [About & Masthead](https://eirvan.com/about)
 - [Editorial Policy](https://eirvan.com/editorial-policy)
 - [Corrections Policy](https://eirvan.com/corrections-policy)

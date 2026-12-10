@@ -54,7 +54,7 @@ export default defineConfig(() => {
           ],
           runtimeCaching: [
             {
-              urlPattern: /\/(?:images|uploads\/media)\/.*\.(?:avif|webp|jpg|jpeg|png|gif)$/i,
+              urlPattern: /\/(?:images|uploads\/media)\/.*\.(?:avif|webp|jpg|jpeg|jfif|png|gif)$/i,
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'eirvan-local-images',
@@ -85,7 +85,7 @@ export default defineConfig(() => {
       minify: 'esbuild',
       cssMinify: true,
       cssCodeSplit: true,
-      sourcemap: true,
+      sourcemap: 'hidden',
       modulePreload: {
         polyfill: false
       },

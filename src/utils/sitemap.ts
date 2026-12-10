@@ -1,8 +1,15 @@
 import { Article } from '../types/blog';
+import { DigitalProduct } from '../types/products';
 import { AUTHORS, getAuthorByName } from '../data/authors';
 import { CATEGORY_HUBS, getCategoryHubByName } from '../data/categories';
 import { getArticlePath } from './router';
-import { SITE_URL, getOptimizedImageUrl, isPublicIndexableArticle, toAbsoluteSiteUrl } from './seo';
+import {
+  SITE_URL,
+  getOptimizedImageUrl,
+  isPublicIndexableArticle,
+  isPublicPublishedDigitalProduct,
+  toAbsoluteSiteUrl
+} from './seo';
 
 function escapeXml(unsafe: string): string {
   if (!unsafe) return '';
@@ -23,6 +30,7 @@ function toIsoDate(value?: string): string {
 export interface SitemapOptions {
   siteUrl?: string;
   pageSize?: number;
+  products?: DigitalProduct[];
 }
 
 /**
@@ -131,13 +139,38 @@ export function generateSitemapXml(articles: Article[], options: SitemapOptions 
   </url>`);
   }
 
-  // 5. Institutional Trust & Legal Pages
+  // 5. Published Digital Store Products (/store/:slug)
+  const publishedProducts = (options.products || [])
+    .filter(p => isPublicPublishedDigitalProduct(p))
+    .sort(
+      (a, b) =>
+        new Date(b.publishedAt || b.updatedAt).getTime() -
+        new Date(a.publishedAt || a.updatedAt).getTime()
+    );
+
+  for (const product of publishedProducts) {
+    const prodLoc = `${siteUrl}/store/${encodeURIComponent(product.slug)}`;
+    const prodLastMod = toIsoDate(product.updatedAt || product.publishedAt);
+    const coverImgTag = product.coverImage
+      ? `\n    <image:image>\n      <image:loc>${escapeXml(toAbsoluteSiteUrl(product.coverImage))}</image:loc>\n      <image:title>${escapeXml(product.title)}</image:title>\n    </image:image>`
+      : '';
+    urls.push(`  <url>
+    <loc>${escapeXml(prodLoc)}</loc>
+    <lastmod>${prodLastMod}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>${coverImgTag}
+  </url>`);
+  }
+
+  // 6. Institutional Trust, Tools, Storefront & Legal Pages
   const staticPages = [
+    { path: '/tools', priority: '0.8', changefreq: 'weekly' },
+    { path: '/store', priority: '0.8', changefreq: 'weekly' },
     { path: '/about', priority: '0.7', changefreq: 'monthly' },
     { path: '/editorial-policy', priority: '0.6', changefreq: 'monthly' },
     { path: '/corrections-policy', priority: '0.6', changefreq: 'monthly' },
     { path: '/contact', priority: '0.6', changefreq: 'monthly' },
-    { path: '/products', priority: '0.5', changefreq: 'monthly' },
+    { path: '/advertise', priority: '0.6', changefreq: 'monthly' },
     { path: '/privacy', priority: '0.4', changefreq: 'yearly' },
     { path: '/terms', priority: '0.4', changefreq: 'yearly' }
   ];

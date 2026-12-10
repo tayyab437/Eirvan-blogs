@@ -7,10 +7,23 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { initializeApp as initializeAdminApp, getApps as getAdminApps, getApp as getAdminApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import {
+  sanitizeDigitalProductId,
+  sanitizeDigitalProductSlug,
+  validateDigitalProductBytes,
+} from './src/utils/digitalProductSecurity';
+import {
+  commitProtectedProductUpload,
+  deleteProtectedProductEntries,
+  readProtectedManifestSafe,
+} from './src/utils/protectedStorageDev';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_MEDIA_DIR = path.resolve(__dirname, 'public', 'uploads', 'media');
 const DIST_MEDIA_DIR = path.resolve(__dirname, 'dist', 'uploads', 'media');
+const PROTECTED_PRODUCTS_DIR = path.resolve(__dirname, 'public', 'protected-products');
+const PROTECTED_FILES_DIR = path.join(PROTECTED_PRODUCTS_DIR, 'files');
+const PROTECTED_MANIFEST_DIR = path.join(PROTECTED_PRODUCTS_DIR, 'manifest');
 
 const ALLOWED_MEDIA_MIME_TO_EXT: Record<string, { ext: string; mediaType: 'image' | 'video'; maxBytes: number }> = {
   'image/jpeg': { ext: '.jpg', mediaType: 'image', maxBytes: 15 * 1024 * 1024 },
@@ -43,15 +56,41 @@ const AUTHORIZED_ADMIN_EMAILS = new Set([
   'admin@chroniclepulse.com'
 ]);
 
-function getAdminFirebaseProjectId(): string | null {
+function getAdminFirebaseConfig(): { projectId: string; databaseId: string } | null {
   try {
     const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
     if (!fs.existsSync(cfgPath)) return null;
-    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+    };
     if (!cfg.projectId || cfg.projectId === 'remixed-project-id') return null;
-    return cfg.projectId;
+    return {
+      projectId: cfg.projectId,
+      databaseId: cfg.firestoreDatabaseId || '(default)'
+    };
   } catch {
     return null;
+  }
+}
+
+async function isEmailInFirestoreAdminWhitelist(
+  projectId: string,
+  databaseId: string,
+  emailLower: string,
+  idToken: string
+): Promise<boolean> {
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/adminEmails/${encodeURIComponent(emailLower)}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` }
+    });
+    if (!res.ok) return false;
+    const docData = (await res.json()) as { fields?: { email?: { stringValue?: string } } };
+    const storedEmail = docData?.fields?.email?.stringValue?.trim().toLowerCase();
+    return storedEmail === emailLower;
+  } catch {
+    return false;
   }
 }
 
@@ -61,18 +100,108 @@ async function verifyAdminBearerToken(req: express.Request): Promise<{ uid: stri
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) return null;
 
-  const projectId = getAdminFirebaseProjectId();
-  if (!projectId) return null;
+  const fbConfig = getAdminFirebaseConfig();
+  if (!fbConfig) return null;
 
-  const adminApp = getAdminApps().length > 0 ? getAdminApp() : initializeAdminApp({ projectId });
+  const adminApp =
+    getAdminApps().length > 0
+      ? getAdminApp()
+      : initializeAdminApp({ projectId: fbConfig.projectId });
   const decoded = await getAdminAuth(adminApp).verifyIdToken(token);
   if (!decoded || !decoded.email || decoded.email_verified !== true) return null;
 
-  const emailLower = decoded.email.toLowerCase();
-  const isAdmin = decoded.admin === true || AUTHORIZED_ADMIN_EMAILS.has(emailLower);
-  if (!isAdmin) return null;
+  const emailLower = decoded.email.trim().toLowerCase();
+  const isStaticOrClaimAdmin =
+    decoded.admin === true || AUTHORIZED_ADMIN_EMAILS.has(emailLower);
+
+  if (!isStaticOrClaimAdmin) {
+    const isDynamicAdmin = await isEmailInFirestoreAdminWhitelist(
+      fbConfig.projectId,
+      fbConfig.databaseId,
+      emailLower,
+      token
+    );
+    if (!isDynamicAdmin) return null;
+  }
 
   return { uid: decoded.uid, email: decoded.email };
+}
+
+function getFullAdminFirebaseConfig(): { projectId: string; databaseId: string; apiKey: string } | null {
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+      apiKey?: string;
+    };
+    if (!cfg.projectId || !cfg.apiKey || cfg.projectId === 'remixed-project-id') return null;
+    return {
+      projectId: cfg.projectId,
+      databaseId: cfg.firestoreDatabaseId || '(default)',
+      apiKey: cfg.apiKey,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function verifyBearerUser(req: express.Request): Promise<{ uid: string; email: string; emailVerified: boolean; idToken: string } | null> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) return null;
+  const fbConfig = getAdminFirebaseConfig();
+  if (!fbConfig) return null;
+  try {
+    const adminApp =
+      getAdminApps().length > 0
+        ? getAdminApp()
+        : initializeAdminApp({ projectId: fbConfig.projectId });
+    const decoded = await getAdminAuth(adminApp).verifyIdToken(token);
+    if (!decoded || !decoded.uid) return null;
+    return {
+      uid: decoded.uid,
+      email: String(decoded.email || ''),
+      emailVerified: decoded.email_verified === true,
+      idToken: token,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function decodeFsRestVal(val: any): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('stringValue' in val) return String(val.stringValue);
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('timestampValue' in val) return String(val.timestampValue);
+  if ('nullValue' in val) return null;
+  if ('arrayValue' in val) {
+    return (Array.isArray(val.arrayValue?.values) ? val.arrayValue.values : []).map(decodeFsRestVal);
+  }
+  if ('mapValue' in val) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val.mapValue?.fields || {})) {
+      out[k] = decodeFsRestVal(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function decodeFsRestDoc(doc: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(doc?.fields || {})) {
+    out[k] = decodeFsRestVal(v);
+  }
+  if (!out.id && typeof doc?.name === 'string') {
+    out.id = doc.name.split('/').pop();
+  }
+  return out;
 }
 
 function generateServerFallbackOutline(topic: string, category: string, targetKeywords: string[]) {
@@ -181,6 +310,11 @@ async function createServer() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     
     next();
+  });
+
+  // Strictly block direct HTTP access to protected digital product files and manifests
+  app.use('/protected-products', (_req, res) => {
+    return res.status(403).json({ error: 'Direct access to protected digital product files is forbidden.' });
   });
 
   // Admin-authenticated Media Upload Endpoint (supports images & videos without Firestore 1MB limit)
@@ -305,7 +439,592 @@ async function createServer() {
     }
   });
 
+  // Admin-authenticated Digital Product Protected Upload Endpoint (dev parity with /api/product-upload.php)
+  app.post(
+    '/api/products/upload',
+    express.raw({ type: () => true, limit: '55mb' }),
+    async (req, res) => {
+      try {
+        const caller = await verifyAdminBearerToken(req).catch(() => null);
+        if (!caller) {
+          return res.status(403).json({ error: 'Verified administrator authentication required.' });
+        }
+
+        const productId = sanitizeDigitalProductId(String(req.headers['x-product-id'] || ''));
+        if (!productId) {
+          return res.status(400).json({ error: 'Valid X-Product-Id header is required.' });
+        }
+
+        const requestedFileId = sanitizeDigitalProductId(String(req.headers['x-file-id'] || ''));
+        const fileId = requestedFileId || `file-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        const replaceFileId = sanitizeDigitalProductId(String(req.headers['x-replace-file-id'] || ''));
+        const isSample = ['1', 'true'].includes(String(req.headers['x-file-sample'] || '').toLowerCase());
+        const isPrimary = ['1', 'true'].includes(String(req.headers['x-file-primary'] || '').toLowerCase());
+
+        const rawNameHdr = String(req.headers['x-file-filename'] || 'product-file.pdf');
+        let decodedName = rawNameHdr;
+        try {
+          decodedName = decodeURIComponent(rawNameHdr);
+        } catch {
+          decodedName = rawNameHdr;
+        }
+
+        const rawLabelHdr = String(req.headers['x-file-label'] || '');
+        let decodedLabel = rawLabelHdr;
+        try {
+          decodedLabel = decodeURIComponent(rawLabelHdr);
+        } catch {
+          decodedLabel = rawLabelHdr;
+        }
+
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const validation = validateDigitalProductBytes({
+          fileName: decodedName,
+          mimeType: String(req.headers['content-type'] || ''),
+          bytes: new Uint8Array(buf),
+        });
+        if (!validation.ok) {
+          return res.status(400).json({ error: validation.reason });
+        }
+
+        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+        const storageKey = `${productId.slice(0, 48)}-${fileId.slice(0, 48)}-${crypto.randomBytes(6).toString('hex')}.${validation.format}.dat`;
+
+        const nowIso = new Date().toISOString();
+        const label = decodedLabel.trim().slice(0, 200) || validation.fileName;
+        const privateFile = {
+          id: fileId,
+          fileName: validation.fileName,
+          storageKey,
+          sha256,
+          mimeType: validation.downloadMime,
+          sizeBytes: validation.sizeBytes,
+          isSample,
+          isPrimary,
+          uploadedAt: nowIso,
+        };
+        const publicFile = {
+          id: fileId,
+          fileName: validation.fileName,
+          label,
+          format: validation.format,
+          mimeType: validation.downloadMime,
+          sizeBytes: validation.sizeBytes,
+          isSample,
+          isPrimary,
+          uploadedAt: nowIso,
+        };
+
+        commitProtectedProductUpload({
+          filesDir: PROTECTED_FILES_DIR,
+          manifestDir: PROTECTED_MANIFEST_DIR,
+          productId,
+          fileId,
+          replaceFileId: replaceFileId || undefined,
+          storageKey,
+          fileBytes: buf,
+          entry: { ...privateFile, label, format: validation.format, uploadedByUid: caller.uid },
+          isPrimary,
+        });
+
+        return res.status(201).json({ file: publicFile, privateFile });
+      } catch (err: any) {
+        return res.status(500).json({ error: err?.message || 'Failed to upload digital product file.' });
+      }
+    }
+  );
+
+  // Digital Product Download Verification Endpoint (dev parity with /api/product-download.php)
+  app.get('/api/products/download', async (req, res) => {
+    try {
+      const cfg = getFullAdminFirebaseConfig();
+      if (!cfg) {
+        return res.status(500).json({ error: 'Firebase configuration missing.' });
+      }
+
+      const productId = sanitizeDigitalProductId(String(req.query.productId || ''));
+      const slug = sanitizeDigitalProductSlug(String(req.query.slug || ''));
+      const requestedFileId = sanitizeDigitalProductId(String(req.query.fileId || ''));
+      const requestedSample = String(req.query.sample || '') === '1';
+      const orderId = sanitizeDigitalProductId(String(req.query.orderId || ''));
+
+      if (!productId && !slug) {
+        return res.status(400).json({ error: 'A valid productId or slug parameter is required.' });
+      }
+
+      const callerAdmin = await verifyAdminBearerToken(req).catch(() => null);
+      const callerUser = await verifyBearerUser(req);
+      const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+      const authHeaders: Record<string, string> = callerUser?.idToken
+        ? { Authorization: `Bearer ${callerUser.idToken}` }
+        : {};
+
+      let product: Record<string, any> | null = null;
+      if (productId) {
+        const docRes = await fetch(`${fsBase}/digitalProducts/${encodeURIComponent(productId)}?key=${encodeURIComponent(cfg.apiKey)}`, {
+          headers: authHeaders,
+        });
+        if (docRes.ok) {
+          const json = await docRes.json();
+          if (json?.fields) product = decodeFsRestDoc(json);
+        }
+      } else if (slug) {
+        const qRes = await fetch(`${fsBase}:runQuery?key=${encodeURIComponent(cfg.apiKey)}`, {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'digitalProducts' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'slug' },
+                  op: 'EQUAL',
+                  value: { stringValue: slug },
+                },
+              },
+              limit: 2,
+            },
+          }),
+        });
+        if (qRes.ok) {
+          const rows = (await qRes.json()) as Array<{ document?: any }>;
+          const hit = Array.isArray(rows) ? rows.find(r => r?.document?.fields) : undefined;
+          if (hit?.document) product = decodeFsRestDoc(hit.document);
+        }
+      }
+
+      if (!product || !product.id) {
+        return res.status(404).json({ error: 'Digital product not found.' });
+      }
+      const resolvedId = sanitizeDigitalProductId(String(product.id));
+      if (!resolvedId) {
+        return res.status(404).json({ error: 'Digital product unavailable.' });
+      }
+
+      if (product.status !== 'published' && !callerAdmin) {
+        return res.status(403).json({ error: 'This digital product is not publicly available.' });
+      }
+
+      const publicFiles: Array<Record<string, any>> = Array.isArray(product.files) ? product.files : [];
+      let targetPublicFile = requestedFileId
+        ? publicFiles.find(f => f?.id === requestedFileId)
+        : requestedSample
+          ? publicFiles.find(f => Boolean(f?.isSample))
+          : publicFiles.find(f => Boolean(f?.isPrimary) && !f?.isSample) || publicFiles.find(f => !f?.isSample);
+
+      if (!targetPublicFile || !targetPublicFile.id) {
+        return res.status(404).json({ error: 'Requested downloadable file was not found for this product.' });
+      }
+
+      const isSampleFile = Boolean(targetPublicFile.isSample);
+      if (!callerAdmin && !isSampleFile && product.accessType !== 'free') {
+        if (!callerUser || !callerUser.emailVerified || !orderId) {
+          return res.status(403).json({ error: 'Verified paid purchase is required before downloading this product.' });
+        }
+        const orderRes = await fetch(
+          `${fsBase}/digitalProductOrders/${encodeURIComponent(orderId)}?key=${encodeURIComponent(cfg.apiKey)}`,
+          { headers: { Authorization: `Bearer ${callerUser.idToken}` } }
+        );
+        if (!orderRes.ok) {
+          return res.status(403).json({ error: 'Order verification failed.' });
+        }
+        const order = decodeFsRestDoc(await orderRes.json());
+        if (order.productId !== resolvedId || order.customerUid !== callerUser.uid || order.status !== 'paid') {
+          return res.status(403).json({ error: 'Payment settlement is required before download.' });
+        }
+      }
+
+      const manifestPath = path.join(PROTECTED_MANIFEST_DIR, `${resolvedId}.json`);
+      if (!fs.existsSync(manifestPath)) {
+        return res.status(404).json({ error: 'Protected storage manifest not found.' });
+      }
+      const manifest = readProtectedManifestSafe(manifestPath, resolvedId);
+      const mf = manifest.files?.find(entry => entry.id === targetPublicFile?.id);
+      if (!mf?.storageKey) {
+        return res.status(404).json({ error: 'Protected binary missing from manifest.' });
+      }
+
+      const candidatePath = path.join(PROTECTED_FILES_DIR, path.basename(String(mf.storageKey)));
+      if (!fs.existsSync(candidatePath)) {
+        return res.status(404).json({ error: 'Protected file binary missing from storage volume.' });
+      }
+      if (fs.lstatSync(candidatePath).isSymbolicLink()) {
+        return res.status(403).json({ error: 'Symbolic link access rejected for protected storage.' });
+      }
+      const diskPath = fs.realpathSync(candidatePath);
+      const realFilesDir = fs.realpathSync(PROTECTED_FILES_DIR);
+      if (!diskPath.startsWith(realFilesDir + path.sep)) {
+        return res.status(403).json({ error: 'Protected file resolves outside storage volume.' });
+      }
+
+      if (!callerAdmin && product.status === 'published') {
+        void fetch(`${fsBase}:commit?key=${encodeURIComponent(cfg.apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            writes: [
+              {
+                transform: {
+                  document: `projects/${cfg.projectId}/databases/${cfg.databaseId}/documents/digitalProducts/${resolvedId}`,
+                  fieldTransforms: [{ fieldPath: 'downloadCount', increment: { integerValue: '1' } }],
+                },
+                currentDocument: { exists: true },
+              },
+            ],
+          }),
+        }).catch(() => {});
+      }
+
+      const safeDownloadName = path.basename(String(targetPublicFile.fileName || mf.fileName || 'download')).replace(/"/g, '');
+      res.setHeader('Content-Type', String(targetPublicFile.mimeType || mf.mimeType || 'application/octet-stream'));
+      res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.sendFile(diskPath);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Download verification error.' });
+    }
+  });
+
   app.use(express.json());
+
+  app.post('/api/products/file-delete', async (req, res) => {
+    try {
+      const caller = await verifyAdminBearerToken(req).catch(() => null);
+      if (!caller) {
+        return res.status(403).json({ error: 'Verified administrator authentication required.' });
+      }
+      const productId = sanitizeDigitalProductId(String(req.body?.productId || ''));
+      const fileId = sanitizeDigitalProductId(String(req.body?.fileId || ''));
+      const deleteAll = Boolean(req.body?.deleteAll);
+      if (!productId) {
+        return res.status(400).json({ error: 'Valid productId is required.' });
+      }
+      deleteProtectedProductEntries({
+        filesDir: PROTECTED_FILES_DIR,
+        manifestDir: PROTECTED_MANIFEST_DIR,
+        productId,
+        fileId: fileId || undefined,
+        deleteAll,
+      });
+      return res.json({ deleted: true, productId, fileId });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to delete protected product file.' });
+    }
+  });
+
+  // First-Party Affiliate Click Logging & Open-Redirect-Safe Redirect (Dev Parity for affiliate-click.php)
+  const affiliateRateWindow = new Map<string, number[]>();
+  const handleAffiliateClickOrGo = async (req: express.Request, res: express.Response) => {
+    try {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+      const ipKey = String(req.ip || req.socket.remoteAddress || 'local');
+      const now = Date.now();
+      const recentHits = (affiliateRateWindow.get(ipKey) || []).filter(t => now - t < 60_000);
+      if (recentHits.length >= 90) {
+        return res.status(429).json({ error: 'Too many requests.' });
+      }
+      recentHits.push(now);
+      affiliateRateWindow.set(ipKey, recentHits);
+
+      const src = req.method === 'POST' ? req.body || {} : req.query || {};
+      const productId = sanitizeDigitalProductId(String(src.productId || ''));
+      const offerId = sanitizeDigitalProductId(String(src.offerId || ''));
+      const articleId = sanitizeDigitalProductId(String(src.articleId || ''));
+      const placement = String(src.placement || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+      const template = String(src.template || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+      const rawSource = String(src.source || (req.method === 'GET' ? 'redirect' : 'article'));
+      const allowedSources = ['article', 'store', 'product-detail', 'redirect'];
+      const clickSource = allowedSources.includes(rawSource) ? rawSource : 'article';
+      const mode = String(src.mode || (req.method === 'GET' ? 'go' : 'track')) === 'track' ? 'track' : 'go';
+
+      if (!productId || !offerId) {
+        return res.status(400).json({ error: 'Valid productId and offerId are required.' });
+      }
+
+      const cfg = getFullAdminFirebaseConfig();
+      if (!cfg) {
+        return res.status(500).json({ error: 'Firebase configuration not available.' });
+      }
+      const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+
+      const [prodRes, offRes] = await Promise.all([
+        fetch(`${fsBase}/affiliateProducts/${encodeURIComponent(productId)}?key=${encodeURIComponent(cfg.apiKey)}`),
+        fetch(`${fsBase}/affiliateOffers/${encodeURIComponent(offerId)}?key=${encodeURIComponent(cfg.apiKey)}`)
+      ]);
+
+      if (!prodRes.ok || !offRes.ok) {
+        return res.status(404).json({ error: 'Affiliate product or offer unavailable.' });
+      }
+      const [prodDoc, offDoc] = (await Promise.all([prodRes.json(), offRes.json()])) as any[];
+      const prodStatus = prodDoc?.fields?.status?.stringValue;
+      const offProdId = offDoc?.fields?.productId?.stringValue;
+      const offPlatformId = sanitizeDigitalProductId(String(offDoc?.fields?.platformId?.stringValue || ''));
+      const offActive = Boolean(offDoc?.fields?.isActive?.booleanValue);
+      const rawAffiliateUrl = String(offDoc?.fields?.affiliateUrl?.stringValue || '').trim();
+
+      if (prodStatus !== 'published' || offProdId !== productId || !offActive || !offPlatformId) {
+        return res.status(404).json({ error: 'Affiliate offer is inactive or unpublished.' });
+      }
+
+      const { validateAffiliateUrl } = await import('./src/utils/affiliateSecurity');
+      const urlCheck = validateAffiliateUrl(rawAffiliateUrl);
+      if (!urlCheck.valid) {
+        return res.status(400).json({ error: urlCheck.reason || 'Invalid affiliate destination URL.' });
+      }
+
+      const clickId = `clk_${Date.now().toString(36)}_${crypto.randomBytes(5).toString('hex')}`;
+      const createdAt = new Date().toISOString();
+      const fields: Record<string, any> = {
+        id: { stringValue: clickId },
+        productId: { stringValue: productId },
+        platformId: { stringValue: offPlatformId },
+        offerId: { stringValue: offerId },
+        source: { stringValue: clickSource },
+        createdAt: { stringValue: createdAt }
+      };
+      if (articleId) fields.articleId = { stringValue: articleId };
+      if (placement) fields.placement = { stringValue: placement };
+      if (template) fields.template = { stringValue: template };
+
+      await fetch(
+        `${fsBase}/affiliateClicks?documentId=${encodeURIComponent(clickId)}&key=${encodeURIComponent(cfg.apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields })
+        }
+      ).catch(() => {});
+
+      if (mode === 'track' || req.method === 'POST') {
+        return res.json({ ok: true, clickId, createdAt });
+      }
+      return res.redirect(302, urlCheck.normalizedUrl);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Affiliate redirect verification error.' });
+    }
+  };
+
+  app.get(['/api/affiliate-go', '/api/affiliate-click.php', '/api/affiliate/click'], handleAffiliateClickOrGo);
+  app.post(['/api/affiliate/click', '/api/affiliate-click.php'], handleAffiliateClickOrGo);
+
+  // First-Party Sponsorship Tracking, Safe Redirect & Inquiry Parity (Dev Parity for PHP APIs)
+  const sponsorTrackRateWindow = new Map<string, number[]>();
+  const handleSponsorshipTrackOrGo = async (req: express.Request, res: express.Response) => {
+    try {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+      const ipKey = String(req.ip || req.socket.remoteAddress || 'local');
+      const now = Date.now();
+      const recentHits = (sponsorTrackRateWindow.get(ipKey) || []).filter(t => now - t < 60_000);
+      if (recentHits.length >= 120) {
+        return res.status(429).json({ error: 'Too many requests.' });
+      }
+      recentHits.push(now);
+      sponsorTrackRateWindow.set(ipKey, recentHits);
+
+      const src = req.method === 'POST' ? req.body || {} : req.query || {};
+      const { sanitizeSponsorshipId, validateSponsorshipUrl, isWithinScheduleWindow } = await import(
+        './src/utils/sponsorshipSecurity'
+      );
+
+      const campaignId = sanitizeSponsorshipId(String(src.campaignId || ''));
+      const placementId = sanitizeSponsorshipId(String(src.placementId || ''));
+      const sponsoredProductId = sanitizeSponsorshipId(String(src.sponsoredProductId || ''));
+      const articleId = sanitizeSponsorshipId(String(src.articleId || ''));
+      let placementSlot = String(src.placementSlot || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+      const allowedTypes = ['impression', 'click', 'article_view', 'product_click'];
+      const rawType = String(src.eventType || (req.method === 'GET' ? 'click' : 'impression')).trim();
+      const eventType = allowedTypes.includes(rawType) ? rawType : '';
+
+      const allowedSources = ['homepage', 'article', 'store', 'advertise', 'redirect'];
+      const rawSource = String(src.source || (req.method === 'GET' ? 'redirect' : 'homepage')).trim();
+      const source = allowedSources.includes(rawSource) ? rawSource : 'homepage';
+      const mode = String(src.mode || (req.method === 'GET' ? 'go' : 'track')) === 'track' ? 'track' : 'go';
+
+      if (!campaignId || !eventType) {
+        return res.status(400).json({ error: 'Valid campaignId and eventType are required.' });
+      }
+
+      const cfg = getFullAdminFirebaseConfig();
+      if (!cfg) {
+        return res.status(500).json({ error: 'Firebase configuration not available.' });
+      }
+      const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+
+      const campRes = await fetch(`${fsBase}/sponsorshipCampaigns/${encodeURIComponent(campaignId)}?key=${encodeURIComponent(cfg.apiKey)}`);
+      if (!campRes.ok) {
+        return res.status(404).json({ error: 'Sponsorship campaign unavailable.' });
+      }
+      const campDoc = decodeFsRestDoc(await campRes.json());
+      if (
+        campDoc.status !== 'active' ||
+        !isWithinScheduleWindow(campDoc.startDate, campDoc.endDate, Date.now(), true)
+      ) {
+        return res.status(404).json({ error: 'Sponsorship campaign is inactive or expired.' });
+      }
+
+      let resolvedTargetUrl = String(campDoc.targetUrl || '');
+      const advertiserId = sanitizeSponsorshipId(String(campDoc.advertiserId || ''));
+
+      if (placementId) {
+        const plcRes = await fetch(`${fsBase}/sponsoredPlacements/${encodeURIComponent(placementId)}?key=${encodeURIComponent(cfg.apiKey)}`);
+        if (!plcRes.ok) {
+          return res.status(404).json({ error: 'Sponsored placement unavailable.' });
+        }
+        const plcDoc = decodeFsRestDoc(await plcRes.json());
+        if (
+          plcDoc.campaignId !== campaignId ||
+          plcDoc.status !== 'active' ||
+          !isWithinScheduleWindow(plcDoc.startDate, plcDoc.endDate, Date.now(), true)
+        ) {
+          return res.status(404).json({ error: 'Sponsored placement is inactive or expired.' });
+        }
+        if (plcDoc.targetUrl) resolvedTargetUrl = String(plcDoc.targetUrl);
+        if (!placementSlot && plcDoc.slot) {
+          placementSlot = String(plcDoc.slot).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+        }
+      }
+
+      if (sponsoredProductId) {
+        const spRes = await fetch(`${fsBase}/sponsoredProducts/${encodeURIComponent(sponsoredProductId)}?key=${encodeURIComponent(cfg.apiKey)}`);
+        if (!spRes.ok) {
+          return res.status(404).json({ error: 'Sponsored product unavailable.' });
+        }
+        const spDoc = decodeFsRestDoc(await spRes.json());
+        if (
+          spDoc.campaignId !== campaignId ||
+          spDoc.status !== 'published' ||
+          !isWithinScheduleWindow(spDoc.startDate, spDoc.endDate, Date.now(), true)
+        ) {
+          return res.status(404).json({ error: 'Sponsored product is inactive or expired.' });
+        }
+        if (!placementId && spDoc.targetUrl) resolvedTargetUrl = String(spDoc.targetUrl);
+      }
+
+      const urlCheck = validateSponsorshipUrl(resolvedTargetUrl);
+      if (mode === 'go' && !urlCheck.valid) {
+        return res.status(400).json({ error: urlCheck.reason || 'Invalid target URL.' });
+      }
+
+      const eventId = `spev_${Date.now().toString(36)}_${crypto.randomBytes(5).toString('hex')}`;
+      const createdAt = new Date().toISOString();
+      const fields: Record<string, any> = {
+        id: { stringValue: eventId },
+        eventType: { stringValue: eventType },
+        campaignId: { stringValue: campaignId },
+        source: { stringValue: source },
+        createdAt: { stringValue: createdAt }
+      };
+      if (advertiserId) fields.advertiserId = { stringValue: advertiserId };
+      if (placementId) fields.placementId = { stringValue: placementId };
+      if (placementSlot) fields.placementSlot = { stringValue: placementSlot };
+      if (articleId) fields.articleId = { stringValue: articleId };
+      if (sponsoredProductId) fields.sponsoredProductId = { stringValue: sponsoredProductId };
+
+      const writeRes = await fetch(
+        `${fsBase}/sponsorshipEvents?documentId=${encodeURIComponent(eventId)}&key=${encodeURIComponent(cfg.apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ fields })
+        }
+      );
+      const writeDoc = await writeRes.json().catch(() => null);
+      const writeAccepted =
+        writeRes.ok &&
+        writeDoc &&
+        typeof writeDoc.name === 'string' &&
+        writeDoc.name.endsWith(`/documents/sponsorshipEvents/${eventId}`) &&
+        writeDoc.fields &&
+        typeof writeDoc.fields === 'object';
+
+      if (!writeAccepted) {
+        return res.status(502).json({ error: 'Unable to record sponsorship event right now.' });
+      }
+
+      if (mode === 'track' || req.method === 'POST') {
+        return res.json({ ok: true, eventId, createdAt });
+      }
+      return res.redirect(302, urlCheck.normalizedUrl);
+    } catch {
+      return res.status(500).json({ error: 'Sponsorship tracking error.' });
+    }
+  };
+
+  app.get(['/api/sponsorship-go', '/api/sponsorship-track.php', '/api/sponsorship/track'], handleSponsorshipTrackOrGo);
+  app.post(['/api/sponsorship/track', '/api/sponsorship-track.php'], handleSponsorshipTrackOrGo);
+
+  const sponsorInquiryRateWindow = new Map<string, number[]>();
+  app.post(['/api/sponsorship/inquiry', '/api/sponsorship-inquiry.php'], async (req, res) => {
+    try {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+      const ipKey = String(req.ip || req.socket.remoteAddress || 'local');
+      const now = Date.now();
+      const recentHits = (sponsorInquiryRateWindow.get(ipKey) || []).filter(t => now - t < 3_600_000);
+      if (recentHits.length >= 5) {
+        return res.status(429).json({ error: 'Inquiry rate limit reached for this hour.' });
+      }
+      recentHits.push(now);
+      sponsorInquiryRateWindow.set(ipKey, recentHits);
+
+      const { validateSponsorshipInquiryPayload } = await import('./src/utils/sponsorshipSecurity');
+      const check = validateSponsorshipInquiryPayload(req.body);
+      if (!check.valid || !check.sanitized) {
+        return res.status(400).json({ error: check.reason || 'Invalid inquiry submission.' });
+      }
+
+      const cfg = getFullAdminFirebaseConfig();
+      if (!cfg) {
+        return res.status(500).json({ error: 'Firebase configuration not available.' });
+      }
+      const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+
+      const inquiryId = `spinq_${Date.now().toString(36)}_${crypto.randomBytes(5).toString('hex')}`;
+      const nowIso = new Date().toISOString();
+      const clean = check.sanitized;
+      const fields: Record<string, any> = {
+        id: { stringValue: inquiryId },
+        companyName: { stringValue: clean.companyName },
+        contactName: { stringValue: clean.contactName },
+        contactEmail: { stringValue: clean.contactEmail },
+        campaignType: { stringValue: clean.campaignType },
+        goals: { stringValue: clean.goals },
+        message: { stringValue: clean.message },
+        status: { stringValue: 'new' },
+        createdAt: { stringValue: nowIso },
+        updatedAt: { stringValue: nowIso }
+      };
+      if (clean.websiteUrl) fields.websiteUrl = { stringValue: clean.websiteUrl };
+      if (clean.budgetRange) fields.budgetRange = { stringValue: clean.budgetRange };
+
+      const writeRes = await fetch(
+        `${fsBase}/sponsorshipInquiries?documentId=${encodeURIComponent(inquiryId)}&key=${encodeURIComponent(cfg.apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields })
+        }
+      );
+      if (!writeRes.ok) {
+        return res.status(502).json({ error: 'Unable to record inquiry in Firestore.' });
+      }
+      return res.status(201).json({ ok: true, inquiryId, createdAt: nowIso });
+    } catch {
+      return res.status(500).json({ error: 'Failed to submit inquiry.' });
+    }
+  });
 
   // Explicitly serve RSS feed with correct application/rss+xml MIME type
   app.get(['/rss.xml', '/feed.xml'], (req, res) => {

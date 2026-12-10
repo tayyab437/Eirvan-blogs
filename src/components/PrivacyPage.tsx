@@ -10,6 +10,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import { Link } from '../utils/router';
+import { AdConsentPreferencesPanel } from './advertising/AdConsentBanner';
 
 interface PrivacyPageProps {
   onBackToHome: () => void;
@@ -176,14 +177,17 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
                   Clause 03
                 </span>
                 <h2 className="text-xl font-serif font-bold text-stone-900 mt-1">
-                  3. Cookies &amp; Optional Analytics
+                  3. Cookies, Display Advertising &amp; Optional Analytics
                 </h2>
               </div>
               <ul className="list-disc pl-5 space-y-1.5 text-xs text-stone-600">
-                <li><strong>Essential Browser Storage:</strong> Used strictly to preserve local bookmarks, reading display preferences, and administrator sign-in sessions.</li>
-                <li><strong>Optional Measurement:</strong> Aggregate traffic measurement (such as Google Analytics 4) is activated only when explicitly configured by the publisher via environment configuration.</li>
-                <li><strong>Zero Cross-Site Advertising Pixels:</strong> Our static sponsor cards render direct editorial placements without loading invasive third-party tracking scripts.</li>
+                <li><strong>Essential Browser Storage:</strong> Used strictly to preserve local bookmarks, reading display preferences, consent choices, and administrator sign-in sessions.</li>
+                <li><strong>Display Advertising &amp; Consent Gating:</strong> When display advertising (such as Google AdSense or verified compatible networks) is enabled by the publisher, third-party ad scripts remain blocked until you explicitly grant consent via the preference prompt or controls below. Display ads are strictly excluded from checkout, digital product delivery, and admin pages.</li>
+                <li><strong>Non-Personalized Delivery &amp; First-Party Telemetry:</strong> You may opt for non-personalized ads or decline/revoke advertising consent at any time. EIRVAN&apos;s own first-party ad slot diagnostics contain zero PII (no names, emails, IP addresses, or user agent strings).</li>
+                <li><strong>Static Direct Sponsor Cards:</strong> Direct editorial sponsorship placements operate independently of third-party ad-network scripts.</li>
               </ul>
+
+              <AdConsentPreferencesPanel />
             </section>
 
             <section id="usage" className="space-y-4 scroll-mt-24">

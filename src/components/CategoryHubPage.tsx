@@ -4,12 +4,23 @@ import { Article } from '../types/blog';
 import { CategoryHubConfig } from '../types/blog';
 import { ArticleCard } from './ArticleCard';
 import { Link, getCategoryPath } from '../utils/router';
+import type {
+  AdConsentPreferences,
+  AdDeviceCategory,
+  PublicAdvertisingBundle
+} from '../types/advertising';
+import { resolveEligiblePlacementsForSurface } from '../utils/advertisingSecurity';
+import { DEFAULT_AD_CONSENT_PREFERENCES } from '../utils/adConsent';
+import { AdPlacement } from './advertising/AdPlacement';
 
 interface CategoryHubPageProps {
   hub: CategoryHubConfig;
   articles: Article[];
   currentPage: number;
   pageSize?: number;
+  advertisingBundle?: PublicAdvertisingBundle | null;
+  adConsent?: AdConsentPreferences;
+  deviceCategory?: AdDeviceCategory;
   onSelectArticle: (article: Article) => void;
   onToggleBookmark: (articleId: string) => void;
 }
@@ -19,6 +30,9 @@ export const CategoryHubPage: React.FC<CategoryHubPageProps> = ({
   articles,
   currentPage,
   pageSize = 6,
+  advertisingBundle = null,
+  adConsent = DEFAULT_AD_CONSENT_PREFERENCES,
+  deviceCategory = 'desktop',
   onSelectArticle,
   onToggleBookmark
 }) => {
@@ -32,6 +46,22 @@ export const CategoryHubPage: React.FC<CategoryHubPageProps> = ({
         a.tags.some(t => t.toLowerCase().includes(selectedCluster.toLowerCase()))
     );
   }, [articles, selectedCluster]);
+
+  const categoryAdSlot = useMemo(() => {
+    if (!advertisingBundle || articles.length === 0) return null;
+    return resolveEligiblePlacementsForSurface({
+      placements: advertisingBundle.placements,
+      networks: advertisingBundle.networks,
+      settings: advertisingBundle.settings,
+      consent: adConsent,
+      placementTypes: ['category-archive'],
+      routeType: 'category',
+      pathname: getCategoryPath(hub.name, currentPage),
+      deviceCategory,
+      category: hub.name,
+      categoryArticlesCount: articles.length
+    });
+  }, [advertisingBundle, articles.length, adConsent, hub.name, currentPage, deviceCategory]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
@@ -208,6 +238,22 @@ export const CategoryHubPage: React.FC<CategoryHubPageProps> = ({
             </button>
           </div>
         )}
+
+        {articles.length > 0 &&
+          categoryAdSlot &&
+          categoryAdSlot.mode !== 'blocked' &&
+          categoryAdSlot.placements.slice(0, 1).map(plc => (
+            <AdPlacement
+              key={plc.id}
+              placement={plc}
+              network={categoryAdSlot.network}
+              mode={categoryAdSlot.mode}
+              deviceCategory={deviceCategory}
+              routeType="category"
+              disclosureText={advertisingBundle?.settings.disclosureText}
+              nonPersonalized={categoryAdSlot.nonPersonalized}
+            />
+          ))}
 
         {/* Category FAQs */}
         {hub.faqs.length > 0 && (

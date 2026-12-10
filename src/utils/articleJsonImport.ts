@@ -1,6 +1,7 @@
 import {
   Article,
   ArticleChangelogEntry,
+  ArticleInteractiveTool,
   ArticleSchemaType,
   ArticleSource,
   ArticleStatus,
@@ -12,6 +13,7 @@ import {
 import { AUTHORS, DEFAULT_AUTHORS } from '../data/authors';
 import { CATEGORY_HUBS } from '../data/categories';
 import { sanitizeArticleHtml } from './sanitize';
+import { MAX_TOOLS_PER_ARTICLE, normalizeArticleTools, validateInteractiveToolDraft } from './interactiveTools';
 
 export const VALID_ARTICLE_STATUSES: readonly ArticleStatus[] = [
   'draft',
@@ -73,6 +75,7 @@ export interface ArticleJsonImportResult {
     faqsCount: number;
     headingsCount: number;
     changelogCount: number;
+    toolsCount?: number;
   };
 }
 
@@ -704,7 +707,29 @@ export function parseAndMapArticleJson(
     }
   }
 
-  // 19. Private editorialNotes (stored separately in /articlePrivate/{id} on Save)
+  // 19. Interactive Tools (optional)
+  let tools: ArticleInteractiveTool[] = [];
+  if (raw.tools !== undefined) {
+    if (!Array.isArray(raw.tools)) {
+      errors.push('"tools" must be an array of interactive tool objects.');
+    } else {
+      if (raw.tools.length > MAX_TOOLS_PER_ARTICLE) {
+        errors.push(`"tools" cannot exceed ${MAX_TOOLS_PER_ARTICLE} interactive tools per article.`);
+      }
+      const normalizedTools = normalizeArticleTools(raw.tools);
+      raw.tools.slice(0, MAX_TOOLS_PER_ARTICLE).forEach((item, idx) => {
+        if (!isPlainObject(item)) {
+          errors.push(`"tools[${idx}]" must be an object.`);
+          return;
+        }
+        const draftErrs = validateInteractiveToolDraft(item as Partial<ArticleInteractiveTool>);
+        draftErrs.forEach(msg => errors.push(`"tools[${idx}]": ${msg}`));
+      });
+      tools = normalizedTools;
+    }
+  }
+
+  // 20. Private editorialNotes (stored separately in /articlePrivate/{id} on Save)
   let editorialNotes = '';
   if (raw.editorialNotes !== undefined) {
     if (typeof raw.editorialNotes !== 'string') {
@@ -769,6 +794,7 @@ export function parseAndMapArticleJson(
     faqs,
     sources,
     changelog,
+    ...(tools.length > 0 ? { tools } : {}),
     editorialNotes,
     // Strictly clear any editorial approval sign-off so imported content must be reviewed & approved by signed-in Admin
     humanReviewed: false,
@@ -796,7 +822,8 @@ export function parseAndMapArticleJson(
       sourcesCount: sources.length,
       faqsCount: faqs.length,
       headingsCount: headings.length,
-      changelogCount: changelog.length
+      changelogCount: changelog.length,
+      ...(tools.length > 0 ? { toolsCount: tools.length } : {})
     }
   };
 }

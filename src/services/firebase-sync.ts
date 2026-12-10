@@ -1,14 +1,29 @@
 import { getFirebaseDB } from './firebase-config';
-import { Article, PublicAdSlot, AdMetrics, VisitorAnalytics, MediaAsset, CategoryHubConfig } from '../types/blog';
+import {
+  Article,
+  PublicAdSlot,
+  AdMetrics,
+  VisitorAnalytics,
+  MediaAsset,
+  CategoryHubConfig,
+  AdminEmailRecord
+} from '../types/blog';
 import { AuthorProfile } from '../types/author';
+import type { DigitalProduct, DigitalProductOrder } from '../types/products';
 import { PUBLIC_SEED_ARTICLES, DEFAULT_AD_SLOTS } from '../data/publicCatalog';
 import { DEFAULT_CATEGORY_HUBS, sanitizeCategoryHub, setActiveCategoryHubs } from '../data/categories';
 import { DEFAULT_AUTHORS, sanitizeAuthorProfile, setActiveAuthors } from '../data/authors';
+import { normalizeDigitalProductRecord } from '../data/products';
 import { StorageService, toPublicAdSlot, normalizeArticleRecord } from './storage';
+import { setDynamicAuthorizedReviewerEmails } from '../utils/editorialApproval';
 
 export enum OperationType {
-  GET = 'get',
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
   LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
 }
 
 export function handleFirestoreError(error: unknown, operationType: string, path: string | null) {
@@ -495,6 +510,166 @@ export const FirebaseSyncService = {
       },
       (error) => {
         handleFirestoreError(error, 'LIST', 'authors');
+      }
+    );
+  },
+
+  async subscribeAdminEmails(
+    onUpdate: (admins: AdminEmailRecord[]) => void,
+    onStatusChange?: (status: 'ready' | 'permission-denied' | 'unavailable', errorMessage?: string) => void
+  ): Promise<() => void> {
+    const [db, { collection, query, limit, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
+    const adminEmailsQuery = query(collection(db, 'adminEmails'), limit(100));
+    return onSnapshot(
+      adminEmailsQuery,
+      (snapshot) => {
+        const list: AdminEmailRecord[] = [];
+        snapshot.forEach(docSnap => {
+          const data = docSnap.data() as Partial<AdminEmailRecord>;
+          const normalized = typeof data?.email === 'string'
+            ? data.email.trim().toLowerCase()
+            : docSnap.id.trim().toLowerCase();
+          if (!normalized) return;
+          list.push({
+            email: normalized,
+            role: data?.role === 'editor' ? 'editor' : 'admin',
+            ...(typeof data?.name === 'string' && data.name.trim() ? { name: data.name.trim() } : {}),
+            ...(typeof data?.note === 'string' && data.note.trim() ? { note: data.note.trim() } : {}),
+            addedByUid: String(data?.addedByUid || ''),
+            addedByEmail: String(data?.addedByEmail || ''),
+            createdAt: String(data?.createdAt || ''),
+            updatedAt: String(data?.updatedAt || data?.createdAt || '')
+          });
+        });
+        list.sort((a, b) => a.email.localeCompare(b.email));
+        setDynamicAuthorizedReviewerEmails(list.map(item => item.email));
+        onUpdate(list);
+        onStatusChange?.('ready');
+      },
+      (error) => {
+        const errCode = (error as { code?: string })?.code || '';
+        const errMsg = error instanceof Error ? error.message : String(error);
+        handleFirestoreError(error, OperationType.LIST, 'adminEmails');
+        const isPermDenied =
+          errCode === 'permission-denied' ||
+          errMsg.includes('permission-denied') ||
+          errMsg.includes('Missing or insufficient permissions');
+        onStatusChange?.(isPermDenied ? 'permission-denied' : 'unavailable', errMsg);
+      }
+    );
+  },
+
+  async fetchDigitalProductsOnce(): Promise<DigitalProduct[] | null> {
+    try {
+      const [db, { collection, getDocs, query, where, limit }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      const snap = await getDocs(
+        query(collection(db, 'digitalProducts'), where('status', '==', 'published'), limit(200))
+      );
+      const list: DigitalProduct[] = [];
+      snap.forEach(docSnap => {
+        const data = docSnap.data() as Partial<DigitalProduct>;
+        if (data) {
+          list.push(normalizeDigitalProductRecord({ ...data, id: data.id || docSnap.id }));
+        }
+      });
+      list.sort((a, b) => {
+        if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+        return Date.parse(b.publishedAt || b.updatedAt) - Date.parse(a.publishedAt || a.updatedAt);
+      });
+      return list;
+    } catch (e) {
+      handleFirestoreError(e, OperationType.LIST, 'digitalProducts');
+      return null;
+    }
+  },
+
+  async subscribeDigitalProducts(
+    onUpdate: (products: DigitalProduct[]) => void,
+    onError?: (msg: string) => void
+  ): Promise<() => void> {
+    const [db, { collection, query, limit, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
+    return onSnapshot(
+      query(collection(db, 'digitalProducts'), limit(200)),
+      (snapshot) => {
+        const list: DigitalProduct[] = [];
+        snapshot.forEach(docSnap => {
+          const data = docSnap.data() as Partial<DigitalProduct>;
+          if (data) {
+            list.push(normalizeDigitalProductRecord({ ...data, id: data.id || docSnap.id }));
+          }
+        });
+        list.sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt));
+        onUpdate(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'digitalProducts');
+        onError?.(error instanceof Error ? error.message : String(error));
+      }
+    );
+  },
+
+  async subscribeCustomerOrders(
+    customerUid: string,
+    onUpdate: (orders: DigitalProductOrder[]) => void
+  ): Promise<() => void> {
+    if (!customerUid) {
+      onUpdate([]);
+      return () => {};
+    }
+    const [db, { collection, query, where, limit, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
+    return onSnapshot(
+      query(collection(db, 'digitalProductOrders'), where('customerUid', '==', customerUid), limit(50)),
+      (snapshot) => {
+        const list: DigitalProductOrder[] = [];
+        snapshot.forEach(docSnap => {
+          const d = docSnap.data() as DigitalProductOrder;
+          if (d) {
+            list.push({ ...d, id: d.id || docSnap.id });
+          }
+        });
+        list.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+        onUpdate(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'digitalProductOrders');
+      }
+    );
+  },
+
+  async subscribeAllOrders(
+    onUpdate: (orders: DigitalProductOrder[]) => void
+  ): Promise<() => void> {
+    const [db, { collection, query, limit, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
+    return onSnapshot(
+      query(collection(db, 'digitalProductOrders'), limit(200)),
+      (snapshot) => {
+        const list: DigitalProductOrder[] = [];
+        snapshot.forEach(docSnap => {
+          const d = docSnap.data() as DigitalProductOrder;
+          if (d) {
+            list.push({ ...d, id: d.id || docSnap.id });
+          }
+        });
+        list.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+        onUpdate(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'digitalProductOrders');
       }
     );
   }

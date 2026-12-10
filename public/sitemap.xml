@@ -3,25 +3,53 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://eirvan.com/</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://eirvan.com/category/technology</loc>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
     <loc>https://eirvan.com/category/lifestyle</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-02T10:05:48.843Z</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://eirvan.com/category/education</loc>
-    <lastmod>2026-11-29T18:44:33.762Z</lastmod>
+    <lastmod>2026-12-04T13:54:35.134Z</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
+    <loc>https://eirvan.com/articles/how-to-choose-best-web-hosting-provider</loc>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://eirvan.com/uploads/media/2026/12/images--3-1796811550-8c8c7f.jfif</image:loc>
+      <image:title>How to Choose the Best Web Hosting Provider: A Complete Practical Guide</image:title>
+      <image:caption>How to Choose the Best Web Hosting Provider: A Complete Practical Guide</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://eirvan.com/articles/ielts-band-score-calculator-overall-band-requirements</loc>
+    <lastmod>2026-12-04T13:54:35.134Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://eirvan.com/uploads/media/2026/12/images--1-1796323105-25ef96.jfif</image:loc>
+      <image:title>IELTS Band Score Calculator: Calculate Your Overall Band and Check Your Requirements</image:title>
+      <image:caption>IELTS Band Score Calculator: Calculate Your Overall Band and Check Your Requirements</image:caption>
+    </image:image>
+  </url>
+  <url>
     <loc>https://eirvan.com/articles/what-is-spirituality-meaning-practices-how-to-begin</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-02T10:05:48.843Z</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <image:image>
@@ -32,7 +60,7 @@
   </url>
   <url>
     <loc>https://eirvan.com/articles/online-courses-uk-choose-check-accreditation-funding</loc>
-    <lastmod>2026-11-29T18:44:33.762Z</lastmod>
+    <lastmod>2026-12-04T13:58:05.220Z</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <image:image>
@@ -43,49 +71,61 @@
   </url>
   <url>
     <loc>https://eirvan.com/author/editorial-desk</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://eirvan.com/tools</loc>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eirvan.com/store</loc>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://eirvan.com/about</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://eirvan.com/editorial-policy</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/corrections-policy</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/contact</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
-    <loc>https://eirvan.com/products</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <loc>https://eirvan.com/advertise</loc>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.5</priority>
+    <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/privacy</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>
   <url>
     <loc>https://eirvan.com/terms</loc>
-    <lastmod>2026-11-29T18:35:12.571Z</lastmod>
+    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>

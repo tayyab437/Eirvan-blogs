@@ -42,10 +42,22 @@ import {
   UserCheck,
   MapPin,
   GraduationCap,
-  Building
+  Building,
+  Wrench,
+  Power,
+  Undo2,
+  Redo2,
+  UserPlus,
+  Mail,
+  Lock,
+  Package,
+  ShoppingBag,
+  Megaphone,
+  Monitor
 } from 'lucide-react';
 import { PWAInstallButton } from '../PWAInstallButton';
 import {
+  extractAndEnsureHeadings,
   parseAndMapArticleJson,
   SAMPLE_IMPORT_ARTICLE_JSON
 } from '../../utils/articleJsonImport';
@@ -53,7 +65,13 @@ import jsonImportGuideMarkdown from '../../../JSON_ARTICLE_IMPORT_GUIDE.md?raw';
 import { AIService, GeneratedOutlineResponse } from '../../services/ai-service';
 import { AUTHORS, DEFAULT_AUTHORS, slugifyAuthorSlug } from '../../data/authors';
 import { AuthorProfile } from '../../types/author';
-import { AdminUser } from '../../services/auth-service';
+import {
+  AdminUser,
+  SUPER_ADMIN_EMAILS,
+  isSuperAdminEmail,
+  isValidAdminEmailFormat,
+  normalizeAdminEmail
+} from '../../services/auth-service';
 import {
   applyAuthorizedApproval,
   computeArticleRevisionHash,
@@ -69,6 +87,7 @@ import {
 } from '../../data/categories';
 import {
   Article,
+  ArticleInteractiveTool,
   ArticleStatus,
   ArticleSchemaType,
   CategoryHubConfig,
@@ -78,11 +97,26 @@ import {
   AdMetricsLoadStatus,
   AdSlotConfig,
   VisitorAnalytics,
-  MediaAsset
+  MediaAsset,
+  AdminAccessRole,
+  AdminEmailRecord
 } from '../../types/blog';
+import { TOOL_POSITION_LABELS } from '../../utils/interactiveTools';
+import { ArticleFindReplaceBar } from './ArticleFindReplaceBar';
+import { InteractiveToolBuilder } from './InteractiveToolBuilder';
+import { DigitalProductsManager } from './DigitalProductsManager';
+import { AffiliateManager } from './AffiliateManager';
+import { ArticleAffiliateBuilder } from './ArticleAffiliateBuilder';
+import { SponsorshipManager } from './SponsorshipManager';
+import { ArticleSponsorshipBuilder } from './ArticleSponsorshipBuilder';
+import { AdvertisingManager } from './AdvertisingManager';
+import { ArticleAdvertisingControls } from './ArticleAdvertisingControls';
+import { InteractiveToolFrame } from '../InteractiveToolFrame';
 import { StorageService, toPublicAdSlot } from '../../services/storage';
 import { FirebaseAdminService } from '../../services/firebase-admin';
-import { auditArticleSEO, isPublicIndexableArticle } from '../../utils/seo';
+import { FirebaseSyncService } from '../../services/firebase-sync';
+import { isPublicIndexableArticle } from '../../utils/seo';
+import { auditArticleSEO } from '../../utils/seoAudit';
 import { sanitizeArticleHtml } from '../../utils/sanitize';
 import { generateSitemapXml } from '../../utils/sitemap';
 import { generateRSSFeed } from '../../utils/rss';
@@ -173,7 +207,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const activeAuthors = authors.length > 0 ? authors : DEFAULT_AUTHORS;
 
   const [activeTab, setActiveTab] = useState<
-    'articles' | 'editor' | 'categories' | 'authors' | 'media' | 'ads' | 'analytics' | 'technical'
+    'articles' | 'editor' | 'tools' | 'categories' | 'authors' | 'media' | 'digital-products' | 'affiliates' | 'sponsorships' | 'display-ads' | 'ads' | 'analytics' | 'technical' | 'admins'
   >('articles');
   const [searchFilter, setSearchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<ArticleStatus | 'all'>('all');
@@ -183,12 +217,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [confirmResetTelemetry, setConfirmResetTelemetry] = useState(false);
   const [confirmResetSeeds, setConfirmResetSeeds] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  // Feature 1: Find & Replace + Undo/Redo History for HTML Article Body
+  const contentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [showFindReplace, setShowFindReplace] = useState(false);
+  const [contentUndoStack, setContentUndoStack] = useState<string[]>([]);
+  const [contentRedoStack, setContentRedoStack] = useState<string[]>([]);
+  const lastTypingSnapshotAtRef = useRef<number>(0);
+
+  // Feature 2 & 3: Interactive Tools Builder focus + Dedicated Tools Directory State
+  const [focusedToolId, setFocusedToolId] = useState<string | null>(null);
+  const [toolSearchFilter, setToolSearchFilter] = useState('');
+  const [toolArticleStatusFilter, setToolArticleStatusFilter] = useState<ArticleStatus | 'all'>('all');
+  const [toolEnabledFilter, setToolEnabledFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
+  const [toolPage, setToolPage] = useState(1);
+  const [previewingToolEntry, setPreviewingToolEntry] = useState<{
+    articleTitle: string;
+    articleSlug: string;
+    tool: ArticleInteractiveTool;
+  } | null>(null);
+  const [previewingToolNonce, setPreviewingToolNonce] = useState(0);
+  const [confirmRemoveToolKey, setConfirmRemoveToolKey] = useState<string | null>(null);
+  const [toolActionBusyKey, setToolActionBusyKey] = useState<string | null>(null);
+  const [toolActionError, setToolActionError] = useState<string | null>(null);
+
   const [privateNotesStatus, setPrivateNotesStatus] = useState<
     'idle' | 'loading' | 'loaded' | 'missing' | 'error'
   >('idle');
   const privateNotesDirtyRef = useRef(false);
   const privateNotesRequestIdRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
+
+  // Admin Access Management State (Super Admin only)
+  const [adminEmails, setAdminEmails] = useState<AdminEmailRecord[]>([]);
+  const [adminAccessStatus, setAdminAccessStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'permission-denied' | 'unavailable'
+  >('idle');
+  const [adminAccessError, setAdminAccessError] = useState<string | null>(null);
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminRole, setNewAdminRole] = useState<AdminAccessRole>('admin');
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminNote, setNewAdminNote] = useState('');
+  const [isSavingAdminEmail, setIsSavingAdminEmail] = useState(false);
+  const [confirmRemoveAdminEmail, setConfirmRemoveAdminEmail] = useState<string | null>(null);
+  const [removingAdminEmail, setRemovingAdminEmail] = useState<string | null>(null);
 
   // Categories & Topic Clusters Management State
   const [isCategoryFormOpen, setIsCategoryFormOpen] = useState(false);
@@ -393,6 +465,113 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     setHeroImagePreviewBroken(false);
   }, [editorForm.featuredImage]);
+
+  useEffect(() => {
+    if (!adminUser?.isSuperAdmin || !adminUser?.uid) {
+      setAdminEmails([]);
+      setAdminAccessStatus('idle');
+      return;
+    }
+
+    let isActive = true;
+    let unsub: (() => void) | null = null;
+    setAdminAccessStatus('loading');
+    setAdminAccessError(null);
+
+    FirebaseSyncService.subscribeAdminEmails(
+      (records) => {
+        if (!isActive) return;
+        setAdminEmails(records);
+      },
+      (status, errorMessage) => {
+        if (!isActive) return;
+        setAdminAccessStatus(status);
+        if (status !== 'ready' && errorMessage) {
+          setAdminAccessError(errorMessage);
+        }
+      }
+    )
+      .then((unsubscribeFn) => {
+        if (!isActive) {
+          unsubscribeFn();
+          return;
+        }
+        unsub = unsubscribeFn;
+      })
+      .catch((err) => {
+        if (!isActive) return;
+        setAdminAccessStatus('unavailable');
+        setAdminAccessError(err instanceof Error ? err.message : 'Unable to load admin access roster.');
+      });
+
+    return () => {
+      isActive = false;
+      if (unsub) unsub();
+    };
+  }, [adminUser?.isSuperAdmin, adminUser?.uid]);
+
+  const handleGrantAdminAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminAccessError(null);
+    const normalized = normalizeAdminEmail(newAdminEmail);
+    if (!isValidAdminEmailFormat(normalized)) {
+      setAdminAccessError('Please enter a valid email address (e.g. editor@gmail.com).');
+      return;
+    }
+    if (isSuperAdminEmail(normalized)) {
+      setAdminAccessError('This email is already the permanent Super Administrator.');
+      return;
+    }
+
+    setIsSavingAdminEmail(true);
+    try {
+      await FirebaseAdminService.addOrUpdateAdminEmail({
+        email: normalized,
+        role: newAdminRole,
+        name: newAdminName,
+        note: newAdminNote
+      });
+      setNewAdminEmail('');
+      setNewAdminName('');
+      setNewAdminNote('');
+      setNewAdminRole('admin');
+      showNotification(`Granted Studio access to ${normalized}.`);
+    } catch (err) {
+      setAdminAccessError(err instanceof Error ? err.message : 'Failed to save administrator email.');
+    } finally {
+      if (isMountedRef.current) setIsSavingAdminEmail(false);
+    }
+  };
+
+  const handleUpdateAdminEmailRole = async (record: AdminEmailRecord, nextRole: AdminAccessRole) => {
+    if (record.role === nextRole) return;
+    setAdminAccessError(null);
+    try {
+      await FirebaseAdminService.addOrUpdateAdminEmail({
+        email: record.email,
+        role: nextRole,
+        name: record.name,
+        note: record.note
+      });
+      showNotification(`Updated ${record.email} role to ${nextRole === 'editor' ? 'Editorial Reviewer' : 'Administrator'}.`);
+    } catch (err) {
+      setAdminAccessError(err instanceof Error ? err.message : 'Unable to update role.');
+    }
+  };
+
+  const handleRemoveAdminAccess = async (email: string) => {
+    setAdminAccessError(null);
+    setRemovingAdminEmail(email);
+    try {
+      await FirebaseAdminService.removeAdminEmail(email);
+      setConfirmRemoveAdminEmail(null);
+      showNotification(`Removed Studio access for ${email}.`);
+    } catch (err) {
+      setAdminAccessError(err instanceof Error ? err.message : 'Failed to remove administrator.');
+    } finally {
+      if (isMountedRef.current) setRemovingAdminEmail(null);
+    }
+  };
 
   const appendOrReplaceMediaInState = (added: MediaAsset[]) => {
     if (added.length === 0) return;
@@ -609,10 +788,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const safeUrl = escapeMediaHtmlAttr(asset.url);
       const caption = escapeMediaHtmlAttr(asset.alt || asset.name);
       const videoBlock = `\n<figure class="my-6">\n  <video src="${safeUrl}" controls preload="metadata" playsinline class="w-full rounded-xl"></video>\n  <figcaption>${caption}</figcaption>\n</figure>`;
-      setEditorForm(prev => ({
-        ...prev,
-        contentHtml: `${prev.contentHtml || ''}${videoBlock}`
-      }));
+      applyBodyHtmlChange(`${editorForm.contentHtml || ''}${videoBlock}`);
       setActiveTab('editor');
       showNotification(`Inserted video "${asset.name}" into HTML Article Body.`);
     }
@@ -720,6 +896,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       views: editingArticle ? editingArticle.views : (mapped.views ?? 0),
       editorialNotes: hasImportedNotes ? mapped.editorialNotes : prev.editorialNotes
     }));
+    resetContentHistory();
 
     setJsonImportErrors([]);
     setJsonImportWarnings(result.warnings);
@@ -793,13 +970,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       humanReviewed: false,
       status: 'draft'
     }));
+    resetContentHistory();
     showNotification('Outline applied as draft. Complete human review before publishing.');
+  };
+
+  const resetContentHistory = () => {
+    setContentUndoStack([]);
+    setContentRedoStack([]);
+    lastTypingSnapshotAtRef.current = 0;
+  };
+
+  const applyBodyHtmlChange = (
+    nextHtml: string,
+    selectionRange?: { start: number; end: number },
+    options?: { coalesceTyping?: boolean }
+  ) => {
+    const prevHtml = editorForm.contentHtml || '';
+    if (nextHtml === prevHtml) return;
+
+    const nowMs = Date.now();
+    const shouldPushSnapshot =
+      !options?.coalesceTyping || nowMs - lastTypingSnapshotAtRef.current > 650;
+    if (shouldPushSnapshot) {
+      setContentUndoStack(stack => [...stack.slice(-59), prevHtml]);
+    }
+    lastTypingSnapshotAtRef.current = options?.coalesceTyping ? nowMs : 0;
+    setContentRedoStack([]);
+
+    setEditorForm(prev => ({ ...prev, contentHtml: nextHtml }));
+    if (selectionRange) {
+      requestAnimationFrame(() => {
+        const el = contentTextareaRef.current;
+        if (!el) return;
+        try {
+          el.setSelectionRange(selectionRange.start, selectionRange.end);
+        } catch {
+          // Ignore if unmounted
+        }
+      });
+    }
+  };
+
+  const handleUndoBody = () => {
+    if (contentUndoStack.length === 0) return;
+    const previousHtml = contentUndoStack[contentUndoStack.length - 1];
+    const currentHtml = editorForm.contentHtml || '';
+    setContentUndoStack(stack => stack.slice(0, -1));
+    setContentRedoStack(stack => [...stack.slice(-59), currentHtml]);
+    lastTypingSnapshotAtRef.current = 0;
+    setEditorForm(prev => ({ ...prev, contentHtml: previousHtml }));
+  };
+
+  const handleRedoBody = () => {
+    if (contentRedoStack.length === 0) return;
+    const nextHtml = contentRedoStack[contentRedoStack.length - 1];
+    const currentHtml = editorForm.contentHtml || '';
+    setContentRedoStack(stack => stack.slice(0, -1));
+    setContentUndoStack(stack => [...stack.slice(-59), currentHtml]);
+    lastTypingSnapshotAtRef.current = 0;
+    setEditorForm(prev => ({ ...prev, contentHtml: nextHtml }));
   };
 
   const handleStartNewArticle = () => {
     const defaultHub = activeCategories[0] || DEFAULT_CATEGORY_HUBS[0];
     const defaultAuthor = activeAuthors[0] || DEFAULT_AUTHORS[0];
     setEditingArticle(null);
+    setFocusedToolId(null);
+    setShowFindReplace(false);
+    resetContentHistory();
     setValidationError(null);
     setJsonImportErrors([]);
     setJsonImportWarnings([]);
@@ -859,6 +1097,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       approval: undefined,
       editorialNotes: '',
       changelog: [],
+      tools: [],
+      affiliateSections: [],
+      sponsorship: undefined,
+      advertising: undefined,
       isFeatured: false,
       isTrending: false,
       status: 'draft',
@@ -868,8 +1110,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setActiveTab('editor');
   };
 
-  const handleEditArticle = (art: Article) => {
+  const handleEditArticle = (art: Article, focusToolId?: string) => {
     setEditingArticle(art);
+    setFocusedToolId(focusToolId || null);
+    setShowFindReplace(false);
+    resetContentHistory();
     setValidationError(null);
     setJsonImportErrors([]);
     setJsonImportWarnings([]);
@@ -885,6 +1130,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       relatedArticleIds: art.relatedArticleIds || [],
       secondaryTopics: art.secondaryTopics || [],
       changelog: art.changelog || [],
+      tools: art.tools || [],
+      affiliateSections: art.affiliateSections || [],
+      sponsorship: art.sponsorship,
+      advertising: art.advertising,
       reviewer: art.reviewer,
       reviewedAt: art.reviewedAt,
       reviewedRevisionHash: art.reviewedRevisionHash,
@@ -909,7 +1158,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const currentRevisionHash = useMemo(() => computeArticleRevisionHash(editorForm), [editorForm]);
-  const approvalCheck = useMemo(() => validateEditorialApproval(editorForm), [editorForm]);
+  const approvalCheck = useMemo(
+    () =>
+      validateEditorialApproval(editorForm, {
+        authorizedEmails: adminEmails.map(a => a.email)
+      }),
+    [editorForm, adminEmails]
+  );
 
   // Automatically invalidate any prior approval sign-off if substantive fields change in the composer
   useEffect(() => {
@@ -957,7 +1212,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         email: adminUser.email,
         emailVerified: adminUser.emailVerified,
         displayName: adminUser.displayName || adminUser.email.split('@')[0],
-        role: adminUser.role || 'Authorized Administrator'
+        role: adminUser.role || 'Authorized Administrator',
+        verifiedInAdmins: Boolean(adminUser.verifiedInAdmins)
       });
       setEditorForm(signed);
       showNotification(
@@ -1059,6 +1315,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       approval: editorForm.approval,
       editorialNotes: editorForm.editorialNotes || undefined,
       changelog: editorForm.changelog || [],
+      ...(editorForm.tools && editorForm.tools.length > 0 ? { tools: editorForm.tools } : {}),
+      ...(editorForm.affiliateSections && editorForm.affiliateSections.length > 0
+        ? { affiliateSections: editorForm.affiliateSections }
+        : {}),
+      ...(editorForm.sponsorship ? { sponsorship: editorForm.sponsorship } : {}),
+      ...(editorForm.advertising ? { advertising: editorForm.advertising } : {}),
       isFeatured: Boolean(editorForm.isFeatured),
       isTrending: Boolean(editorForm.isTrending),
       status: nextStatus,
@@ -1075,7 +1337,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       : candidateArticle;
 
     if (['approved', 'scheduled', 'published'].includes(nextStatus)) {
-      const check = validateEditorialApproval(validatedArticle);
+      const check = validateEditorialApproval(validatedArticle, {
+        authorizedEmails: adminEmails.map(a => a.email)
+      });
       if (!check.valid || validatedArticle.status !== nextStatus) {
         setValidationError(
           `Release Gate Blocked (${nextStatus}): ${check.reason} Sign off the exact current revision as an authorized reviewer before moving to "${nextStatus}".`
@@ -1106,6 +1370,152 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       `Saved (${validatedArticle.status}). Run "npm run build" before uploading static dist/ to IONOS.`
     );
     setActiveTab('articles');
+  };
+
+  // Feature 3: Flattened interactive tools directory across all articles that contain >= 1 tool
+  const allInteractiveToolEntries = useMemo(() => {
+    const entries: Array<{
+      key: string;
+      article: Article;
+      tool: ArticleInteractiveTool;
+    }> = [];
+    articles.forEach(art => {
+      const list = art.tools || [];
+      if (list.length === 0) return;
+      list.forEach(tool => {
+        entries.push({
+          key: `${art.id}::${tool.id}`,
+          article: art,
+          tool
+        });
+      });
+    });
+    return entries.sort(
+      (a, b) =>
+        new Date(b.tool.updatedAt || b.article.updatedAt || b.article.publishedAt).getTime() -
+        new Date(a.tool.updatedAt || a.article.updatedAt || a.article.publishedAt).getTime()
+    );
+  }, [articles]);
+
+  const filteredToolEntries = useMemo(() => {
+    const q = toolSearchFilter.trim().toLowerCase();
+    return allInteractiveToolEntries.filter(({ article, tool }) => {
+      if (toolArticleStatusFilter !== 'all' && article.status !== toolArticleStatusFilter) {
+        return false;
+      }
+      if (toolEnabledFilter === 'enabled' && !tool.isEnabled) return false;
+      if (toolEnabledFilter === 'disabled' && tool.isEnabled) return false;
+      if (!q) return true;
+      return (
+        tool.title.toLowerCase().includes(q) ||
+        tool.description.toLowerCase().includes(q) ||
+        article.title.toLowerCase().includes(q) ||
+        article.slug.toLowerCase().includes(q)
+      );
+    });
+  }, [
+    allInteractiveToolEntries,
+    toolSearchFilter,
+    toolArticleStatusFilter,
+    toolEnabledFilter
+  ]);
+
+  const TOOLS_PAGE_SIZE = 10;
+  const totalToolPages = Math.max(1, Math.ceil(filteredToolEntries.length / TOOLS_PAGE_SIZE));
+  const safeToolPage = Math.min(toolPage, totalToolPages);
+  const paginatedToolEntries = useMemo(() => {
+    const start = (safeToolPage - 1) * TOOLS_PAGE_SIZE;
+    return filteredToolEntries.slice(start, start + TOOLS_PAGE_SIZE);
+  }, [filteredToolEntries, safeToolPage]);
+
+  const composerAvailableHeadings = useMemo(() => {
+    const parsedFromHtml = extractAndEnsureHeadings(editorForm.contentHtml || '').headings;
+    const saved = editorForm.headings || [];
+    const seen = new Set<string>();
+    const combined = [...parsedFromHtml, ...saved].filter(h => {
+      if (!h.id || seen.has(h.id)) return false;
+      seen.add(h.id);
+      return true;
+    });
+    return combined;
+  }, [editorForm.contentHtml, editorForm.headings]);
+
+  const persistUpdatedToolsForArticle = async (
+    article: Article,
+    nextTools: ArticleInteractiveTool[],
+    busyKey: string,
+    successMessage: string
+  ) => {
+    setToolActionError(null);
+    setToolActionBusyKey(busyKey);
+    try {
+      const nowIso = new Date().toISOString();
+      let updated: Article = {
+        ...article,
+        ...(nextTools.length > 0 ? { tools: nextTools } : { tools: undefined }),
+        updatedAt: nowIso
+      };
+
+      if (['approved', 'scheduled', 'published'].includes(article.status)) {
+        if (!adminUser?.uid || !adminUser?.email) {
+          throw new Error(
+            'Verified administrator sign-in is required to update tools on published articles.'
+          );
+        }
+        updated = applyAuthorizedApproval(
+          updated,
+          {
+            uid: adminUser.uid,
+            email: adminUser.email,
+            emailVerified: adminUser.emailVerified,
+            displayName: adminUser.displayName || adminUser.email.split('@')[0],
+            role: adminUser.role || 'Authorized Administrator',
+            verifiedInAdmins: Boolean(adminUser.verifiedInAdmins)
+          },
+          nowIso
+        );
+      }
+
+      await FirebaseAdminService.saveArticle(updated, article);
+      const { editorialNotes: _omitted, ...publicSafe } = updated;
+      StorageService.saveArticle(publicSafe);
+      onRefreshData();
+      showNotification(successMessage);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to update interactive tool.';
+      setToolActionError(msg);
+    } finally {
+      setToolActionBusyKey(null);
+    }
+  };
+
+  const handleToggleToolInDirectory = async (article: Article, toolId: string) => {
+    const nowIso = new Date().toISOString();
+    const target = (article.tools || []).find(t => t.id === toolId);
+    if (!target) return;
+    const nextEnabled = !target.isEnabled;
+    const nextTools = (article.tools || []).map(t =>
+      t.id === toolId ? { ...t, isEnabled: nextEnabled, updatedAt: nowIso } : t
+    );
+    await persistUpdatedToolsForArticle(
+      article,
+      nextTools,
+      `${article.id}::${toolId}`,
+      `Tool "${target.title}" ${nextEnabled ? 'enabled' : 'disabled'} cleanly.`
+    );
+  };
+
+  const handleRemoveToolInDirectory = async (article: Article, toolId: string) => {
+    const target = (article.tools || []).find(t => t.id === toolId);
+    if (!target) return;
+    const nextTools = (article.tools || []).filter(t => t.id !== toolId);
+    setConfirmRemoveToolKey(null);
+    await persistUpdatedToolsForArticle(
+      article,
+      nextTools,
+      `${article.id}::${toolId}`,
+      `Removed tool "${target.title}" from "${article.title}".`
+    );
   };
 
   // FAQs handlers
@@ -1957,6 +2367,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setActiveTab('tools');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'tools'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Wrench className="w-4 h-4" />
+                  <span>Tools</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  {allInteractiveToolEntries.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   setActiveTab('categories');
                   setIsMobileSidebarOpen(false);
                 }}
@@ -2027,6 +2458,69 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setActiveTab('digital-products');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'digital-products'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Package className="w-4 h-4" />
+                  <span>Digital Products</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  Store
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('affiliates');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'affiliates'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>Affiliate Marketing</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  Links
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('sponsorships');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'sponsorships'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Megaphone className="w-4 h-4" />
+                  <span>Sponsorships</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  Brands
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   setActiveTab('ads');
                   setIsMobileSidebarOpen(false);
                 }}
@@ -2042,6 +2536,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
                   {adSlots.filter(s => s.isEnabled).length} On
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('display-ads');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'display-ads'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Monitor className="w-4 h-4" />
+                  <span>Display Ads</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  Phase 4
                 </span>
               </button>
 
@@ -2091,6 +2606,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span className="text-[10px] font-mono text-stone-500">XML</span>
             </button>
           </div>
+
+          {adminUser?.isSuperAdmin && (
+            <div>
+              <span className="px-3 text-[10px] font-mono uppercase tracking-wider text-stone-400 font-bold block mb-1.5">
+                Security &amp; Team
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('admins');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'admins'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Admin Access</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  {adminEmails.length + SUPER_ADMIN_EMAILS.length}
+                </span>
+              </button>
+            </div>
+          )}
         </nav>
 
         <div className="p-4 border-t border-stone-200 bg-stone-50 space-y-3">
@@ -2165,12 +2708,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <h1 className="text-lg font-serif font-bold text-stone-900 mt-0.5">
                 {activeTab === 'articles' && 'Editorial Workflow & Articles Directory'}
                 {activeTab === 'editor' && (editingArticle ? `Editing: ${editingArticle.title}` : 'Article Composer & Quality Checks')}
+                {activeTab === 'tools' && 'Interactive Tools Manager & Sandbox Previews'}
                 {activeTab === 'categories' && 'Categories & Topic Clusters Management'}
                 {activeTab === 'authors' && 'Authors & Editorial Masthead Management'}
                 {activeTab === 'media' && 'Media Library — Uploaded Images & Videos'}
+                {activeTab === 'digital-products' && 'Digital Products Storefront & Protected File Delivery'}
+                {activeTab === 'affiliates' && 'Affiliate Products, Marketplaces, Click Analytics & Display Settings'}
+                {activeTab === 'sponsorships' && 'Brand Partnerships, Sponsored Campaigns, Placements & Analytics'}
+                {activeTab === 'display-ads' && 'Display Advertising Networks, Placements, Consent & Diagnostics'}
                 {activeTab === 'ads' && 'Sponsor Placements & Protected Ad Metrics'}
                 {activeTab === 'analytics' && 'Local Session Telemetry & External Analytics Status'}
                 {activeTab === 'technical' && 'Static SEO Artifacts & IONOS Deployment Workflow'}
+                {activeTab === 'admins' && 'Team Permissions & Email-Based Admin Access'}
               </h1>
             </div>
           </div>
@@ -2327,6 +2876,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </span>
                             <span className="text-[11px] font-mono text-stone-500 block truncate">
                               /articles/{art.slug} · {(art.sources || []).length} sources
+                              {(art.tools || []).length > 0 && (
+                                <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                                  {(art.tools || []).length} tool{(art.tools || []).length === 1 ? '' : 's'}
+                                </span>
+                              )}
                             </span>
                           </td>
                           <td className="py-3.5 px-4 text-stone-700 font-medium">
@@ -2466,6 +3020,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           contentHtml: editorForm.contentHtml || '',
                           headings: editorForm.headings || [],
                           faqs: editorForm.faqs || [],
+                          tools: editorForm.tools || [],
                           isFeatured: Boolean(editorForm.isFeatured),
                           isTrending: Boolean(editorForm.isTrending),
                           status: editorForm.status || 'draft',
@@ -3280,19 +3835,125 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     )}
                   </div>
 
-                  <div>
-                    <label className="block font-semibold text-stone-700 mb-1">
-                      HTML Article Body
-                    </label>
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="block font-semibold text-stone-700">
+                        HTML Article Body
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleUndoBody}
+                          disabled={contentUndoStack.length === 0}
+                          title="Undo body edit (Ctrl+Z)"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <Undo2 className="w-3.5 h-3.5" /> Undo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRedoBody}
+                          disabled={contentRedoStack.length === 0}
+                          title="Redo body edit (Ctrl+Y / Ctrl+Shift+Z)"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <Redo2 className="w-3.5 h-3.5" /> Redo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowFindReplace(v => !v)}
+                          aria-expanded={showFindReplace}
+                          title="Find & Replace in article text (Ctrl+F / Ctrl+H)"
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md border transition cursor-pointer ${
+                            showFindReplace
+                              ? 'bg-emerald-700 text-white border-emerald-700'
+                              : 'bg-stone-100 text-stone-800 border-stone-200 hover:bg-stone-200'
+                          }`}
+                        >
+                          <Search className="w-3.5 h-3.5" /> Find &amp; Replace
+                        </button>
+                      </div>
+                    </div>
+
+                    {showFindReplace && (
+                      <ArticleFindReplaceBar
+                        contentHtml={editorForm.contentHtml || ''}
+                        textareaRef={contentTextareaRef}
+                        onApplyContentChange={(nextHtml, selectionRange) =>
+                          applyBodyHtmlChange(nextHtml, selectionRange, { coalesceTyping: false })
+                        }
+                        canUndo={contentUndoStack.length > 0}
+                        canRedo={contentRedoStack.length > 0}
+                        onUndo={handleUndoBody}
+                        onRedo={handleRedoBody}
+                        onClose={() => setShowFindReplace(false)}
+                      />
+                    )}
+
                     <textarea
+                      ref={contentTextareaRef}
                       rows={12}
                       value={editorForm.contentHtml || ''}
                       onChange={e =>
-                        setEditorForm({ ...editorForm, contentHtml: e.target.value })
+                        applyBodyHtmlChange(e.target.value, undefined, { coalesceTyping: true })
                       }
+                      onKeyDown={e => {
+                        if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'h')) {
+                          e.preventDefault();
+                          setShowFindReplace(true);
+                          return;
+                        }
+                        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+                          e.preventDefault();
+                          if (e.shiftKey) handleRedoBody();
+                          else handleUndoBody();
+                          return;
+                        }
+                        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+                          e.preventDefault();
+                          handleRedoBody();
+                        }
+                      }}
                       className="w-full px-3 py-2 font-mono bg-stone-50 border border-stone-200 rounded-lg leading-relaxed"
                     />
                   </div>
+
+                  {/* Feature 2: Embedded Interactive Tools Builder */}
+                  <InteractiveToolBuilder
+                    tools={editorForm.tools || []}
+                    headings={composerAvailableHeadings}
+                    focusedToolId={focusedToolId}
+                    onClearFocus={() => setFocusedToolId(null)}
+                    onChangeTools={nextTools =>
+                      setEditorForm(prev => ({ ...prev, tools: nextTools }))
+                    }
+                  />
+
+                  {/* Affiliate Product Showcases Builder */}
+                  <ArticleAffiliateBuilder
+                    sections={editorForm.affiliateSections || []}
+                    headings={composerAvailableHeadings}
+                    articleId={editorForm.id || editingArticle?.id}
+                    onChangeSections={nextSections =>
+                      setEditorForm(prev => ({ ...prev, affiliateSections: nextSections }))
+                    }
+                  />
+
+                  {/* Sponsored Article Attribution Builder */}
+                  <ArticleSponsorshipBuilder
+                    sponsorship={editorForm.sponsorship}
+                    onChangeSponsorship={nextSponsorship =>
+                      setEditorForm(prev => ({ ...prev, sponsorship: nextSponsorship }))
+                    }
+                  />
+
+                  {/* Per-Article Display Advertising Exclusions */}
+                  <ArticleAdvertisingControls
+                    advertising={editorForm.advertising}
+                    onChange={nextAdvertising =>
+                      setEditorForm(prev => ({ ...prev, advertising: nextAdvertising }))
+                    }
+                  />
 
                   {/* Primary Sources Builder */}
                   <div className="pt-4 border-t border-stone-200 space-y-3">
@@ -3593,6 +4254,321 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* TAB 2B: DEDICATED INTERACTIVE TOOLS DIRECTORY */}
+          {activeTab === 'tools' && (
+            <div className="bg-white rounded-2xl border border-stone-200 p-6 space-y-6">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-stone-200">
+                <div>
+                  <div className="flex items-center gap-2 text-xs text-emerald-800 font-mono uppercase font-bold">
+                    <Wrench className="w-4 h-4" />
+                    <span>Interactive Tools Directory</span>
+                  </div>
+                  <h2 className="text-xl font-serif font-bold text-stone-900 mt-1">
+                    Embedded Article Tools ({allInteractiveToolEntries.length})
+                  </h2>
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    Lists only articles that contain interactive HTML/CSS/JS tools. Edit code, preview isolated sandboxes, toggle visibility, or remove tools.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative">
+                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+                    <input
+                      type="text"
+                      value={toolSearchFilter}
+                      onChange={e => {
+                        setToolSearchFilter(e.target.value);
+                        setToolPage(1);
+                      }}
+                      placeholder="Search tool or article..."
+                      className="pl-9 pr-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-lg w-52"
+                    />
+                  </div>
+
+                  <select
+                    aria-label="Filter by article publication status"
+                    value={toolArticleStatusFilter}
+                    onChange={e => {
+                      setToolArticleStatusFilter(e.target.value as ArticleStatus | 'all');
+                      setToolPage(1);
+                    }}
+                    className="px-2.5 py-2 text-xs bg-stone-50 border border-stone-200 rounded-lg text-stone-700 cursor-pointer"
+                  >
+                    <option value="all">All Article Statuses</option>
+                    {ALL_STATUSES.map(st => (
+                      <option key={st} value={st}>
+                        Article: {st.replace('_', ' ')}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter by tool status"
+                    value={toolEnabledFilter}
+                    onChange={e => {
+                      setToolEnabledFilter(e.target.value as 'all' | 'enabled' | 'disabled');
+                      setToolPage(1);
+                    }}
+                    className="px-2.5 py-2 text-xs bg-stone-50 border border-stone-200 rounded-lg text-stone-700 cursor-pointer"
+                  >
+                    <option value="all">All Tool States</option>
+                    <option value="enabled">Enabled Only</option>
+                    <option value="disabled">Disabled Only</option>
+                  </select>
+                </div>
+              </div>
+
+              {toolActionError && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 font-medium">
+                    <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+                    {toolActionError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setToolActionError(null)}
+                    className="text-rose-700 hover:text-rose-950 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {filteredToolEntries.length === 0 ? (
+                <div className="py-12 text-center space-y-3 bg-stone-50 rounded-xl border border-dashed border-stone-200">
+                  <Wrench className="w-8 h-8 text-stone-400 mx-auto" />
+                  <div className="text-sm font-semibold text-stone-800">
+                    {allInteractiveToolEntries.length === 0
+                      ? 'No interactive tools created yet'
+                      : 'No interactive tools match your active filters'}
+                  </div>
+                  <p className="text-xs text-stone-500 max-w-md mx-auto">
+                    {allInteractiveToolEntries.length === 0
+                      ? 'Open any article in Story Composer and click "Add Interactive Tool" to embed calculators or interactive widgets.'
+                      : 'Try clearing the search query or changing the article/tool status filters.'}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-stone-200 text-stone-500 uppercase font-mono tracking-wider">
+                          <th className="py-3 px-4">Interactive Tool</th>
+                          <th className="py-3 px-4">Associated Article</th>
+                          <th className="py-3 px-4">Tool Status</th>
+                          <th className="py-3 px-4">Article Status</th>
+                          <th className="py-3 px-4">Last Updated</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {paginatedToolEntries.map(({ key, article, tool }) => {
+                          const isBusy = toolActionBusyKey === key;
+                          const updatedLabel = (tool.updatedAt || article.updatedAt || '').slice(0, 10) || '—';
+                          return (
+                            <tr key={key} className="hover:bg-stone-50">
+                              <td className="py-3.5 px-4 max-w-xs">
+                                <span className="font-semibold text-stone-900 block line-clamp-1">
+                                  {tool.title}
+                                </span>
+                                <span className="text-[11px] text-stone-500 block line-clamp-1">
+                                  {TOOL_POSITION_LABELS[tool.position]}
+                                  {tool.position === 'after-heading' && tool.headingId ? ` (#${tool.headingId})` : ''}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 max-w-xs">
+                                <span className="font-medium text-stone-800 block line-clamp-1">
+                                  {article.title}
+                                </span>
+                                <span className="text-[11px] font-mono text-stone-500 block truncate">
+                                  /articles/{article.slug}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-mono uppercase font-semibold ${
+                                    tool.isEnabled
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : 'bg-stone-100 text-stone-600 border-stone-200'
+                                  }`}
+                                >
+                                  {tool.isEnabled ? 'Enabled' : 'Disabled'}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono uppercase font-semibold ${
+                                    STATUS_BADGE_MAP[article.status] || STATUS_BADGE_MAP.draft
+                                  }`}
+                                >
+                                  {article.status.replace('_', ' ')}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 font-mono text-stone-600 tabular-nums">
+                                {updatedLabel}
+                              </td>
+                              <td className="py-3.5 px-4 text-right">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleEditArticle(article, tool.id)}
+                                    title="Edit tool inside Story Composer"
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-stone-800 text-white rounded hover:bg-stone-700 cursor-pointer disabled:opacity-40"
+                                  >
+                                    <Edit3 className="w-3 h-3" /> Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPreviewingToolEntry({
+                                        articleTitle: article.title,
+                                        articleSlug: article.slug,
+                                        tool
+                                      });
+                                      setPreviewingToolNonce(n => n + 1);
+                                    }}
+                                    title="Preview isolated tool"
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-stone-200 bg-white text-stone-700 rounded hover:bg-stone-100 cursor-pointer"
+                                  >
+                                    <Eye className="w-3 h-3" /> Preview
+                                  </button>
+                                  {article.status === 'published' && (
+                                    <a
+                                      href={`/articles/${encodeURIComponent(article.slug)}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title="View published article"
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-stone-200 bg-white text-blue-900 rounded hover:bg-blue-50"
+                                    >
+                                      <ExternalLink className="w-3 h-3" /> View
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleToggleToolInDirectory(article, tool.id)}
+                                    title={tool.isEnabled ? 'Disable tool publicly' : 'Enable tool publicly'}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border border-stone-200 bg-white text-stone-700 rounded hover:bg-stone-100 cursor-pointer disabled:opacity-40"
+                                  >
+                                    <Power className="w-3 h-3" />
+                                    {tool.isEnabled ? 'Disable' : 'Enable'}
+                                  </button>
+                                  {confirmRemoveToolKey === key ? (
+                                    <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleRemoveToolInDirectory(article, tool.id)}
+                                        className="text-[11px] font-bold text-rose-700 hover:underline cursor-pointer"
+                                      >
+                                        Confirm
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRemoveToolKey(null)}
+                                        className="text-[11px] text-stone-500 cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => setConfirmRemoveToolKey(key)}
+                                      title="Remove interactive tool from article"
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-rose-700 border border-rose-200 rounded hover:bg-rose-50 cursor-pointer disabled:opacity-40"
+                                    >
+                                      <Trash2 className="w-3 h-3" /> Remove
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Pagination */}
+                  {totalToolPages > 1 && (
+                    <div className="flex items-center justify-between pt-3 border-t border-stone-200 text-xs text-stone-600">
+                      <span>
+                        Showing {(safeToolPage - 1) * TOOLS_PAGE_SIZE + 1}–
+                        {Math.min(safeToolPage * TOOLS_PAGE_SIZE, filteredToolEntries.length)} of{' '}
+                        {filteredToolEntries.length} tools
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={safeToolPage <= 1}
+                          onClick={() => setToolPage(p => Math.max(1, p - 1))}
+                          className="px-3 py-1.5 rounded border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          Previous
+                        </button>
+                        <span className="font-mono font-semibold">
+                          Page {safeToolPage} / {totalToolPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeToolPage >= totalToolPages}
+                          onClick={() => setToolPage(p => Math.min(totalToolPages, p + 1))}
+                          className="px-3 py-1.5 rounded border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* Sandboxed Preview Modal */}
+              {previewingToolEntry && (
+                <div
+                  className="fixed inset-0 z-50 bg-stone-950/70 p-4 sm:p-6 flex items-center justify-center overflow-y-auto"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={`Preview ${previewingToolEntry.tool.title}`}
+                >
+                  <div className="w-full max-w-3xl bg-white rounded-2xl border border-stone-200 shadow-2xl overflow-hidden my-auto">
+                    <div className="px-5 py-3.5 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-mono text-stone-500 truncate">
+                          Article: {previewingToolEntry.articleTitle} (/articles/{previewingToolEntry.articleSlug})
+                        </div>
+                        <div className="text-sm font-bold text-stone-900 truncate">
+                          Sandboxed Preview — {previewingToolEntry.tool.title}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewingToolEntry(null)}
+                        aria-label="Close tool preview"
+                        className="p-1.5 text-stone-500 hover:text-stone-900 rounded-lg hover:bg-stone-200 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="p-5 max-h-[80vh] overflow-y-auto">
+                      <InteractiveToolFrame
+                        tool={previewingToolEntry.tool}
+                        previewMode={true}
+                        refreshNonce={previewingToolNonce}
+                        onRefresh={() => setPreviewingToolNonce(n => n + 1)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -5554,6 +6530,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
 
+          {/* TAB: DIGITAL PRODUCTS SYSTEM */}
+          {activeTab === 'digital-products' && (
+            <DigitalProductsManager
+              currentAdminEmail={adminEmail}
+              categories={activeCategories}
+              mediaAssets={mediaAssets}
+              onMediaUploaded={asset => appendOrReplaceMediaInState([asset])}
+              onNotify={showNotification}
+            />
+          )}
+
+          {/* TAB: AFFILIATE MARKETING SYSTEM */}
+          {activeTab === 'affiliates' && (
+            <AffiliateManager
+              articles={articles}
+              categories={activeCategories}
+              mediaAssets={mediaAssets}
+              onMediaUploaded={asset => appendOrReplaceMediaInState([asset])}
+              onNotify={showNotification}
+            />
+          )}
+
+          {/* TAB: SPONSORSHIPS & PAID PROMOTIONS SYSTEM */}
+          {activeTab === 'sponsorships' && (
+            <SponsorshipManager
+              articles={articles}
+              categories={activeCategories}
+              mediaAssets={mediaAssets}
+              onMediaUploaded={asset => appendOrReplaceMediaInState([asset])}
+              onNotify={showNotification}
+            />
+          )}
+
+          {/* TAB: DISPLAY ADVERTISING SYSTEM (PHASE 4) */}
+          {activeTab === 'display-ads' && (
+            <AdvertisingManager
+              articles={articles}
+              categories={activeCategories}
+              onNotify={showNotification}
+            />
+          )}
+
           {/* TAB 4: LOCAL SESSION TELEMETRY */}
           {activeTab === 'analytics' && (
             <div className="space-y-6">
@@ -5836,6 +6854,289 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <span>Reset Local Catalog Cache</span>
                   </button>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 10: ADMIN ACCESS MANAGEMENT (SUPER ADMIN ONLY) */}
+          {activeTab === 'admins' && adminUser?.isSuperAdmin && (
+            <div className="space-y-6">
+              <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-5">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-stone-100 pb-4">
+                  <div>
+                    <h2 className="text-base font-serif font-bold text-stone-900 flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-blue-900" />
+                      <span>Admin Access &amp; Team Whitelist</span>
+                    </h2>
+                    <p className="text-xs text-stone-500 mt-1">
+                      Grant or revoke Publisher Studio login access by verified email address. Invited users can sign in with Google or verified Firebase credentials using that exact email.
+                    </p>
+                  </div>
+                  <div className="text-[11px] font-mono px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold shrink-0">
+                    Super Admin Protected
+                  </div>
+                </div>
+
+                {/* Permanent Super Admin Account */}
+                <div className="space-y-2">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-stone-500 font-bold block">
+                    Primary Super Administrator (Permanent)
+                  </span>
+                  <div className="grid gap-2">
+                    {SUPER_ADMIN_EMAILS.map(superEmail => (
+                      <div
+                        key={superEmail}
+                        className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-stone-50 border border-stone-200"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-full bg-stone-900 text-white flex items-center justify-center text-xs font-bold uppercase shrink-0">
+                            {superEmail[0]}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-stone-900 truncate flex items-center gap-2">
+                              <span>{superEmail}</span>
+                              <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                Super Admin
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-stone-500 mt-0.5">
+                              Full system ownership, Firestore rules enforcement, and team access management.
+                            </p>
+                          </div>
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-[11px] font-medium text-stone-600">
+                          <Lock className="w-3 h-3 text-stone-400" />
+                          <span>Cannot be removed</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Add New Admin Form */}
+                <form
+                  onSubmit={handleGrantAdminAccess}
+                  className="p-5 rounded-xl bg-stone-50 border border-stone-200 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-stone-900 flex items-center gap-1.5 uppercase tracking-wider font-mono">
+                      <UserPlus className="w-4 h-4 text-blue-900" />
+                      <span>Add Administrator by Email</span>
+                    </h3>
+                  </div>
+
+                  {adminAccessError && (
+                    <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+                      <span>{adminAccessError}</span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="lg:col-span-2">
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Email Address <span className="text-rose-600">*</span>
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="email"
+                          required
+                          value={newAdminEmail}
+                          onChange={(e) => setNewAdminEmail(e.target.value)}
+                          placeholder="editor@gmail.com"
+                          className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-900"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Access Role
+                      </label>
+                      <select
+                        value={newAdminRole}
+                        onChange={(e) => setNewAdminRole(e.target.value === 'editor' ? 'editor' : 'admin')}
+                        className="w-full px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-900"
+                      >
+                        <option value="admin">Administrator (Full Studio)</option>
+                        <option value="editor">Editorial Reviewer (Stories &amp; Review)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Display Name (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={newAdminName}
+                        onChange={(e) => setNewAdminName(e.target.value)}
+                        placeholder="e.g. Sarah Chen"
+                        className="w-full px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div className="flex-1">
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Internal Note (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={200}
+                        value={newAdminNote}
+                        onChange={(e) => setNewAdminNote(e.target.value)}
+                        placeholder="e.g. Finance & Tech senior contributor"
+                        className="w-full px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-900"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isSavingAdminEmail}
+                      className="px-4 py-2 bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      {isSavingAdminEmail ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Saving Access...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add Admin Email</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Invited Team Emails List */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-stone-500 font-bold">
+                      Invited Administrators ({adminEmails.length})
+                    </span>
+                    {adminAccessStatus === 'loading' && (
+                      <span className="text-[11px] text-stone-500 flex items-center gap-1.5">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Syncing roster...</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {adminEmails.length === 0 ? (
+                    <div className="p-6 rounded-xl border border-dashed border-stone-200 text-center text-xs text-stone-500">
+                      No additional admin emails have been added yet. Use the form above to grant someone access.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-stone-100 border border-stone-200 rounded-xl overflow-hidden bg-white">
+                      {adminEmails.map(entry => {
+                        const isConfirming = confirmRemoveAdminEmail === entry.email;
+                        const isBusyRemoving = removingAdminEmail === entry.email;
+                        return (
+                          <div
+                            key={entry.email}
+                            className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-stone-50/70 transition-colors"
+                          >
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-900 border border-blue-200 flex items-center justify-center text-xs font-bold uppercase shrink-0">
+                                {(entry.name || entry.email)[0]}
+                              </div>
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-bold text-stone-900 truncate">
+                                    {entry.email}
+                                  </span>
+                                  {entry.name && (
+                                    <span className="text-[11px] text-stone-600 font-medium">
+                                      ({entry.name})
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`px-2 py-0.5 text-[10px] font-mono rounded border ${
+                                      entry.role === 'editor'
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-blue-50 text-blue-800 border-blue-200'
+                                    }`}
+                                  >
+                                    {entry.role === 'editor' ? 'Editorial Reviewer' : 'Administrator'}
+                                  </span>
+                                </div>
+                                {entry.note && (
+                                  <p className="text-[11px] text-stone-600">{entry.note}</p>
+                                )}
+                                <p className="text-[10px] font-mono text-stone-400">
+                                  Added {entry.createdAt ? new Date(entry.createdAt).toLocaleDateString() : 'recently'}
+                                  {entry.addedByEmail ? ` by ${entry.addedByEmail}` : ''}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <select
+                                aria-label={`Role for ${entry.email}`}
+                                value={entry.role}
+                                onChange={(e) =>
+                                  handleUpdateAdminEmailRole(
+                                    entry,
+                                    e.target.value === 'editor' ? 'editor' : 'admin'
+                                  )
+                                }
+                                className="px-2.5 py-1.5 text-[11px] font-medium bg-white border border-stone-200 rounded-lg text-stone-700 cursor-pointer"
+                              >
+                                <option value="admin">Administrator</option>
+                                <option value="editor">Editorial Reviewer</option>
+                              </select>
+
+                              {isConfirming ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isBusyRemoving}
+                                    onClick={() => handleRemoveAdminAccess(entry.email)}
+                                    className="px-2.5 py-1.5 bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                                  >
+                                    {isBusyRemoving ? 'Removing...' : 'Confirm Remove'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRemoveAdminEmail(null)}
+                                    className="px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-medium rounded-lg cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRemoveAdminEmail(entry.email)}
+                                  className="px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 border border-rose-200 rounded-lg flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Remove</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Sign-in Instructions for Invited Admins */}
+                <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-blue-950 space-y-1.5">
+                  <span className="font-bold flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-blue-800" />
+                    <span>How Invited Admins Sign In</span>
+                  </span>
+                  <p className="text-[11px] text-blue-900 leading-relaxed">
+                    Once an email is listed above, that person simply visits <span className="font-mono font-semibold">/admin</span> and clicks <strong>Sign in with Google Administrator Account</strong> using that exact Gmail / Google Workspace address (or signs in with a verified Firebase Email/Password account). Removing their email immediately revokes both Studio login and backend Firestore access.
+                  </p>
+                </div>
               </div>
             </div>
           )}

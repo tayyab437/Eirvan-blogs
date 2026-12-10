@@ -5,7 +5,10 @@ import { DEFAULT_CATEGORY_HUBS, normalizeCategoryName, sanitizeCategoryHub, setA
 import { DEFAULT_AUTHORS, sanitizeAuthorProfile, setActiveAuthors } from '../data/authors';
 import { getOptimizedImageUrl, isDeadLegacyFlatUploadPath, isPublicPublishedArticle } from '../utils/seo';
 import { getArticlePath } from '../utils/router';
-import { validateEditorialApproval } from '../utils/editorialApproval';
+import { normalizeArticleTools } from '../utils/interactiveTools';
+import { normalizeArticleAffiliateSections } from '../utils/affiliateSecurity';
+import { normalizeArticleSponsorship } from '../utils/sponsorshipSecurity';
+import { normalizeArticleAdvertising } from '../utils/advertisingSecurity';
 
 const ARTICLES_KEY = 'cp_articles_v1';
 const AD_SLOTS_KEY = 'cp_ad_slots_v1';
@@ -74,7 +77,14 @@ const INITIAL_ANALYTICS: VisitorAnalytics = {
  * missing or outdated human-review booleans.
  */
 export function normalizeArticleRecord(raw: Article): Article {
-  const { editorialNotes: _strippedEditorialNotes, ...publicRaw } = raw;
+  const {
+    editorialNotes: _strippedEditorialNotes,
+    tools: rawTools,
+    affiliateSections: rawAffiliateSections,
+    sponsorship: rawSponsorship,
+    advertising: rawAdvertising,
+    ...publicRaw
+  } = raw;
   const category = normalizeCategoryName(publicRaw.category);
   const normalizedCanonical =
     publicRaw.canonicalUrl && publicRaw.canonicalUrl.includes('/articles/')
@@ -87,6 +97,10 @@ export function normalizeArticleRecord(raw: Article): Article {
       ? publicRaw.socialImage
       : featuredImage;
   const sources = Array.isArray(publicRaw.sources) ? publicRaw.sources : [];
+  const normalizedTools = normalizeArticleTools(rawTools);
+  const normalizedAffiliateSections = normalizeArticleAffiliateSections(rawAffiliateSections);
+  const normalizedSponsorship = normalizeArticleSponsorship(rawSponsorship);
+  const normalizedAdvertising = normalizeArticleAdvertising(rawAdvertising);
 
   const views =
     typeof publicRaw.views === 'number' && Number.isFinite(publicRaw.views) && publicRaw.views >= 0
@@ -103,7 +117,11 @@ export function normalizeArticleRecord(raw: Article): Article {
     views,
     previousSlugs: publicRaw.previousSlugs || [],
     relatedArticleIds: publicRaw.relatedArticleIds || [],
-    robotsDirective: publicRaw.robotsDirective || 'index, follow'
+    robotsDirective: publicRaw.robotsDirective || 'index, follow',
+    ...(normalizedTools.length > 0 ? { tools: normalizedTools } : {}),
+    ...(normalizedAffiliateSections.length > 0 ? { affiliateSections: normalizedAffiliateSections } : {}),
+    ...(normalizedSponsorship ? { sponsorship: normalizedSponsorship } : {}),
+    ...(normalizedAdvertising ? { advertising: normalizedAdvertising } : {})
   };
 }
 
@@ -170,6 +188,42 @@ export function getEmbeddedPublicAuthors(): AuthorProfile[] {
     return valid.length > 0 ? setActiveAuthors(valid) : DEFAULT_AUTHORS;
   } catch {
     return DEFAULT_AUTHORS;
+  }
+}
+
+export function getEmbeddedPublicProducts(): import('../types/products').DigitalProduct[] {
+  try {
+    if (typeof document === 'undefined') return [];
+    const el = document.getElementById('__EIRVAN_PUBLIC_PRODUCTS__');
+    if (!el || !el.textContent) return [];
+    const parsed = JSON.parse(el.textContent);
+    if (!Array.isArray(parsed)) return [];
+    const list: import('../types/products').DigitalProduct[] = [];
+    for (const item of parsed) {
+      if (item && typeof item.id === 'string' && item.status === 'published') {
+        const cleanFiles = Array.isArray(item.files)
+          ? item.files.map((f: any) => ({
+              id: String(f.id || ''),
+              fileName: String(f.fileName || ''),
+              label: String(f.label || f.fileName || ''),
+              format: f.format || 'pdf',
+              mimeType: String(f.mimeType || 'application/pdf'),
+              sizeBytes: Number(f.sizeBytes || 1),
+              isSample: Boolean(f.isSample),
+              isPrimary: Boolean(f.isPrimary),
+              uploadedAt: String(f.uploadedAt || ''),
+            }))
+          : [];
+        list.push({
+          ...item,
+          files: cleanFiles,
+          downloadCount: typeof item.downloadCount === 'number' ? item.downloadCount : 0,
+        });
+      }
+    }
+    return list;
+  } catch {
+    return [];
   }
 }
 
@@ -261,8 +315,22 @@ export const StorageService = {
             } else {
               const existingTs = Date.parse(existing.updatedAt || existing.publishedAt || '') || 0;
               const storedTs = Date.parse(normalized.updatedAt || normalized.publishedAt || '') || 0;
+              const winner = storedTs > existingTs ? normalized : existing;
+              const other = storedTs > existingTs ? existing : normalized;
+              const mergedContent =
+                winner.contentHtml && winner.contentHtml.trim().length > 0
+                  ? winner.contentHtml
+                  : other.contentHtml;
+              const useOtherDetails =
+                (!winner.contentHtml || winner.contentHtml.trim().length === 0) &&
+                Boolean(other.contentHtml && other.contentHtml.trim().length > 0);
               map.set(a.id, {
-                ...(storedTs > existingTs ? normalized : existing),
+                ...winner,
+                contentHtml: mergedContent,
+                headings: useOtherDetails && other.headings ? other.headings : winner.headings,
+                faqs: useOtherDetails && other.faqs ? other.faqs : winner.faqs,
+                sources: useOtherDetails && other.sources?.length ? other.sources : winner.sources,
+                changelog: useOtherDetails && other.changelog ? other.changelog : winner.changelog,
                 views: Math.max(existing.views || 0, normalized.views || 0)
               });
             }
@@ -336,8 +404,27 @@ export const StorageService = {
       if (!Array.isArray(parsed) || parsed.length === 0) {
         return DEFAULT_AD_SLOTS.map(toPublicAdSlot);
       }
-      // Always strip any legacy impressions/clicks fields from public cache
-      return parsed.map(toPublicAdSlot);
+      // Always strip any legacy impressions/clicks fields from public cache and upgrade legacy sidebar demo placeholder
+      let migrated = false;
+      const normalized = parsed.map((rawSlot: any) => {
+        const clean = toPublicAdSlot(rawSlot);
+        if (
+          clean.id === 'ad-sidebar-rectangle' &&
+          clean.sponsorName === 'BioSynthetica Research' &&
+          clean.ctaUrl === 'https://example.com/biosynthetica'
+        ) {
+          const updatedDefault = DEFAULT_AD_SLOTS.find(s => s.id === 'ad-sidebar-rectangle');
+          if (updatedDefault) {
+            migrated = true;
+            return toPublicAdSlot(updatedDefault);
+          }
+        }
+        return clean;
+      });
+      if (migrated) {
+        localStorage.setItem(AD_SLOTS_KEY, JSON.stringify(normalized));
+      }
+      return normalized;
     } catch {
       return DEFAULT_AD_SLOTS.map(toPublicAdSlot);
     }

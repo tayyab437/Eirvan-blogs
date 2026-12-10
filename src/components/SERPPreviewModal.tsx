@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { X, Smartphone, Monitor, CheckCircle2, AlertTriangle, XCircle, Code2, Copy, Check } from 'lucide-react';
 import { Article } from '../types/blog';
-import { auditArticleSEO, generateArticleSchema } from '../utils/seo';
+import { generateArticleSchema } from '../utils/seo';
+import { auditArticleSEO } from '../utils/seoAudit';
 import { getCategoryHubByName } from '../data/categories';
 
 interface SERPPreviewModalProps {

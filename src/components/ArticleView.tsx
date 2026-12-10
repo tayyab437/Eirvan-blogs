@@ -23,13 +23,41 @@ import { getAuthorByName } from '../data/authors';
 import { getCategoryHubByName } from '../data/categories';
 import { sanitizeArticleHtml } from '../utils/sanitize';
 import { ResponsiveImage } from './ResponsiveImage';
+import { InteractiveToolFrame } from './InteractiveToolFrame';
+import type { PublicAffiliateCatalogBundle } from '../types/affiliate';
+import type { PublicSponsorshipBundle } from '../types/sponsorship';
+import type {
+  AdConsentPreferences,
+  AdDeviceCategory,
+  PublicAdvertisingBundle
+} from '../types/advertising';
+import { computeEffectiveArticleAffiliateSections } from '../utils/articleAffiliateSections';
+import {
+  buildArticleBodyWithMonetizationSegments,
+  computeEffectiveArticleSponsorItems
+} from '../utils/articleSponsorshipSegments';
+import { isArticleSponsorshipActive } from '../utils/sponsorshipSecurity';
+import { resolveEligiblePlacementsForSurface } from '../utils/advertisingSecurity';
+import { DEFAULT_AD_CONSENT_PREFERENCES } from '../utils/adConsent';
+import { trackSponsorshipEventRest } from '../services/firestore-rest';
+import { AffiliateSectionRenderer } from './affiliate/AffiliateSectionRenderer';
+import { AffiliateDisclosureNotice } from './affiliate/AffiliateDisclosureNotice';
+import { SponsoredBadge } from './sponsorship/SponsoredBadge';
+import { SponsoredPlacementCard } from './sponsorship/SponsoredPlacementCard';
+import { AdPlacement } from './advertising/AdPlacement';
 
-interface ArticleViewProps {
+export interface ArticleViewProps {
   article: Article;
   allArticles?: Article[];
   adSlots: PublicAdSlot[];
+  affiliateData?: PublicAffiliateCatalogBundle | null;
+  sponsorshipData?: PublicSponsorshipBundle | null;
+  advertisingBundle?: PublicAdvertisingBundle | null;
+  adConsent?: AdConsentPreferences;
+  deviceCategory?: AdDeviceCategory;
   onBack: () => void;
   onSelectArticle?: (article: Article) => void;
+  onSelectAffiliateProduct?: (slug: string) => void;
   onToggleBookmark: (articleId: string) => void;
 }
 
@@ -37,8 +65,14 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
   article,
   allArticles = [],
   adSlots,
+  affiliateData = null,
+  sponsorshipData = null,
+  advertisingBundle = null,
+  adConsent = DEFAULT_AD_CONSENT_PREFERENCES,
+  deviceCategory = 'desktop',
   onBack,
   onSelectArticle,
+  onSelectAffiliateProduct,
   onToggleBookmark
 }) => {
   const [scrollProgress, setScrollProgress] = useState(0);
@@ -56,6 +90,7 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
   const [userVoted, setUserVoted] = useState<string | null>(null);
   const dwellStartTime = useRef(Date.now());
   const maxScrollMilestone = useRef(0);
+  const sponsorViewTrackedRef = useRef<string | null>(null);
 
   useEffect(() => {
     setReactions(article.reactions || { helpful: 0, fire: 0, insightful: 0 });
@@ -65,6 +100,126 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
   const sanitizedContentHtml = useMemo(() => {
     return sanitizeArticleHtml(article.contentHtml);
   }, [article.contentHtml]);
+
+  const sponsorshipCampaignMap = useMemo(() => {
+    return new Map((sponsorshipData?.campaigns || []).map(c => [c.id, c]));
+  }, [sponsorshipData]);
+
+  const isSponsoredArticleActive = useMemo(() => {
+    return isArticleSponsorshipActive(
+      article.sponsorship,
+      sponsorshipCampaignMap,
+      sponsorshipData?.settings
+    );
+  }, [article.sponsorship, sponsorshipCampaignMap, sponsorshipData?.settings]);
+
+  useEffect(() => {
+    if (!isSponsoredArticleActive || !article.sponsorship?.campaignId) return;
+    const key = `${article.id}:${article.sponsorship.campaignId}`;
+    if (sponsorViewTrackedRef.current === key) return;
+    sponsorViewTrackedRef.current = key;
+    void trackSponsorshipEventRest({
+      eventType: 'article_view',
+      campaignId: article.sponsorship.campaignId,
+      advertiserId: article.sponsorship.advertiserId,
+      articleId: article.id,
+      source: 'article'
+    });
+  }, [isSponsoredArticleActive, article.id, article.sponsorship]);
+
+  const effectiveAffiliateSections = useMemo(() => {
+    if (!affiliateData) return [];
+    return computeEffectiveArticleAffiliateSections({
+      article,
+      affiliateProducts: affiliateData.products,
+      offers: affiliateData.offers,
+      platforms: affiliateData.platforms,
+      settings: affiliateData.settings
+    });
+  }, [article, affiliateData]);
+
+  const effectiveSponsorItems = useMemo(() => {
+    if (!sponsorshipData) return [];
+    return computeEffectiveArticleSponsorItems({
+      articleId: article.id,
+      articleCategory: categoryHub.name,
+      placements: sponsorshipData.placements,
+      campaigns: sponsorshipData.campaigns,
+      sponsoredProducts: sponsorshipData.sponsoredProducts,
+      settings: sponsorshipData.settings
+    });
+  }, [article.id, categoryHub.name, sponsorshipData]);
+
+  const resolvedArticleDisplayAds = useMemo(() => {
+    if (!advertisingBundle) return null;
+    return resolveEligiblePlacementsForSurface({
+      placements: advertisingBundle.placements,
+      networks: advertisingBundle.networks,
+      settings: advertisingBundle.settings,
+      consent: adConsent,
+      placementTypes: [
+        'article-top',
+        'article-after-intro',
+        'article-in-content',
+        'article-after-heading',
+        'article-before-conclusion',
+        'article-after-content'
+      ],
+      routeType: 'article',
+      pathname: getArticlePath(article.slug),
+      deviceCategory,
+      category: categoryHub.name,
+      article
+    });
+  }, [advertisingBundle, adConsent, deviceCategory, categoryHub.name, article]);
+
+  const resolvedSidebarDisplayAds = useMemo(() => {
+    if (!advertisingBundle) return null;
+    const usedIds = new Set(
+      (resolvedArticleDisplayAds?.placements || []).map(p => p.id)
+    );
+    return resolveEligiblePlacementsForSurface({
+      placements: advertisingBundle.placements,
+      networks: advertisingBundle.networks,
+      settings: advertisingBundle.settings,
+      consent: adConsent,
+      placementTypes: ['sidebar'],
+      routeType: 'article',
+      pathname: getArticlePath(article.slug),
+      deviceCategory,
+      category: categoryHub.name,
+      article,
+      alreadyRenderedIds: usedIds
+    });
+  }, [advertisingBundle, adConsent, deviceCategory, categoryHub.name, article, resolvedArticleDisplayAds]);
+
+  const {
+    bodySegments,
+    afterSourcesTools,
+    afterSourcesAffiliateSections,
+    afterSourcesSponsorItems,
+    afterSourcesDisplayAds,
+    hasRenderableAffiliateSections
+  } = useMemo(() => {
+    return buildArticleBodyWithMonetizationSegments({
+      sanitizedHtml: sanitizedContentHtml,
+      tools: article.tools,
+      affiliateSections: effectiveAffiliateSections,
+      sponsorItems: effectiveSponsorItems,
+      displayAdPlacements:
+        resolvedArticleDisplayAds && resolvedArticleDisplayAds.mode !== 'blocked'
+          ? resolvedArticleDisplayAds.placements
+          : [],
+      maxAdsPerArticle: advertisingBundle?.settings.maxAdsPerArticle
+    });
+  }, [
+    sanitizedContentHtml,
+    article.tools,
+    effectiveAffiliateSections,
+    effectiveSponsorItems,
+    resolvedArticleDisplayAds,
+    advertisingBundle?.settings.maxAdsPerArticle
+  ]);
 
   const relatedArticles = useMemo(() => {
     const published = allArticles.filter(a => a.status === 'published' && a.id !== article.id);
@@ -84,7 +239,16 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
   }, [allArticles, article.id, article.relatedArticleIds, categoryHub.slug]);
 
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    const hashTarget =
+      hash && hash.length > 1 ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    if (hashTarget) {
+      setTimeout(() => {
+        hashTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
     dwellStartTime.current = Date.now();
     maxScrollMilestone.current = 0;
 
@@ -120,7 +284,7 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
         StorageService.recordDwellTime(dwellSeconds);
       }
     };
-  }, [article.id]);
+  }, [article.id, sanitizedContentHtml]);
 
   const handleShare = () => {
     if (navigator.share) {
@@ -253,6 +417,45 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
             <span aria-hidden="true" className="text-stone-300">·</span>
             <span className="font-mono tabular-nums">{article.readTimeMinutes} min read</span>
           </div>
+
+          {isSponsoredArticleActive && article.sponsorship && (
+            <div className="mb-5 p-4 rounded-xl border border-amber-300/80 bg-amber-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <SponsoredBadge
+                  label={
+                    article.sponsorship.disclosureLabel ||
+                    sponsorshipData?.settings.defaultArticleBadge ||
+                    'Sponsored Article'
+                  }
+                />
+                {article.sponsorship.brandLogoUrl && (
+                  <img
+                    src={article.sponsorship.brandLogoUrl}
+                    alt={`${article.sponsorship.advertiserName} logo`}
+                    className="h-5 w-auto max-w-[100px] object-contain"
+                  />
+                )}
+                <span className="text-xs text-stone-800">
+                  In paid partnership with{' '}
+                  {article.sponsorship.brandWebsiteUrl ? (
+                    <a
+                      href={article.sponsorship.brandWebsiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer sponsored"
+                      className="font-semibold text-blue-900 hover:underline"
+                    >
+                      {article.sponsorship.advertiserName}
+                    </a>
+                  ) : (
+                    <strong>{article.sponsorship.advertiserName}</strong>
+                  )}
+                </span>
+              </div>
+              <span className="text-[11px] text-stone-600">
+                Commercial partner content · Editorial disclosure
+              </span>
+            </div>
+          )}
 
           <h1 className="text-3xl sm:text-5xl font-serif font-bold text-stone-900 leading-[1.14] tracking-tight text-balance">
             {article.title}
@@ -393,13 +596,90 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
               </nav>
             )}
 
-            {/* Main Sanitized Editorial Prose */}
-            <div
-              className={`prose-editorial max-w-prose ${
-                fontSize === 'large' ? 'text-lg sm:text-[19px]' : 'text-base sm:text-[17px]'
-              }`}
-              dangerouslySetInnerHTML={{ __html: sanitizedContentHtml }}
-            />
+            {/* Affiliate Disclosure Banner (shown only when article renders affiliate products) */}
+            {hasRenderableAffiliateSections && affiliateData && (
+              <AffiliateDisclosureNotice
+                text={affiliateData.settings.affiliateDisclosureText}
+                compact
+                className="mb-6"
+              />
+            )}
+
+            {/* Main Sanitized Editorial Prose, Interactive Tools & Affiliate Product Showcases */}
+            {sanitizedContentHtml.trim().length > 0 ? (
+              <>
+                {bodySegments.map(segment => {
+                  if (segment.type === 'html') {
+                    return (
+                      <div
+                        key={segment.key}
+                        className={`prose-editorial max-w-prose ${
+                          fontSize === 'large' ? 'text-lg sm:text-[19px]' : 'text-base sm:text-[17px]'
+                        }`}
+                        dangerouslySetInnerHTML={{ __html: segment.html }}
+                      />
+                    );
+                  }
+                  if (segment.type === 'affiliate' && affiliateData) {
+                    return (
+                      <AffiliateSectionRenderer
+                        key={segment.key}
+                        section={segment.section}
+                        products={affiliateData.products}
+                        offers={affiliateData.offers}
+                        platforms={affiliateData.platforms}
+                        settings={affiliateData.settings}
+                        articleId={article.id}
+                        onSelectProductDetail={onSelectAffiliateProduct}
+                      />
+                    );
+                  }
+                  if (segment.type === 'sponsor') {
+                    return (
+                      <SponsoredPlacementCard
+                        key={segment.key}
+                        placement={segment.item.placement}
+                        product={segment.item.product}
+                        campaign={segment.item.campaign}
+                        settings={sponsorshipData?.settings}
+                        articleId={article.id}
+                        source="article"
+                      />
+                    );
+                  }
+                  if (segment.type === 'tool') {
+                    return <InteractiveToolFrame key={segment.key} tool={segment.tool} />;
+                  }
+                  if (
+                    segment.type === 'ad' &&
+                    resolvedArticleDisplayAds &&
+                    resolvedArticleDisplayAds.mode !== 'blocked'
+                  ) {
+                    return (
+                      <AdPlacement
+                        key={segment.key}
+                        placement={segment.placement}
+                        network={resolvedArticleDisplayAds.network}
+                        mode={resolvedArticleDisplayAds.mode}
+                        deviceCategory={deviceCategory}
+                        routeType="article"
+                        articleId={article.id}
+                        disclosureText={advertisingBundle?.settings.disclosureText}
+                        nonPersonalized={resolvedArticleDisplayAds.nonPersonalized}
+                      />
+                    );
+                  }
+                  return null;
+                })}
+              </>
+            ) : (
+              <div className="min-h-[280px] space-y-4 py-4 animate-pulse" aria-label="Loading article body">
+                <div className="h-4 bg-stone-200 rounded w-5/6" />
+                <div className="h-4 bg-stone-200 rounded w-full" />
+                <div className="h-4 bg-stone-200 rounded w-4/5" />
+                <div className="h-4 bg-stone-200 rounded w-11/12" />
+              </div>
+            )}
 
             {/* Primary Sources & Citations */}
             {article.sources && article.sources.length > 0 && (
@@ -438,6 +718,50 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
                 </ol>
               </section>
             )}
+
+            {/* Bottom Interactive Tools & Bottom Affiliate Sections (After Sources) */}
+            {afterSourcesTools.map(tool => (
+              <InteractiveToolFrame key={`tool-bottom-${tool.id}`} tool={tool} />
+            ))}
+            {affiliateData &&
+              afterSourcesAffiliateSections.map(section => (
+                <AffiliateSectionRenderer
+                  key={`aff-bottom-${section.id}`}
+                  section={section}
+                  products={affiliateData.products}
+                  offers={affiliateData.offers}
+                  platforms={affiliateData.platforms}
+                  settings={affiliateData.settings}
+                  articleId={article.id}
+                  onSelectProductDetail={onSelectAffiliateProduct}
+                />
+              ))}
+            {afterSourcesSponsorItems.map(item => (
+              <SponsoredPlacementCard
+                key={`sp-bottom-${item.key}`}
+                placement={item.placement}
+                product={item.product}
+                campaign={item.campaign}
+                settings={sponsorshipData?.settings}
+                articleId={article.id}
+                source="article"
+              />
+            ))}
+            {resolvedArticleDisplayAds &&
+              resolvedArticleDisplayAds.mode !== 'blocked' &&
+              afterSourcesDisplayAds.map(plc => (
+                <AdPlacement
+                  key={`ad-after-content-${plc.id}`}
+                  placement={plc}
+                  network={resolvedArticleDisplayAds.network}
+                  mode={resolvedArticleDisplayAds.mode}
+                  deviceCategory={deviceCategory}
+                  routeType="article"
+                  articleId={article.id}
+                  disclosureText={advertisingBundle?.settings.disclosureText}
+                  nonPersonalized={resolvedArticleDisplayAds.nonPersonalized}
+                />
+              ))}
 
             {/* In-Article Ad Placement */}
             {inArticleAd && <AdBanner slot={inArticleAd} className="my-10" />}
@@ -648,6 +972,23 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
           {/* Sticky Sidebar */}
           <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-6">
             {sidebarAd && <AdBanner slot={sidebarAd} />}
+
+            {resolvedSidebarDisplayAds &&
+              resolvedSidebarDisplayAds.mode !== 'blocked' &&
+              resolvedSidebarDisplayAds.placements.slice(0, 1).map(plc => (
+                <AdPlacement
+                  key={`ad-sidebar-${plc.id}`}
+                  placement={plc}
+                  network={resolvedSidebarDisplayAds.network}
+                  mode={resolvedSidebarDisplayAds.mode}
+                  deviceCategory={deviceCategory}
+                  routeType="article"
+                  articleId={article.id}
+                  disclosureText={advertisingBundle?.settings.disclosureText}
+                  nonPersonalized={resolvedSidebarDisplayAds.nonPersonalized}
+                  className="my-0!"
+                />
+              ))}
 
             <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-3 text-xs text-stone-600">
               <h3 className="font-serif font-bold text-base text-stone-900">

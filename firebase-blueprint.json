@@ -27,6 +27,10 @@
         "headings": { "type": "array", "description": "Heading list for TOC" },
         "faqs": { "type": "array", "description": "FAQ list for visible accordion & FAQPage JSON-LD" },
         "sources": { "type": "array", "description": "Verified primary sources and citations" },
+        "tools": { "type": "array", "description": "Bounded list (0-2) of admin-authored interactive HTML/CSS/JS tools rendered in isolated sandboxes" },
+        "affiliateSections": { "type": "array", "description": "Bounded list (0-2) of embedded affiliate product recommendation blocks" },
+        "sponsorship": { "type": "object", "description": "Optional sponsored article disclosure and campaign attribution metadata" },
+        "advertising": { "type": "object", "description": "Optional non-substantive per-article display ad exclusion configuration (excludeAll and up to 10 excludedPlacementIds)" },
         "relatedArticleIds": { "type": "array", "description": "Curated related article IDs" },
         "pillarId": { "type": "string", "maxLength": 128 },
         "topicCluster": { "type": "string", "maxLength": 200 },
@@ -143,6 +147,22 @@
       },
       "required": ["email", "role"]
     },
+    "AdminEmailAccess": {
+      "title": "AdminEmailAccess",
+      "description": "Email-keyed administrator access roster managed by the Super Administrator",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "role": { "type": "string", "enum": ["admin", "editor"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 200 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "addedByEmail": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["email", "role", "addedByUid", "addedByEmail", "createdAt", "updatedAt"]
+    },
     "ArticlePrivateNote": {
       "title": "ArticlePrivateNote",
       "description": "Private admin-only editorial review notes separated from public published article documents",
@@ -220,6 +240,515 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "slug", "name", "role", "department", "avatar", "bio", "shortBio", "location", "expertise", "education", "socialLinks", "verified"]
+    },
+    "DigitalProduct": {
+      "title": "DigitalProduct",
+      "description": "Public downloadable digital product listing stored in /digitalProducts (zero protected disk paths or private keys)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 140, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "shortDescription": { "type": "string", "maxLength": 500 },
+        "fullDescription": { "type": "string", "maxLength": 25000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "productType": { "type": "string", "enum": ["ebook", "pdf-guide", "template", "worksheet", "checklist", "spreadsheet", "resource-pack", "other"] },
+        "coverImage": { "type": "string", "maxLength": 1000 },
+        "previewImages": { "type": "array", "description": "Bounded list (0-6) of public preview image URLs" },
+        "highlights": { "type": "array", "description": "Bounded list (0-12) of product key features or highlights" },
+        "accessType": { "type": "string", "enum": ["free", "paid"] },
+        "price": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "PKR"] },
+        "files": { "type": "array", "description": "Bounded list (0-10) of public downloadable file metadata objects (format, sizeBytes, isSample, isPrimary; zero server paths)" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "isFeatured": { "type": "boolean" },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "downloadCount": { "type": "number" },
+        "metaTitle": { "type": "string", "maxLength": 300 },
+        "metaDescription": { "type": "string", "maxLength": 1000 },
+        "canonicalUrl": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["id", "slug", "title", "shortDescription", "category", "productType", "accessType", "price", "currency", "files", "status", "isFeatured", "downloadCount", "createdAt", "updatedAt"]
+    },
+    "DigitalProductPrivate": {
+      "title": "DigitalProductPrivate",
+      "description": "Private admin-only mapping of digital product file IDs to protected IONOS disk storage keys and SHA-256 digests",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "files": { "type": "array", "description": "Bounded list (0-10) of private storage file records" },
+        "adminNotes": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["productId", "files", "updatedAt"]
+    },
+    "DigitalProductOrder": {
+      "title": "DigitalProductOrder",
+      "description": "Digital product order record tracking buyer identity, gateway settlement status, and verified entitlement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productSlug": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "productTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerEmail": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "PKR"] },
+        "status": { "type": "string", "enum": ["pending", "paid", "failed", "cancelled", "refunded"] },
+        "gatewayProvider": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "gatewayReference": { "type": "string", "maxLength": 200 },
+        "approvedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approvedByEmail": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "approvedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "manualApproval": { "type": "boolean" },
+        "approvalNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "productId", "productSlug", "productTitle", "customerUid", "customerEmail", "amount", "currency", "status", "gatewayProvider", "createdAt", "updatedAt"]
+    },
+    "DigitalProductDownload": {
+      "title": "DigitalProductDownload",
+      "description": "Audit log and download entitlement record for verified digital product downloads",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "isSample": { "type": "boolean" },
+        "accessMode": { "type": "string", "enum": ["free", "sample", "paid-order", "admin"] },
+        "downloadedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "productId", "fileId", "isSample", "accessMode", "downloadedAt"]
+    },
+    "AffiliatePlatform": {
+      "title": "AffiliatePlatform",
+      "description": "Supported marketplace or merchant platform profile for affiliate offers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "domainPatterns": { "type": "array", "description": "Domain patterns used to auto-detect platform from affiliate URLs" },
+        "defaultButtonLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "accentColor": { "type": "string", "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$" },
+        "iconUrl": { "type": "string", "maxLength": 1200 },
+        "isActive": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "name", "slug", "domainPatterns", "defaultButtonLabel", "accentColor", "isActive", "displayOrder", "createdAt", "updatedAt"]
+    },
+    "AffiliateProduct": {
+      "title": "AffiliateProduct",
+      "description": "Public affiliate product catalog record strictly separated from Digital Products",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "shortDescription": { "type": "string", "maxLength": 600 },
+        "fullDescription": { "type": "string", "maxLength": 8000 },
+        "mainImageUrl": { "type": "string", "maxLength": 1200 },
+        "galleryImages": { "type": "array" },
+        "keyFeatures": { "type": "array" },
+        "specs": { "type": "array" },
+        "highlights": { "type": "array" },
+        "displayPrice": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "rating": { "type": "number" },
+        "categories": { "type": "array" },
+        "featured": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "showInStore": { "type": "boolean" },
+        "preferredTemplate": { "type": "string", "enum": ["comparison-offers", "horizontal-card", "product-grid", "featured-spotlight", "comparison-table"] },
+        "assignedArticleIds": { "type": "array" },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "title", "slug", "shortDescription", "fullDescription", "mainImageUrl", "galleryImages", "keyFeatures", "specs", "highlights", "currency", "categories", "featured", "status", "showInStore", "assignedArticleIds", "createdAt", "updatedAt"]
+    },
+    "AffiliateOffer": {
+      "title": "AffiliateOffer",
+      "description": "Marketplace-specific affiliate offer linked to an AffiliateProduct and AffiliatePlatform",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "platformId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "platformName": { "type": "string", "maxLength": 80 },
+        "affiliateUrl": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "currentPrice": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "availabilityText": { "type": "string", "maxLength": 120 },
+        "offerNote": { "type": "string", "maxLength": 200 },
+        "customButtonLabel": { "type": "string", "maxLength": 60 },
+        "isActive": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "productId", "platformId", "affiliateUrl", "currency", "isActive", "displayOrder", "createdAt", "updatedAt"]
+    },
+    "AffiliateGlobalSettings": {
+      "title": "AffiliateGlobalSettings",
+      "description": "Global affiliate storefront/article display defaults and disclosure copy",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["global"] },
+        "defaultBlogTemplate": { "type": "string", "enum": ["comparison-offers", "horizontal-card", "product-grid", "featured-spotlight", "comparison-table"] },
+        "defaultStoreTemplate": { "type": "string", "enum": ["comparison-offers", "horizontal-card", "product-grid", "featured-spotlight", "comparison-table"] },
+        "productsPerRow": { "type": "number" },
+        "defaultButtonText": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "showPrices": { "type": "boolean" },
+        "showOriginalPrices": { "type": "boolean" },
+        "showMarketplaceNames": { "type": "boolean" },
+        "showMarketplaceLogos": { "type": "boolean" },
+        "defaultRecommendationLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "affiliateDisclosureText": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "spacingPreset": { "type": "string", "enum": ["compact", "comfortable", "spacious"] },
+        "mobileDisplayMode": { "type": "string", "enum": ["stack", "compact-cards"] },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "defaultBlogTemplate", "defaultStoreTemplate", "productsPerRow", "defaultButtonText", "showPrices", "showOriginalPrices", "showMarketplaceNames", "showMarketplaceLogos", "defaultRecommendationLabel", "affiliateDisclosureText", "spacingPreset", "mobileDisplayMode", "updatedAt"]
+    },
+    "AffiliateClick": {
+      "title": "AffiliateClick",
+      "description": "Privacy-preserving outbound affiliate click log without visitor PII",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "platformId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "offerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "articleId": { "type": "string", "maxLength": 128 },
+        "placement": { "type": "string", "maxLength": 64 },
+        "template": { "type": "string", "maxLength": 64 },
+        "source": { "type": "string", "enum": ["article", "store", "product-detail", "redirect"] },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "productId", "platformId", "offerId", "source", "createdAt"]
+    },
+    "Advertiser": {
+      "title": "Advertiser",
+      "description": "Strictly admin-only brand partner directory record including private contact information and internal notes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 140, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "logoUrl": { "type": "string", "maxLength": 1200 },
+        "websiteUrl": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "contactName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contactEmail": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "contactPhone": { "type": "string", "maxLength": 60 },
+        "internalNotes": { "type": "string", "maxLength": 3000 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "name", "slug", "websiteUrl", "contactName", "contactEmail", "isActive", "createdAt", "updatedAt"]
+    },
+    "SponsorshipCampaign": {
+      "title": "SponsorshipCampaign",
+      "description": "Public-safe sponsorship campaign configuration with schedule dates and placement associations (zero private contacts/notes)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "advertiserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "advertiserName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "brandLogoUrl": { "type": "string", "maxLength": 1200 },
+        "brandWebsiteUrl": { "type": "string", "maxLength": 1200 },
+        "objective": { "type": "string", "maxLength": 600 },
+        "targetUrl": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "disclosureLabel": { "type": "string", "maxLength": 60 },
+        "cardStyleOverride": { "type": "string", "enum": ["promotional-card", "native-briefing", "product-spotlight", "store-banner"] },
+        "status": { "type": "string", "enum": ["draft", "active", "paused", "archived"] },
+        "startDate": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "endDate": { "type": "string", "maxLength": 64 },
+        "associatedArticleIds": { "type": "array" },
+        "associatedProductIds": { "type": "array" },
+        "placementSlots": { "type": "array" },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "title", "advertiserId", "advertiserName", "objective", "targetUrl", "status", "startDate", "associatedArticleIds", "associatedProductIds", "placementSlots", "createdAt", "updatedAt"]
+    },
+    "SponsorshipCampaignPrivateNote": {
+      "title": "SponsorshipCampaignPrivateNote",
+      "description": "Strictly admin-only internal notes for sponsorship campaigns",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "internalNotes": { "type": "string", "maxLength": 3000 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["campaignId", "internalNotes", "updatedAt"]
+    },
+    "SponsoredProduct": {
+      "title": "SponsoredProduct",
+      "description": "Paid sponsored product or service placement for Store and brand showcases",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "advertiserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "advertiserName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "brandLogoUrl": { "type": "string", "maxLength": 1200 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 140, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "shortDescription": { "type": "string", "maxLength": 600 },
+        "imageUrl": { "type": "string", "maxLength": 1200 },
+        "targetUrl": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "ctaText": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "disclosureLabel": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string", "maxLength": 100 },
+        "linkedAffiliateProductId": { "type": "string", "maxLength": 128 },
+        "placementSlots": { "type": "array" },
+        "status": { "type": "string", "enum": ["draft", "published", "paused"] },
+        "isFeatured": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "startDate": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "endDate": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "campaignId", "advertiserId", "advertiserName", "title", "slug", "shortDescription", "targetUrl", "ctaText", "placementSlots", "status", "isFeatured", "displayOrder", "startDate", "createdAt", "updatedAt"]
+    },
+    "SponsoredPlacement": {
+      "title": "SponsoredPlacement",
+      "description": "Centralized advertising placement creative across Homepage, Article positions, Store slots, and Sponsorship Hub",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "advertiserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "advertiserName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "brandLogoUrl": { "type": "string", "maxLength": 1200 },
+        "sponsoredProductId": { "type": "string", "maxLength": 128 },
+        "slot": { "type": "string", "enum": ["homepage-featured", "homepage-section", "article-top", "article-after-intro", "article-middle", "article-after-heading", "article-before-sources", "article-bottom", "store-featured", "store-category", "sponsored-hub"] },
+        "headingId": { "type": "string", "maxLength": 140 },
+        "headline": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "ctaText": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetUrl": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 1200 },
+        "cardStyleOverride": { "type": "string", "enum": ["promotional-card", "native-briefing", "product-spotlight", "store-banner"] },
+        "disclosureLabelOverride": { "type": "string", "maxLength": 60 },
+        "targetArticleIds": { "type": "array" },
+        "targetCategory": { "type": "string", "maxLength": 100 },
+        "priority": { "type": "number" },
+        "displayOrder": { "type": "number" },
+        "startDate": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "endDate": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["draft", "active", "paused"] },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "title", "campaignId", "advertiserId", "advertiserName", "slot", "headline", "summary", "ctaText", "targetUrl", "priority", "displayOrder", "startDate", "status", "createdAt", "updatedAt"]
+    },
+    "SponsorshipGlobalSettings": {
+      "title": "SponsorshipGlobalSettings",
+      "description": "Global sponsorship presentation and disclosure defaults (overridden by explicit campaign/placement choices)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["global"] },
+        "defaultDisclosureText": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "defaultSponsoredLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "defaultCardStyle": { "type": "string", "enum": ["promotional-card", "native-briefing", "product-spotlight", "store-banner"] },
+        "defaultArticleBadge": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "defaultStorePromoHeadline": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "enableSponsoredArticles": { "type": "boolean" },
+        "enableSponsoredProducts": { "type": "boolean" },
+        "enableHomepagePlacements": { "type": "boolean" },
+        "enableArticlePlacements": { "type": "boolean" },
+        "enableStorePlacements": { "type": "boolean" },
+        "hideExpiredAutomatically": { "type": "boolean" },
+        "mobileDisplayMode": { "type": "string", "enum": ["stack", "compact"] },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "defaultDisclosureText", "defaultSponsoredLabel", "defaultCardStyle", "defaultArticleBadge", "defaultStorePromoHeadline", "enableSponsoredArticles", "enableSponsoredProducts", "enableHomepagePlacements", "enableArticlePlacements", "enableStorePlacements", "hideExpiredAutomatically", "mobileDisplayMode", "updatedAt"]
+    },
+    "SponsorshipDeal": {
+      "title": "SponsorshipDeal",
+      "description": "Strictly admin-only offline commercial deal and invoice status record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "advertiserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "advertiserName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "campaignId": { "type": "string", "maxLength": 128 },
+        "campaignTitle": { "type": "string", "maxLength": 200 },
+        "dealType": { "type": "string", "enum": ["sponsored-article", "product-placement", "site-sponsorship", "package", "custom"] },
+        "agreedAmount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "PKR"] },
+        "startDate": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "endDate": { "type": "string", "maxLength": 64 },
+        "paymentStatus": { "type": "string", "enum": ["not-invoiced", "invoiced", "partially-paid", "paid", "cancelled"] },
+        "internalNotes": { "type": "string", "maxLength": 3000 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "advertiserId", "advertiserName", "dealType", "agreedAmount", "currency", "startDate", "paymentStatus", "createdAt", "updatedAt"]
+    },
+    "SponsorshipInquiry": {
+      "title": "SponsorshipInquiry",
+      "description": "Prospective advertiser partnership inquiry submitted via /advertise",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactEmail": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "websiteUrl": { "type": "string", "maxLength": 500 },
+        "campaignType": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "budgetRange": { "type": "string", "maxLength": 80 },
+        "goals": { "type": "string", "maxLength": 500 },
+        "message": { "type": "string", "minLength": 10, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["new", "reviewing", "qualified", "archived"] },
+        "internalNotes": { "type": "string", "maxLength": 3000 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "companyName", "contactName", "contactEmail", "campaignType", "goals", "message", "status", "createdAt", "updatedAt"]
+    },
+    "SponsorshipEvent": {
+      "title": "SponsorshipEvent",
+      "description": "Zero-PII first-party impression, click, sponsored article view, and sponsored product click event",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "enum": ["impression", "click", "article_view", "product_click"] },
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "advertiserId": { "type": "string", "maxLength": 128 },
+        "placementId": { "type": "string", "maxLength": 128 },
+        "placementSlot": { "type": "string", "maxLength": 64 },
+        "articleId": { "type": "string", "maxLength": 128 },
+        "sponsoredProductId": { "type": "string", "maxLength": 128 },
+        "source": { "type": "string", "enum": ["homepage", "article", "store", "advertise", "redirect"] },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "eventType", "campaignId", "source", "createdAt"]
+    },
+    "AdvertisingNetwork": {
+      "title": "AdvertisingNetwork",
+      "description": "Public-safe display advertising network adapter record stored in /advertisingNetworks (zero private account emails or internal memos)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "provider": { "type": "string", "enum": ["adsense", "custom", "compatible"] },
+        "status": { "type": "string", "enum": ["draft", "configured", "active", "paused"] },
+        "publisherId": { "type": "string", "maxLength": 80 },
+        "scriptUrl": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "autoAdsEnabled": { "type": "boolean" },
+        "supportsNonPersonalizedAds": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "name", "provider", "status", "publisherId", "scriptUrl", "autoAdsEnabled", "supportsNonPersonalizedAds", "createdAt", "updatedAt"]
+    },
+    "AdvertisingNetworkPrivate": {
+      "title": "AdvertisingNetworkPrivate",
+      "description": "Strictly admin-only display network account emails, ads.txt verification snippets, and internal notes",
+      "type": "object",
+      "properties": {
+        "networkId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountEmail": { "type": "string", "maxLength": 160 },
+        "reportingApiStatus": { "type": "string", "enum": ["not_connected"] },
+        "adsTxtEntry": { "type": "string", "maxLength": 500 },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["networkId", "reportingApiStatus", "updatedAt"]
+    },
+    "AdvertisingPlacement": {
+      "title": "AdvertisingPlacement",
+      "description": "Display advertising unit placement configuration across 13 architectural page/article slots",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "placementType": { "type": "string", "enum": ["header", "homepage", "article-top", "article-after-intro", "article-in-content", "article-after-heading", "article-before-conclusion", "article-after-content", "sidebar", "category-archive", "search-page", "store", "footer"] },
+        "networkId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adUnitCode": { "type": "string", "maxLength": 100 },
+        "adFormat": { "type": "string", "enum": ["auto", "fluid", "rectangle", "vertical", "horizontal"] },
+        "responsiveSize": { "type": "string", "enum": ["auto", "responsive-banner", "leaderboard", "rectangle", "vertical"] },
+        "minHeightPx": { "type": "number" },
+        "deviceVisibility": { "type": "object" },
+        "enabled": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "allowedCategories": { "type": "array" },
+        "excludedArticleIds": { "type": "array" },
+        "excludedPageTypes": { "type": "array" },
+        "maxPerPage": { "type": "number" },
+        "headingId": { "type": "string", "maxLength": 120 },
+        "customContainerLabel": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "name", "placementType", "networkId", "adUnitCode", "adFormat", "responsiveSize", "minHeightPx", "deviceVisibility", "enabled", "displayOrder", "maxPerPage", "createdAt", "updatedAt"]
+    },
+    "AdvertisingSettings": {
+      "title": "AdvertisingSettings",
+      "description": "Global display advertising kill-switch, density caps, surface flags, preview mode, and consent settings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["global"] },
+        "enabled": { "type": "boolean" },
+        "activeNetworkId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "publisherId": { "type": "string", "maxLength": 80 },
+        "defaultDesktopEnabled": { "type": "boolean" },
+        "defaultTabletEnabled": { "type": "boolean" },
+        "defaultMobileEnabled": { "type": "boolean" },
+        "maxAdsPerArticle": { "type": "number" },
+        "minArticleWordCount": { "type": "number" },
+        "enableHomepageAds": { "type": "boolean" },
+        "enableArticleAds": { "type": "boolean" },
+        "enableCategoryAds": { "type": "boolean" },
+        "enableSearchAds": { "type": "boolean" },
+        "enableStoreAds": { "type": "boolean" },
+        "enableSidebarAds": { "type": "boolean" },
+        "enableFooterAds": { "type": "boolean" },
+        "previewMode": { "type": "boolean" },
+        "requireConsent": { "type": "boolean" },
+        "allowNonPersonalizedFallback": { "type": "boolean" },
+        "consentBannerTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "consentBannerText": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "disclosureText": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "enabled", "activeNetworkId", "defaultDesktopEnabled", "defaultTabletEnabled", "defaultMobileEnabled", "maxAdsPerArticle", "minArticleWordCount", "enableHomepageAds", "enableArticleAds", "enableCategoryAds", "enableSearchAds", "enableStoreAds", "enableSidebarAds", "enableFooterAds", "previewMode", "requireConsent", "allowNonPersonalizedFallback", "consentBannerTitle", "consentBannerText", "disclosureText", "updatedAt"]
+    },
+    "AdvertisingEvent": {
+      "title": "AdvertisingEvent",
+      "description": "Zero-PII first-party display advertising container render attempt, unit initialization, and eligible pageview telemetry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "enum": ["render_attempt", "unit_initialized", "eligible_pageview"] },
+        "placementId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "placementType": { "type": "string", "enum": ["page", "header", "homepage", "article-top", "article-after-intro", "article-in-content", "article-after-heading", "article-before-conclusion", "article-after-content", "sidebar", "category-archive", "search-page", "store", "footer"] },
+        "networkId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "deviceCategory": { "type": "string", "enum": ["desktop", "tablet", "mobile"] },
+        "routeType": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "articleId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "eventType", "placementId", "placementType", "networkId", "deviceCategory", "routeType", "createdAt"]
     }
   },
   "firestore": {
@@ -251,6 +780,10 @@
       "schema": "AdminProfile",
       "description": "Authorized administrator whitelist collection"
     },
+    "/adminEmails/{adminEmail}": {
+      "schema": "AdminEmailAccess",
+      "description": "Email-keyed administrator access whitelist managed via Admin Panel by Super Admin"
+    },
     "/media/{mediaId}": {
       "schema": "MediaAsset",
       "description": "Admin-managed library of uploaded image and video metadata records"
@@ -262,6 +795,98 @@
     "/authors/{authorId}": {
       "schema": "AuthorProfile",
       "description": "Public editorial masthead author profiles (public read, admin-only write)"
+    },
+    "/digitalProducts/{productId}": {
+      "schema": "DigitalProduct",
+      "description": "Public digital product catalog metadata (public read when published, admin-only write except +1 download counter)"
+    },
+    "/digitalProductPrivate/{productId}": {
+      "schema": "DigitalProductPrivate",
+      "description": "Admin-only protected file storage keys and digests for digital products"
+    },
+    "/digitalProductOrders/{orderId}": {
+      "schema": "DigitalProductOrder",
+      "description": "Customer and admin digital product purchase orders"
+    },
+    "/digitalProductDownloads/{downloadId}": {
+      "schema": "DigitalProductDownload",
+      "description": "Digital product download audit logs and verified entitlements"
+    },
+    "/affiliatePlatforms/{platformId}": {
+      "schema": "AffiliatePlatform",
+      "description": "Configured affiliate marketplaces and URL pattern definitions"
+    },
+    "/affiliateProducts/{productId}": {
+      "schema": "AffiliateProduct",
+      "description": "Public affiliate product catalog (public read when published, admin-only write)"
+    },
+    "/affiliateOffers/{offerId}": {
+      "schema": "AffiliateOffer",
+      "description": "Marketplace-specific affiliate offer links and pricing attached to affiliate products"
+    },
+    "/affiliateSettings/{settingId}": {
+      "schema": "AffiliateGlobalSettings",
+      "description": "Global affiliate presentation defaults and disclosure copy"
+    },
+    "/affiliateClicks/{clickId}": {
+      "schema": "AffiliateClick",
+      "description": "Anonymous outbound affiliate click events (write-only for public valid events, admin-only read)"
+    },
+    "/advertisers/{advertiserId}": {
+      "schema": "Advertiser",
+      "description": "Admin-only advertiser directory with private contact info and notes"
+    },
+    "/sponsorshipCampaigns/{campaignId}": {
+      "schema": "SponsorshipCampaign",
+      "description": "Public-safe sponsorship campaigns (public read when active, admin-only write)"
+    },
+    "/sponsorshipCampaignPrivate/{campaignId}": {
+      "schema": "SponsorshipCampaignPrivateNote",
+      "description": "Admin-only internal campaign memos separated from public campaign records"
+    },
+    "/sponsoredProducts/{productId}": {
+      "schema": "SponsoredProduct",
+      "description": "Sponsored products & brand placements (public read when published, admin-only write)"
+    },
+    "/sponsoredPlacements/{placementId}": {
+      "schema": "SponsoredPlacement",
+      "description": "Centralized sponsorship placement units (public read when active, admin-only write)"
+    },
+    "/sponsorshipSettings/{settingId}": {
+      "schema": "SponsorshipGlobalSettings",
+      "description": "Global sponsorship disclosure and placement visibility settings"
+    },
+    "/sponsorshipDeals/{dealId}": {
+      "schema": "SponsorshipDeal",
+      "description": "Admin-only private commercial deal and offline invoice status records"
+    },
+    "/sponsorshipInquiries/{inquiryId}": {
+      "schema": "SponsorshipInquiry",
+      "description": "Public write-only on create (new leads); strictly Admin-only read/update/delete"
+    },
+    "/sponsorshipEvents/{eventId}": {
+      "schema": "SponsorshipEvent",
+      "description": "Zero-PII sponsorship telemetry events (public create for active campaigns, Admin-only read)"
+    },
+    "/advertisingNetworks/{networkId}": {
+      "schema": "AdvertisingNetwork",
+      "description": "Public-safe display ad network configurations (public read only when active, admin-only write)"
+    },
+    "/advertisingNetworkPrivate/{networkId}": {
+      "schema": "AdvertisingNetworkPrivate",
+      "description": "Admin-only private display network account email, ads.txt, and internal memos"
+    },
+    "/advertisingPlacements/{placementId}": {
+      "schema": "AdvertisingPlacement",
+      "description": "Display advertising unit placement records (public read only when enabled, admin-only write)"
+    },
+    "/advertisingSettings/{settingId}": {
+      "schema": "AdvertisingSettings",
+      "description": "Global display advertising controls and consent gating configuration at /advertisingSettings/global"
+    },
+    "/advertisingEvents/{eventId}": {
+      "schema": "AdvertisingEvent",
+      "description": "Zero-PII first-party display ad telemetry (public create with strict zero-PII schema, admin-only read)"
     }
   }
 }

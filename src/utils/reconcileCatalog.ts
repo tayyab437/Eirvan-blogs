@@ -47,14 +47,18 @@ export interface CatalogReconciliationReport {
   publishedArticles: Article[];
 }
 
-export function isExplicitlyApprovedForPublication(article: Article | undefined | null, nowMs = Date.now()): boolean {
+export function isExplicitlyApprovedForPublication(
+  article: Article | undefined | null,
+  nowMs = Date.now(),
+  authorizedEmails?: string[]
+): boolean {
   if (!article) return false;
   if (article.status !== 'published') return false;
   if (article.scheduledAt) {
     const schedMs = Date.parse(article.scheduledAt);
     if (!Number.isNaN(schedMs) && schedMs > nowMs) return false;
   }
-  return validateEditorialApproval(article, { nowMs }).valid;
+  return validateEditorialApproval(article, { nowMs, authorizedEmails }).valid;
 }
 
 function stripPrivateFieldsFromArticle(article: Article): Article {
@@ -80,7 +84,12 @@ function sanitizeNormalizedArticle(article: Article): Article {
   });
 }
 
-function detectRemoteLegacyIssues(remote: Article, seed?: Article, nowMs = Date.now()): string[] {
+function detectRemoteLegacyIssues(
+  remote: Article,
+  seed?: Article,
+  nowMs = Date.now(),
+  authorizedEmails?: string[]
+): string[] {
   const issues: string[] = [];
   if (!Array.isArray(remote.sources) || remote.sources.length === 0) {
     issues.push('missing_primary_sources');
@@ -91,7 +100,7 @@ function detectRemoteLegacyIssues(remote: Article, seed?: Article, nowMs = Date.
   if ((remote.featuredImage || '').includes('/src/assets/')) {
     issues.push('legacy_src_asset_image_path');
   }
-  const approvalCheck = validateEditorialApproval(remote, { nowMs });
+  const approvalCheck = validateEditorialApproval(remote, { nowMs, authorizedEmails });
   if (!approvalCheck.valid) {
     issues.push(approvalCheck.stale ? 'stale_editorial_approval_hash' : 'missing_verified_approval');
   }
@@ -123,10 +132,12 @@ export function reconcileArticleCatalog(
   options: {
     mode?: CatalogPrecedenceMode;
     nowMs?: number;
+    authorizedEmails?: string[];
   } = {}
 ): CatalogReconciliationReport {
   const mode: CatalogPrecedenceMode = options.mode || 'reconcile-curated-verified';
   const nowMs = options.nowMs ?? Date.now();
+  const authorizedEmails = options.authorizedEmails;
 
   const remoteById = new Map<string, Article>();
   for (const r of rawRemoteArticles) {
@@ -154,8 +165,10 @@ export function reconcileArticleCatalog(
     const seedSourcesCount = Array.isArray(seed?.sources) ? seed!.sources.length : 0;
 
     if (remote && !seed) {
-      const remoteIssues = detectRemoteLegacyIssues(remote);
-      const remoteApproved = isExplicitlyApprovedForPublication(remote, nowMs) && remoteIssues.length === 0;
+      const remoteIssues = detectRemoteLegacyIssues(remote, undefined, nowMs, authorizedEmails);
+      const remoteApproved =
+        isExplicitlyApprovedForPublication(remote, nowMs, authorizedEmails) &&
+        remoteIssues.length === 0;
       if (remoteApproved) {
         selectedArticles.push(sanitizeNormalizedArticle(remote));
       } else {
@@ -188,7 +201,7 @@ export function reconcileArticleCatalog(
 
     if (!remote && seed) {
       flaggedConflictCount += 1;
-      const seedApproved = isExplicitlyApprovedForPublication(seed, nowMs);
+      const seedApproved = isExplicitlyApprovedForPublication(seed, nowMs, authorizedEmails);
       const canSelectSeed = mode === 'reconcile-curated-verified' && seedApproved;
 
       if (!canSelectSeed) {
@@ -224,11 +237,11 @@ export function reconcileArticleCatalog(
     }
 
     if (remote && seed) {
-      const remoteIssues = detectRemoteLegacyIssues(remote, seed);
+      const remoteIssues = detectRemoteLegacyIssues(remote, seed, nowMs, authorizedEmails);
       const remoteUpdMs = remote.updatedAt ? Date.parse(remote.updatedAt) : NaN;
       const seedUpdMs = seed.updatedAt ? Date.parse(seed.updatedAt) : NaN;
-      const remoteApproved = isExplicitlyApprovedForPublication(remote, nowMs);
-      const seedApproved = isExplicitlyApprovedForPublication(seed, nowMs);
+      const remoteApproved = isExplicitlyApprovedForPublication(remote, nowMs, authorizedEmails);
+      const seedApproved = isExplicitlyApprovedForPublication(seed, nowMs, authorizedEmails);
 
       const remoteStrictlyClean =
         remoteApproved &&

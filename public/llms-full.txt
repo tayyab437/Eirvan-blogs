@@ -6,7 +6,7 @@
 
 ### Technology — Hardware Physics & Frontier Computing
 Investigative technical briefings examining neuromorphic architectures, co-packaged optical interconnects, wafer lithography, and sub-milliwatt edge intelligence.
-- No published dispatches currently released in this desk.
+- **How to Choose the Best Web Hosting Provider: A Complete Practical Guide** (https://eirvan.com/articles/how-to-choose-best-web-hosting-provider): Learn how to compare shared, VPS, dedicated, cloud, and managed WordPress hosting. Evaluate performance, security, support, renewal costs, migration risks, and provider terms with a practical comparison worksheet.
 
 ### Business — Capital Allocation & Market Infrastructure
 Analytical coverage of algorithmic execution, off-exchange crossing networks, FPGA order matching, institutional liquidity, and sovereign capital allocation.
@@ -18,6 +18,7 @@ Evidence-led reporting on human clinical trials, mitochondrial coenzymes, epigen
 
 ### Education — Cognitive Ergonomics & Deliberate Mastery
 Research-backed methodologies on attention conservation, ultradian sprint architecture, mesolimbic motivation calibration, and technical skill acquisition.
+- **IELTS Band Score Calculator: Calculate Your Overall Band and Check Your Requirements** (https://eirvan.com/articles/ielts-band-score-calculator-overall-band-requirements): Calculate estimated IELTS Listening, Reading and overall band scores, understand official rounding, and review English-language requirements for Canada, the UK and Australia.
 - **Online Courses in the UK: How to Choose the Right Course, Check Accreditation and Find Funding** (https://eirvan.com/articles/online-courses-uk-choose-check-accreditation-funding): A practical six-step guide to comparing online courses in the UK, checking accreditation and recognition, evaluating learning platforms, calculating costs, exploring funding and verifying employer value.
 
 ### News — Policy, Foundry & Infrastructure Dispatches
@@ -25,6 +26,7 @@ Timely news reporting on global semiconductor capacity expansions, market settle
 - No published dispatches currently released in this desk.
 
 ## Governance, Verification & Discovery
+- Digital Store: https://eirvan.com/store
 - Editorial Standards: https://eirvan.com/editorial-policy
 - Corrections & Versioning: https://eirvan.com/corrections-policy
 - Masthead & About: https://eirvan.com/about

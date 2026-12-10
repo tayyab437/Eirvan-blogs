@@ -1,3 +1,7 @@
+import type { ArticleAffiliateSection } from './affiliate';
+import type { ArticleSponsorshipConfig } from './sponsorship';
+import type { ArticleAdvertisingConfig } from './advertising';
+
 export interface FAQItem {
   question: string;
   answer: string;
@@ -34,6 +38,29 @@ export interface EditorialApproval {
 export interface ArticleChangelogEntry {
   date: string;
   note: string;
+}
+
+export type ToolPlacementPosition =
+  | 'top'
+  | 'after-intro'
+  | 'middle'
+  | 'after-heading'
+  | 'before-sources'
+  | 'bottom';
+
+export interface ArticleInteractiveTool {
+  id: string;
+  title: string;
+  description: string;
+  instructions?: string;
+  html: string;
+  css: string;
+  js: string;
+  position: ToolPlacementPosition;
+  headingId?: string;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type ArticleStatus =
@@ -97,6 +124,10 @@ export interface Article {
   headings: HeadingItem[];
   faqs: FAQItem[];
   sources?: ArticleSource[];
+  tools?: ArticleInteractiveTool[];
+  affiliateSections?: ArticleAffiliateSection[];
+  sponsorship?: ArticleSponsorshipConfig;
+  advertising?: ArticleAdvertisingConfig;
   relatedArticleIds?: string[];
   pillarId?: string;
   topicCluster?: string;
@@ -246,3 +277,15 @@ export interface MediaAsset {
   uploadedByEmail: string;
 }
 
+export type AdminAccessRole = 'admin' | 'editor';
+
+export interface AdminEmailRecord {
+  email: string;
+  role: AdminAccessRole;
+  name?: string;
+  note?: string;
+  addedByUid: string;
+  addedByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}

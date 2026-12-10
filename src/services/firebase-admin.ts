@@ -1,14 +1,48 @@
 import { getFirebaseAuth, getFirebaseDB, getFirebaseStorage } from './firebase-config';
-import { Article, PublicAdSlot, AdMetrics, AdSlotConfig, MediaAsset, CategoryHubConfig } from '../types/blog';
+import {
+  Article,
+  PublicAdSlot,
+  AdMetrics,
+  AdSlotConfig,
+  MediaAsset,
+  CategoryHubConfig,
+  AdminAccessRole,
+  AdminEmailRecord
+} from '../types/blog';
 import { AuthorProfile } from '../types/author';
 import { DEFAULT_CATEGORY_HUBS, sanitizeCategoryHub, setActiveCategoryHubs } from '../data/categories';
 import { DEFAULT_AUTHORS, sanitizeAuthorProfile, setActiveAuthors } from '../data/authors';
-import { handleFirestoreError } from './firebase-sync';
+import { handleFirestoreError, OperationType } from './firebase-sync';
 import { toPublicAdSlot } from './storage';
 import {
   validateEditorialApproval,
-  invalidateApprovalOnSubstantiveChange
+  invalidateApprovalOnSubstantiveChange,
+  addDynamicAuthorizedReviewerEmail
 } from '../utils/editorialApproval';
+import {
+  isSuperAdminEmail,
+  isValidAdminEmailFormat,
+  normalizeAdminEmail
+} from './auth-service';
+import { normalizeArticleTools } from '../utils/interactiveTools';
+import { normalizeArticleAffiliateSections } from '../utils/affiliateSecurity';
+import { normalizeArticleSponsorship } from '../utils/sponsorshipSecurity';
+import { normalizeArticleAdvertising } from '../utils/advertisingSecurity';
+import type {
+  DigitalProduct,
+  DigitalProductFile,
+  DigitalProductOrder,
+  DigitalProductOrderStatus,
+  DigitalProductPrivateFile,
+  DigitalProductPrivateRecord
+} from '../types/products';
+import { getEffectiveProductPrice, normalizeDigitalProductRecord } from '../data/products';
+import {
+  sanitizeDigitalProductId,
+  sanitizeDigitalProductSlug,
+  validateDigitalProductBytes,
+  validateDigitalProductOrderForApproval
+} from '../utils/digitalProductSecurity';
 
 let _mediaBackendUnavailable: boolean | null = null;
 let _cloudStorageUnavailable = false;
@@ -70,9 +104,22 @@ export const FirebaseAdminService = {
     previousArticle?: Article | null,
     options?: { syncPrivateNotes?: boolean }
   ): Promise<void> {
+    const normalizedTools = normalizeArticleTools(article.tools);
+    const normalizedAffiliateSections = normalizeArticleAffiliateSections(article.affiliateSections);
+    const normalizedSponsorship = normalizeArticleSponsorship(article.sponsorship);
+    const normalizedAdvertising = normalizeArticleAdvertising(article.advertising);
+    const preparedArticle: Article = {
+      ...article,
+      ...(normalizedTools.length > 0 ? { tools: normalizedTools } : { tools: undefined }),
+      ...(normalizedAffiliateSections.length > 0
+        ? { affiliateSections: normalizedAffiliateSections }
+        : { affiliateSections: undefined }),
+      ...(normalizedSponsorship ? { sponsorship: normalizedSponsorship } : { sponsorship: undefined }),
+      ...(normalizedAdvertising ? { advertising: normalizedAdvertising } : { advertising: undefined })
+    };
     const normalizedInput = previousArticle
-      ? invalidateApprovalOnSubstantiveChange(previousArticle, article)
-      : article;
+      ? invalidateApprovalOnSubstantiveChange(previousArticle, preparedArticle)
+      : preparedArticle;
 
     if (
       ['approved', 'scheduled', 'published'].includes(article.status) &&
@@ -124,7 +171,25 @@ export const FirebaseAdminService = {
         getFirebaseDB(),
         import('firebase/firestore')
       ]);
-      const { editorialNotes, views: rawViews, ...publicFields } = normalizedInput;
+      const {
+        editorialNotes,
+        views: rawViews,
+        tools: inputTools,
+        affiliateSections: inputAffiliateSections,
+        sponsorship: inputSponsorship,
+        advertising: inputAdvertising,
+        ...publicFields
+      } = normalizedInput;
+      const finalTools = normalizeArticleTools(inputTools);
+      const finalAffiliateSections = normalizeArticleAffiliateSections(inputAffiliateSections);
+      const finalSponsorship = normalizeArticleSponsorship(inputSponsorship);
+      const finalAdvertising = normalizeArticleAdvertising(inputAdvertising);
+      const hadToolsPreviously = Boolean(previousArticle?.tools && previousArticle.tools.length > 0);
+      const hadAffiliateSectionsPreviously = Boolean(
+        previousArticle?.affiliateSections && previousArticle.affiliateSections.length > 0
+      );
+      const hadSponsorshipPreviously = Boolean(previousArticle?.sponsorship);
+      const hadAdvertisingPreviously = Boolean(previousArticle?.advertising);
       const approvalCleared =
         !normalizedInput.approval &&
         Boolean(
@@ -140,6 +205,26 @@ export const FirebaseAdminService = {
           ...(!previousArticle
             ? { views: typeof rawViews === 'number' && Number.isFinite(rawViews) ? rawViews : 0 }
             : {}),
+          ...(finalTools.length > 0
+            ? { tools: finalTools }
+            : hadToolsPreviously
+              ? { tools: deleteField() }
+              : {}),
+          ...(finalAffiliateSections.length > 0
+            ? { affiliateSections: finalAffiliateSections }
+            : hadAffiliateSectionsPreviously
+              ? { affiliateSections: deleteField() }
+              : {}),
+          ...(finalSponsorship
+            ? { sponsorship: finalSponsorship }
+            : hadSponsorshipPreviously
+              ? { sponsorship: deleteField() }
+              : {}),
+          ...(finalAdvertising
+            ? { advertising: finalAdvertising }
+            : hadAdvertisingPreviously
+              ? { advertising: deleteField() }
+              : {}),
           editorialNotes: deleteField(),
           ...(approvalCleared
             ? {
@@ -852,6 +937,482 @@ export const FirebaseAdminService = {
       return setActiveAuthors(defaults);
     } catch (e) {
       handleFirestoreError(e, 'WRITE', 'authors');
+      throw e;
+    }
+  },
+
+  async addOrUpdateAdminEmail(input: {
+    email: string;
+    role: AdminAccessRole;
+    name?: string;
+    note?: string;
+  }): Promise<AdminEmailRecord> {
+    const normalizedEmail = normalizeAdminEmail(input.email);
+    if (!isValidAdminEmailFormat(normalizedEmail)) {
+      throw new Error('Enter a valid email address (for example: editor@example.com).');
+    }
+    if (isSuperAdminEmail(normalizedEmail)) {
+      throw new Error('The primary Super Administrator account is permanent and cannot be modified here.');
+    }
+
+    const { auth } = await getFirebaseAuth();
+    const currentUser = auth?.currentUser;
+    if (!currentUser || !currentUser.email || !currentUser.emailVerified || !isSuperAdminEmail(currentUser.email)) {
+      throw new Error('Only the verified Super Administrator can manage admin access.');
+    }
+
+    const role: AdminAccessRole = input.role === 'editor' ? 'editor' : 'admin';
+    const cleanName = typeof input.name === 'string' ? input.name.trim().slice(0, 120) : '';
+    const cleanNote = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
+    const nowIso = new Date().toISOString();
+
+    try {
+      const [db, { doc, getDoc, setDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      const docRef = doc(db, 'adminEmails', normalizedEmail);
+      const existingSnap = await getDoc(docRef);
+
+      if (existingSnap.exists()) {
+        const existingData = existingSnap.data() as Partial<AdminEmailRecord>;
+        const updatedRecord: AdminEmailRecord = {
+          email: normalizedEmail,
+          role,
+          ...(cleanName ? { name: cleanName } : {}),
+          ...(cleanNote ? { note: cleanNote } : {}),
+          addedByUid: String(existingData.addedByUid || currentUser.uid).slice(0, 128),
+          addedByEmail: String(existingData.addedByEmail || currentUser.email.toLowerCase()).slice(0, 254),
+          createdAt: String(existingData.createdAt || nowIso).slice(0, 64),
+          updatedAt: nowIso
+        };
+        await setDoc(docRef, updatedRecord);
+        addDynamicAuthorizedReviewerEmail(normalizedEmail);
+        return updatedRecord;
+      }
+
+      const newRecord: AdminEmailRecord = {
+        email: normalizedEmail,
+        role,
+        ...(cleanName ? { name: cleanName } : {}),
+        ...(cleanNote ? { note: cleanNote } : {}),
+        addedByUid: currentUser.uid.slice(0, 128),
+        addedByEmail: currentUser.email.trim().toLowerCase().slice(0, 254),
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      await setDoc(docRef, newRecord);
+      addDynamicAuthorizedReviewerEmail(normalizedEmail);
+      return newRecord;
+    } catch (e) {
+      handleFirestoreError(e, OperationType.WRITE, `adminEmails/${normalizedEmail}`);
+      throw e;
+    }
+  },
+
+  async removeAdminEmail(email: string): Promise<void> {
+    const normalizedEmail = normalizeAdminEmail(email);
+    if (!isValidAdminEmailFormat(normalizedEmail)) {
+      throw new Error('Invalid administrator email address.');
+    }
+    if (isSuperAdminEmail(normalizedEmail)) {
+      throw new Error('The primary Super Administrator cannot be removed.');
+    }
+
+    const { auth } = await getFirebaseAuth();
+    const currentUser = auth?.currentUser;
+    if (!currentUser || !currentUser.email || !currentUser.emailVerified || !isSuperAdminEmail(currentUser.email)) {
+      throw new Error('Only the verified Super Administrator can remove admin access.');
+    }
+
+    try {
+      const [db, { doc, deleteDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      await deleteDoc(doc(db, 'adminEmails', normalizedEmail));
+    } catch (e) {
+      handleFirestoreError(e, OperationType.DELETE, `adminEmails/${normalizedEmail}`);
+      throw e;
+    }
+  },
+
+  async uploadDigitalProductFile(input: {
+    productId: string;
+    file: File;
+    label?: string;
+    isSample?: boolean;
+    isPrimary?: boolean;
+    replaceFileId?: string;
+  }): Promise<{ file: DigitalProductFile; privateFile: DigitalProductPrivateFile }> {
+    const productId = sanitizeDigitalProductId(input.productId);
+    if (!productId) {
+      throw new Error('Invalid product ID for file upload.');
+    }
+
+    const buffer = new Uint8Array(await input.file.arrayBuffer());
+    const localValidation = validateDigitalProductBytes({
+      fileName: input.file.name,
+      mimeType: input.file.type || '',
+      bytes: buffer
+    });
+    if (!localValidation.ok) {
+      throw new Error(localValidation.reason);
+    }
+
+    const { auth } = await getFirebaseAuth();
+    const currentUser = auth?.currentUser;
+    if (!currentUser || !currentUser.email || !currentUser.emailVerified) {
+      throw new Error('Verified administrator sign-in is required to upload digital product files.');
+    }
+
+    const idToken = await currentUser.getIdToken();
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': input.file.type || localValidation.downloadMime,
+      'X-Product-Id': productId,
+      'X-File-Filename': encodeURIComponent(input.file.name),
+      'X-File-Label': encodeURIComponent((input.label || localValidation.fileName).trim().slice(0, 200)),
+      'X-File-Sample': input.isSample ? '1' : '0',
+      'X-File-Primary': input.isPrimary ? '1' : '0',
+      ...(input.replaceFileId ? { 'X-Replace-File-Id': input.replaceFileId } : {})
+    };
+
+    let response = await fetch('/api/product-upload.php', {
+      method: 'POST',
+      headers,
+      body: input.file
+    }).catch(() => null);
+
+    if (!response || response.status === 404 || response.status === 405) {
+      const devResp = await fetch('/api/products/upload', {
+        method: 'POST',
+        headers,
+        body: input.file
+      }).catch(() => null);
+      if (devResp && devResp.status !== 404) {
+        response = devResp;
+      } else if (!response && devResp) {
+        response = devResp;
+      }
+    }
+
+    if (!response || !response.ok) {
+      let errMsg = response ? `Product file upload failed (HTTP ${response.status}).` : 'Network error uploading product file.';
+      try {
+        const errJson = (await response?.json()) as { error?: string };
+        if (errJson?.error) errMsg = errJson.error;
+      } catch {
+        // Non-JSON error response
+      }
+      throw new Error(errMsg);
+    }
+
+    const payload = (await response.json()) as {
+      file: DigitalProductFile;
+      privateFile: DigitalProductPrivateFile;
+    };
+    if (!payload?.file?.id || !payload?.privateFile?.storageKey) {
+      throw new Error('Server upload response missing protected file metadata.');
+    }
+    return payload;
+  },
+
+  async deleteDigitalProductFile(productId: string, fileId: string, deleteAll = false): Promise<void> {
+    const safeProductId = sanitizeDigitalProductId(productId);
+    if (!safeProductId) {
+      throw new Error('Invalid digital product ID for protected file deletion.');
+    }
+    const { auth } = await getFirebaseAuth();
+    const idToken = await auth?.currentUser?.getIdToken().catch(() => null);
+    if (!idToken) {
+      throw new Error('Verified administrator authentication token is required to delete protected files.');
+    }
+
+    const payload = JSON.stringify({
+      productId: safeProductId,
+      ...(fileId ? { fileId } : {}),
+      deleteAll
+    });
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json'
+    };
+
+    let res = await fetch('/api/product-file-delete.php', {
+      method: 'POST',
+      headers,
+      body: payload
+    }).catch(() => null);
+
+    if (!res || res.status === 404 || res.status === 405) {
+      const devFallback = await fetch('/api/products/file-delete', {
+        method: 'POST',
+        headers,
+        body: payload
+      }).catch(() => null);
+      if (devFallback && devFallback.status !== 404) {
+        res = devFallback;
+      } else if (!res && devFallback) {
+        res = devFallback;
+      }
+    }
+
+    if (!res) {
+      throw new Error('Protected file deletion service could not be reached.');
+    }
+    if (!res.ok) {
+      let errMsg = `Protected file deletion failed (HTTP ${res.status}).`;
+      try {
+        const errJson = (await res.json()) as { error?: string };
+        if (errJson?.error) errMsg = errJson.error;
+      } catch {
+        // Non-JSON error response
+      }
+      throw new Error(errMsg);
+    }
+  },
+
+  async fetchDigitalProductPrivate(productId: string): Promise<DigitalProductPrivateRecord | null> {
+    const safeId = sanitizeDigitalProductId(productId);
+    if (!safeId) return null;
+    try {
+      const [db, { doc, getDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      const snap = await getDoc(doc(db, 'digitalProductPrivate', safeId));
+      if (!snap.exists()) return null;
+      return snap.data() as DigitalProductPrivateRecord;
+    } catch (e) {
+      handleFirestoreError(e, OperationType.GET, `digitalProductPrivate/${safeId}`);
+      return null;
+    }
+  },
+
+  async saveDigitalProduct(
+    product: DigitalProduct,
+    privateFiles?: DigitalProductPrivateFile[],
+    adminNotes?: string
+  ): Promise<DigitalProduct> {
+    const safeId = sanitizeDigitalProductId(product.id);
+    if (!safeId) {
+      throw new Error('Invalid digital product ID.');
+    }
+    const cleanSlug = sanitizeDigitalProductSlug(product.slug || product.title);
+    if (!cleanSlug) {
+      throw new Error('Provide a valid URL slug (letters, numbers, and hyphens).');
+    }
+    const normalized = normalizeDigitalProductRecord({
+      ...product,
+      id: safeId,
+      slug: cleanSlug,
+      title: (product.title || '').trim().slice(0, 200),
+      shortDescription: (product.shortDescription || '').trim().slice(0, 500),
+      ...(product.fullDescription ? { fullDescription: product.fullDescription.slice(0, 25000) } : {}),
+      category: (product.category || 'Technology').trim().slice(0, 100),
+      canonicalUrl: `https://eirvan.com/store/${cleanSlug}`,
+      updatedAt: new Date().toISOString(),
+      ...(product.status === 'published' && !product.publishedAt
+        ? { publishedAt: new Date().toISOString() }
+        : {})
+    });
+
+    try {
+      const [db, { doc, setDoc, deleteField }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      const { salePrice, ...rest } = normalized;
+      const firestorePayload: Record<string, any> = {
+        ...rest,
+        files: normalized.files.slice(0, 10).map(f => ({
+          id: f.id,
+          fileName: f.fileName,
+          label: f.label,
+          format: f.format,
+          mimeType: f.mimeType,
+          sizeBytes: f.sizeBytes,
+          isSample: Boolean(f.isSample),
+          isPrimary: Boolean(f.isPrimary),
+          uploadedAt: f.uploadedAt
+        })),
+        ...(typeof salePrice === 'number' ? { salePrice } : { salePrice: deleteField() })
+      };
+
+      await setDoc(doc(db, 'digitalProducts', safeId), firestorePayload, { merge: true });
+
+      if (privateFiles !== undefined) {
+        const cleanPrivateFiles = privateFiles.slice(0, 10).map(pf => ({
+          id: pf.id,
+          fileName: pf.fileName,
+          storageKey: pf.storageKey,
+          sha256: pf.sha256,
+          mimeType: pf.mimeType,
+          sizeBytes: pf.sizeBytes,
+          isSample: Boolean(pf.isSample),
+          isPrimary: Boolean(pf.isPrimary),
+          uploadedAt: pf.uploadedAt
+        }));
+        const privRecord: Record<string, any> = {
+          productId: safeId,
+          files: cleanPrivateFiles,
+          updatedAt: new Date().toISOString(),
+          ...(typeof adminNotes === 'string' && adminNotes.trim()
+            ? { adminNotes: adminNotes.trim().slice(0, 2000) }
+            : {})
+        };
+        await setDoc(doc(db, 'digitalProductPrivate', safeId), privRecord);
+      }
+
+      return normalized;
+    } catch (e) {
+      handleFirestoreError(e, OperationType.WRITE, `digitalProducts/${safeId}`);
+      throw e;
+    }
+  },
+
+  async deleteDigitalProduct(productId: string): Promise<void> {
+    const safeId = sanitizeDigitalProductId(productId);
+    if (!safeId) return;
+    try {
+      // Remove protected disk binaries BEFORE deleting Firestore metadata so failures do not leave orphaned files.
+      await this.deleteDigitalProductFile(safeId, '', true);
+      const [db, { doc, deleteDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      await deleteDoc(doc(db, 'digitalProducts', safeId));
+      await deleteDoc(doc(db, 'digitalProductPrivate', safeId));
+    } catch (e) {
+      handleFirestoreError(e, OperationType.DELETE, `digitalProducts/${safeId}`);
+      throw e;
+    }
+  },
+
+  async createPendingDigitalProductOrder(input: {
+    product: DigitalProduct;
+    gatewayProvider: string;
+    customerName?: string;
+  }): Promise<DigitalProductOrder> {
+    const { auth } = await getFirebaseAuth();
+    const user = auth?.currentUser;
+    if (!user || !user.email || !user.emailVerified) {
+      throw new Error('Verified Google sign-in is required before creating an order.');
+    }
+    if (input.product.status !== 'published') {
+      throw new Error('Orders can only be created for published digital products.');
+    }
+    const effectiveAmount = getEffectiveProductPrice(input.product);
+    if (input.product.accessType !== 'paid' || !Number.isFinite(effectiveAmount) || effectiveAmount <= 0) {
+      throw new Error('Orders can only be created for paid products with a valid positive price.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const orderId = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`.slice(0, 128);
+
+    const order: DigitalProductOrder = {
+      id: orderId,
+      productId: input.product.id,
+      productSlug: input.product.slug.slice(0, 140),
+      productTitle: input.product.title.slice(0, 200),
+      customerUid: user.uid,
+      customerEmail: user.email.trim().toLowerCase().slice(0, 254),
+      ...(input.customerName?.trim() ? { customerName: input.customerName.trim().slice(0, 120) } : {}),
+      amount: effectiveAmount,
+      currency: input.product.currency,
+      status: 'pending',
+      gatewayProvider: (input.gatewayProvider || 'gateway-pending').slice(0, 60),
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+
+    try {
+      const [db, { doc, setDoc }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      await setDoc(doc(db, 'digitalProductOrders', orderId), order);
+      return order;
+    } catch (e) {
+      handleFirestoreError(e, OperationType.CREATE, `digitalProductOrders/${orderId}`);
+      throw e;
+    }
+  },
+
+  async updateDigitalProductOrderStatus(input: {
+    orderId: string;
+    status: DigitalProductOrderStatus;
+    gatewayProvider: string;
+    gatewayReference?: string;
+    manualApprovalConfirmed?: boolean;
+    approvalNote?: string;
+  }): Promise<void> {
+    const safeOrderId = sanitizeDigitalProductId(input.orderId);
+    if (!safeOrderId) throw new Error('Invalid order ID.');
+    try {
+      const [{ auth }, db, { doc, getDoc, updateDoc }] = await Promise.all([
+        getFirebaseAuth(),
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+
+      const nowIso = new Date().toISOString();
+
+      if (input.status === 'paid') {
+        if (!input.manualApprovalConfirmed) {
+          throw new Error('Explicit administrator confirmation is required for manual paid order approval.');
+        }
+        const adminUser = auth?.currentUser;
+        if (!adminUser || !adminUser.uid || !adminUser.email || !adminUser.emailVerified) {
+          throw new Error('Verified administrator sign-in is required to approve orders.');
+        }
+
+        const orderSnap = await getDoc(doc(db, 'digitalProductOrders', safeOrderId));
+        if (!orderSnap.exists()) {
+          throw new Error(`Order "${safeOrderId}" could not be found.`);
+        }
+        const orderData = orderSnap.data() as DigitalProductOrder;
+        const safeProductId = sanitizeDigitalProductId(orderData.productId);
+        if (!safeProductId) {
+          throw new Error('Order contains an invalid product ID.');
+        }
+
+        const productSnap = await getDoc(doc(db, 'digitalProducts', safeProductId));
+        if (!productSnap.exists()) {
+          throw new Error('Referenced product no longer exists in Firestore.');
+        }
+        const productData = productSnap.data() as DigitalProduct;
+        const validation = validateDigitalProductOrderForApproval(orderData, productData);
+        if (!validation.valid) {
+          throw new Error(`Manual approval blocked: ${validation.reason}`);
+        }
+
+        const cleanNote = (input.approvalNote || '').trim().slice(0, 300);
+        const cleanRef = (input.gatewayReference || '').trim().slice(0, 200);
+        await updateDoc(doc(db, 'digitalProductOrders', safeOrderId), {
+          status: 'paid',
+          gatewayProvider: 'manual-admin-approval',
+          ...(cleanRef ? { gatewayReference: cleanRef } : {}),
+          approvedByUid: adminUser.uid,
+          approvedByEmail: adminUser.email.trim().toLowerCase().slice(0, 254),
+          approvedAt: nowIso,
+          manualApproval: true,
+          ...(cleanNote ? { approvalNote: cleanNote } : {}),
+          updatedAt: nowIso
+        });
+        return;
+      }
+
+      const cleanRef = (input.gatewayReference || '').trim().slice(0, 200);
+      await updateDoc(doc(db, 'digitalProductOrders', safeOrderId), {
+        status: input.status,
+        gatewayProvider: input.gatewayProvider.slice(0, 60),
+        ...(cleanRef ? { gatewayReference: cleanRef } : {}),
+        updatedAt: nowIso
+      });
+    } catch (e) {
+      handleFirestoreError(e, OperationType.UPDATE, `digitalProductOrders/${safeOrderId}`);
       throw e;
     }
   }
