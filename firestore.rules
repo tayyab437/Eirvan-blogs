@@ -709,7 +709,7 @@ service cloud.firestore {
         && isValidId(sec.id)
         && sec.get('title', '') is string
         && sec.get('recommendationLabel', '') is string
-        && sec.productIds is list && sec.productIds.size() <= 12 && isValidId(sec.productIds[0])
+        && sec.productIds is list && sec.productIds.size() >= 1 && sec.productIds.size() <= 12 && isValidId(sec.productIds[0])
         && sec.get('templateOverride', 'comparison-offers') in ['comparison-offers', 'horizontal-card', 'product-grid', 'featured-spotlight', 'comparison-table']
         && sec.placement in ['top', 'after-intro', 'middle', 'after-heading', 'before-sources', 'bottom']
         && sec.get('headingId', '') is string
@@ -1674,6 +1674,353 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/advertisingNetworks/$(data.networkId)).data.status == 'active';
     }
 
+    function isValidSha256Hex(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidStringList10(arr) {
+      return arr is list
+        && arr.size() <= 10
+        && (arr.size() == 0 || (
+          arr[0] is string && arr[0].size() <= 64
+          && (arr.size() <= 1 || (arr[1] is string && arr[1].size() <= 64))
+          && (arr.size() <= 2 || (arr[2] is string && arr[2].size() <= 64))
+          && (arr.size() <= 3 || (arr[3] is string && arr[3].size() <= 64))
+          && (arr.size() <= 4 || (arr[4] is string && arr[4].size() <= 64))
+          && (arr.size() <= 5 || (arr[5] is string && arr[5].size() <= 64))
+          && (arr.size() <= 6 || (arr[6] is string && arr[6].size() <= 64))
+          && (arr.size() <= 7 || (arr[7] is string && arr[7].size() <= 64))
+          && (arr.size() <= 8 || (arr[8] is string && arr[8].size() <= 64))
+          && (arr.size() <= 9 || (arr[9] is string && arr[9].size() <= 64))
+        ));
+    }
+
+    function isValidArticleIdSlice5(arr, startIdx) {
+      return (arr.size() <= startIdx || isValidId(arr[startIdx]))
+        && (arr.size() <= startIdx + 1 || isValidId(arr[startIdx + 1]))
+        && (arr.size() <= startIdx + 2 || isValidId(arr[startIdx + 2]))
+        && (arr.size() <= startIdx + 3 || isValidId(arr[startIdx + 3]))
+        && (arr.size() <= startIdx + 4 || isValidId(arr[startIdx + 4]));
+    }
+
+    function isValidReadingListIds25(arr) {
+      return arr is list
+        && arr.size() <= 25
+        && isValidArticleIdSlice5(arr, 0)
+        && isValidArticleIdSlice5(arr, 5)
+        && isValidArticleIdSlice5(arr, 10)
+        && isValidArticleIdSlice5(arr, 15)
+        && isValidArticleIdSlice5(arr, 20);
+    }
+
+    function isValidReaderProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'emailVerified',
+          'preferredCategories',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'emailVerified',
+          'bio',
+          'preferredCategories',
+          'status',
+          'suspensionReason',
+          'deletionRequested',
+          'deletionRequestedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254
+        && data.emailVerified is bool
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
+        && isValidStringList10(data.preferredCategories)
+        && data.status in ['active', 'suspended']
+        && (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 200))
+        && (!('deletionRequested' in data) || data.deletionRequested is bool)
+        && (!('deletionRequestedAt' in data) || (data.deletionRequestedAt is string && data.deletionRequestedAt.size() <= 64))
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidReaderBookmark(data, bookmarkId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'articleId',
+          'articleSlug',
+          'articleTitle',
+          'category',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'uid',
+          'articleId',
+          'articleSlug',
+          'articleTitle',
+          'category',
+          'summary',
+          'featuredImage',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == bookmarkId && isValidId(data.id)
+        && isValidId(data.uid)
+        && isValidId(data.articleId)
+        && data.articleSlug is string && data.articleSlug.size() >= 1 && data.articleSlug.size() <= 180
+        && data.articleTitle is string && data.articleTitle.size() >= 1 && data.articleTitle.size() <= 240
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 400))
+        && (!('featuredImage' in data) || (data.featuredImage is string && data.featuredImage.size() <= 500))
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidReaderList(data, listId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'title',
+          'articleIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'uid',
+          'title',
+          'description',
+          'articleIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == listId && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && isValidReadingListIds25(data.articleIds)
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidReaderHistory(data, historyId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'articleId',
+          'articleSlug',
+          'articleTitle',
+          'category',
+          'viewCount',
+          'lastViewedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'uid',
+          'articleId',
+          'articleSlug',
+          'articleTitle',
+          'category',
+          'viewCount',
+          'lastViewedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == historyId && isValidId(data.id)
+        && isValidId(data.uid)
+        && isValidId(data.articleId)
+        && data.articleSlug is string && data.articleSlug.size() >= 1 && data.articleSlug.size() <= 180
+        && data.articleTitle is string && data.articleTitle.size() >= 1 && data.articleTitle.size() <= 240
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.viewCount is int && data.viewCount >= 1 && data.viewCount <= 10000
+        && data.lastViewedAt is string && data.lastViewedAt.size() >= 1 && data.lastViewedAt.size() <= 64
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidArticleComment(data, commentId) {
+      return data.keys().hasAll([
+          'id',
+          'articleId',
+          'authorUid',
+          'authorDisplayName',
+          'body',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'articleId',
+          'articleSlug',
+          'articleTitle',
+          'authorUid',
+          'authorDisplayName',
+          'body',
+          'parentCommentId',
+          'status',
+          'moderationNote',
+          'moderatedByUid',
+          'moderatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && !data.keys().hasAny(['email', 'authorEmail', 'ip', 'userAgent', 'phone'])
+        && data.id == commentId && isValidId(data.id)
+        && isValidId(data.articleId)
+        && (!('articleSlug' in data) || (data.articleSlug is string && data.articleSlug.size() <= 180))
+        && (!('articleTitle' in data) || (data.articleTitle is string && data.articleTitle.size() <= 240))
+        && isValidId(data.authorUid)
+        && data.authorDisplayName is string && data.authorDisplayName.size() >= 2 && data.authorDisplayName.size() <= 80
+        && data.body is string && data.body.size() >= 3 && data.body.size() <= 2000
+        && !(data.body.matches('.*<[^>]+>.*'))
+        && !(data.body.lower().matches('.*(javascript:|vbscript:|onerror=|onload=).*'))
+        && (!('parentCommentId' in data) || isValidId(data.parentCommentId))
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('moderationNote' in data) || (data.moderationNote is string && data.moderationNote.size() <= 300))
+        && (!('moderatedByUid' in data) || isValidId(data.moderatedByUid))
+        && (!('moderatedAt' in data) || (data.moderatedAt is string && data.moderatedAt.size() <= 64))
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidCommentReport(data, reportId) {
+      return data.keys().hasAll([
+          'id',
+          'commentId',
+          'articleId',
+          'reporterUid',
+          'reason',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'commentId',
+          'articleId',
+          'reporterUid',
+          'reason',
+          'details',
+          'status',
+          'resolvedByUid',
+          'resolvedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == reportId && isValidId(data.id)
+        && isValidId(data.commentId)
+        && isValidId(data.articleId)
+        && isValidId(data.reporterUid)
+        && data.reason in ['spam', 'harassment', 'misinformation', 'off-topic', 'other']
+        && (!('details' in data) || (data.details is string && data.details.size() <= 400))
+        && data.status in ['open', 'resolved', 'dismissed']
+        && (!('resolvedByUid' in data) || isValidId(data.resolvedByUid))
+        && (!('resolvedAt' in data) || (data.resolvedAt is string && data.resolvedAt.size() <= 64))
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidNewsletterSubscriber(data, subscriberId) {
+      return data.keys().hasAll([
+          'id',
+          'email',
+          'emailHash',
+          'status',
+          'verified',
+          'consentGranted',
+          'source',
+          'preferredTopics',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'email',
+          'emailHash',
+          'status',
+          'verified',
+          'consentGranted',
+          'consentStatement',
+          'source',
+          'preferredTopics',
+          'uid',
+          'verificationTokenHash',
+          'unsubscribeTokenHash',
+          'tokenProofHash',
+          'confirmedAt',
+          'unsubscribedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == subscriberId && isValidSha256Hex(data.id)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 254 && isValidAdminEmailId(data.email)
+        && isValidSha256Hex(data.emailHash) && data.emailHash == subscriberId
+        && data.status in ['pending', 'verified', 'unsubscribed']
+        && data.verified is bool
+        && (data.status != 'verified' || data.verified == true)
+        && (data.status != 'unsubscribed' || data.verified == false)
+        && data.consentGranted is bool
+        && (!('consentStatement' in data) || (data.consentStatement is string && data.consentStatement.size() <= 300))
+        && data.source in ['modal', 'footer', 'account', 'article']
+        && isValidStringList10(data.preferredTopics)
+        && (!('uid' in data) || isValidId(data.uid))
+        && (!('verificationTokenHash' in data) || isValidSha256Hex(data.verificationTokenHash))
+        && (!('unsubscribeTokenHash' in data) || isValidSha256Hex(data.unsubscribeTokenHash))
+        && (!('tokenProofHash' in data) || isValidSha256Hex(data.tokenProofHash))
+        && (!('confirmedAt' in data) || (data.confirmedAt is string && data.confirmedAt.size() <= 64))
+        && (!('unsubscribedAt' in data) || (data.unsubscribedAt is string && data.unsubscribedAt.size() <= 64))
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidCommunitySettings(data) {
+      return data.keys().hasAll([
+          'id',
+          'commentsEnabled',
+          'requireVerifiedEmailForComments',
+          'allowReplies',
+          'maxCommentLength',
+          'newsletterEnabled',
+          'smtpConfigured',
+          'consentStatement',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'commentsEnabled',
+          'requireVerifiedEmailForComments',
+          'allowReplies',
+          'maxCommentLength',
+          'newsletterEnabled',
+          'smtpConfigured',
+          'consentStatement',
+          'updatedAt'
+        ])
+        && data.id == 'global'
+        && data.commentsEnabled is bool
+        && data.requireVerifiedEmailForComments is bool
+        && data.allowReplies is bool
+        && data.maxCommentLength is int && data.maxCommentLength >= 100 && data.maxCommentLength <= 2000
+        && data.newsletterEnabled is bool
+        && data.smtpConfigured is bool
+        && data.consentStatement is string && data.consentStatement.size() >= 1 && data.consentStatement.size() <= 300
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
     function isAuthorizedReviewerForApproval(approval) {
       let emailLower = approval.reviewerEmail.lower();
       let uid = approval.reviewerUid;
@@ -2314,6 +2661,264 @@ service cloud.firestore {
       allow delete: if isSuperAdmin()
         && isValidAdminEmailId(adminEmail)
         && adminEmail != 'ashfaqtayyab318@gmail.com';
+    }
+
+    // Phase 5 — Reader Accounts, Engagement & Community
+    // Strictly separated from /admins and /adminEmails.
+    match /readerProfiles/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidId(uid)
+        && isValidReaderProfile(incoming(), uid)
+        && incoming().status == 'active'
+        && (!('deletionRequested' in incoming()) || incoming().deletionRequested == false)
+        && !('suspensionReason' in incoming())
+        && (!hasTokenEmail() || incoming().email == request.auth.token.email.lower())
+        && incoming().emailVerified == (request.auth.token.email_verified == true);
+      allow update: if isValidId(uid)
+        && isValidReaderProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            isSignedIn()
+            && request.auth.uid == uid
+            && incoming().email == existing().email
+            && incoming().status == existing().status
+            && (!('suspensionReason' in incoming()) || incoming().suspensionReason == existing().get('suspensionReason', ''))
+            && incoming().emailVerified == (request.auth.token.email_verified == true)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'bio',
+              'preferredCategories',
+              'emailVerified',
+              'deletionRequested',
+              'deletionRequestedAt',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /readerBookmarks/{bookmarkId} {
+      allow get: if isValidId(bookmarkId) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(bookmarkId)
+        && isValidReaderBookmark(incoming(), bookmarkId)
+        && incoming().uid == request.auth.uid
+        && exists(/databases/$(database)/documents/articles/$(incoming().articleId))
+        && get(/databases/$(database)/documents/articles/$(incoming().articleId)).data.status == 'published';
+      allow update: if false;
+      allow delete: if isValidId(bookmarkId) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+    }
+
+    match /readerLists/{listId} {
+      allow get: if isValidId(listId) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(listId)
+        && isValidReaderList(incoming(), listId)
+        && incoming().uid == request.auth.uid;
+      allow update: if isValidId(listId)
+        && isValidReaderList(incoming(), listId)
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            isSignedIn()
+            && existing().uid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'articleIds', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(listId) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+    }
+
+    match /readerReadingHistory/{historyId} {
+      allow get: if isValidId(historyId) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(historyId)
+        && isValidReaderHistory(incoming(), historyId)
+        && incoming().uid == request.auth.uid
+        && incoming().viewCount == 1
+        && exists(/databases/$(database)/documents/articles/$(incoming().articleId))
+        && get(/databases/$(database)/documents/articles/$(incoming().articleId)).data.status == 'published';
+      allow update: if isSignedIn()
+        && isValidId(historyId)
+        && isValidReaderHistory(incoming(), historyId)
+        && existing().uid == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().articleId == existing().articleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().viewCount == existing().viewCount + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'articleSlug',
+          'articleTitle',
+          'category',
+          'viewCount',
+          'lastViewedAt',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(historyId) && (isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid));
+    }
+
+    match /articleComments/{commentId} {
+      allow get: if isValidId(commentId) && (
+        resource.data.status == 'approved' ||
+        isAdmin() ||
+        (isSignedIn() && resource.data.authorUid == request.auth.uid)
+      );
+      allow list: if resource.data.status == 'approved' || isAdmin() || (isSignedIn() && resource.data.authorUid == request.auth.uid);
+      allow create: if isEmailVerified()
+        && isValidId(commentId)
+        && isValidArticleComment(incoming(), commentId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !('moderationNote' in incoming())
+        && !('moderatedByUid' in incoming())
+        && !('moderatedAt' in incoming())
+        && (!exists(/databases/$(database)/documents/readerProfiles/$(request.auth.uid))
+          || get(/databases/$(database)/documents/readerProfiles/$(request.auth.uid)).data.status != 'suspended')
+        && (!exists(/databases/$(database)/documents/communitySettings/global)
+          || get(/databases/$(database)/documents/communitySettings/global).data.commentsEnabled == true)
+        && exists(/databases/$(database)/documents/articles/$(incoming().articleId))
+        && get(/databases/$(database)/documents/articles/$(incoming().articleId)).data.status == 'published'
+        && (!('parentCommentId' in incoming()) || (
+          exists(/databases/$(database)/documents/articleComments/$(incoming().parentCommentId))
+          && get(/databases/$(database)/documents/articleComments/$(incoming().parentCommentId)).data.articleId == incoming().articleId
+          && get(/databases/$(database)/documents/articleComments/$(incoming().parentCommentId)).data.status == 'approved'
+          && !('parentCommentId' in get(/databases/$(database)/documents/articleComments/$(incoming().parentCommentId)).data)
+        ));
+      allow update: if isAdmin()
+        && isValidId(commentId)
+        && isValidArticleComment(incoming(), commentId)
+        && incoming().id == existing().id
+        && incoming().articleId == existing().articleId
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'moderationNote',
+          'moderatedByUid',
+          'moderatedAt',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(commentId) && (isAdmin() || (isSignedIn() && resource.data.authorUid == request.auth.uid));
+    }
+
+    match /commentReports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isSignedIn() && resource.data.reporterUid == request.auth.uid));
+      allow list: if isAdmin();
+      allow create: if isEmailVerified()
+        && isValidId(reportId)
+        && isValidCommentReport(incoming(), reportId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && !('resolvedByUid' in incoming())
+        && !('resolvedAt' in incoming())
+        && exists(/databases/$(database)/documents/articleComments/$(incoming().commentId));
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidCommentReport(incoming(), reportId)
+        && incoming().id == existing().id
+        && incoming().commentId == existing().commentId
+        && incoming().articleId == existing().articleId
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'resolvedByUid',
+          'resolvedAt',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    match /newsletterSubscribers/{subscriberId} {
+      allow get: if isValidSha256Hex(subscriberId) && (
+        isAdmin() ||
+        (isEmailVerified() && hasTokenEmail() && resource.data.email == request.auth.token.email.lower())
+      );
+      allow list: if isAdmin();
+      allow create: if isValidSha256Hex(subscriberId)
+        && isValidNewsletterSubscriber(incoming(), subscriberId)
+        && incoming().consentGranted == true
+        && incoming().status == 'pending'
+        && incoming().verified == false
+        && 'verificationTokenHash' in incoming()
+        && 'unsubscribeTokenHash' in incoming();
+      allow update: if isValidSha256Hex(subscriberId)
+        && isValidNewsletterSubscriber(incoming(), subscriberId)
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().emailHash == existing().emailHash
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            isEmailVerified()
+            && hasTokenEmail()
+            && existing().email == request.auth.token.email.lower()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'verified',
+              'preferredTopics',
+              'consentGranted',
+              'confirmedAt',
+              'unsubscribedAt',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            existing().status == 'pending'
+            && incoming().status == 'verified'
+            && incoming().verified == true
+            && 'tokenProofHash' in incoming()
+            && 'verificationTokenHash' in existing()
+            && incoming().tokenProofHash == existing().verificationTokenHash
+            && incoming().verificationTokenHash != existing().verificationTokenHash
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'verified',
+              'confirmedAt',
+              'updatedAt',
+              'tokenProofHash',
+              'verificationTokenHash'
+            ])
+          ) ||
+          (
+            incoming().status == 'unsubscribed'
+            && incoming().verified == false
+            && 'tokenProofHash' in incoming()
+            && 'unsubscribeTokenHash' in existing()
+            && incoming().tokenProofHash == existing().unsubscribeTokenHash
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'verified',
+              'unsubscribedAt',
+              'updatedAt',
+              'tokenProofHash'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidSha256Hex(subscriberId);
+    }
+
+    match /communitySettings/{settingId} {
+      allow get: if settingId == 'global' || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && settingId == 'global'
+        && isValidCommunitySettings(incoming());
+      allow delete: if false;
     }
 
   }

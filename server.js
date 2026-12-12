@@ -8,6 +8,12 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// src/data/products.ts
+var init_products = __esm({
+  "src/data/products.ts"() {
+  }
+});
+
 // src/data/affiliateDefaults.ts
 var VALID_AFFILIATE_TEMPLATES, DEFAULT_AFFILIATE_DISCLOSURE, DEFAULT_AFFILIATE_SETTINGS, DEFAULT_AFFILIATE_PLATFORMS;
 var init_affiliateDefaults = __esm({
@@ -1129,6 +1135,910 @@ var init_sponsorshipSecurity = __esm({
   }
 });
 
+// src/data/communityDefaults.ts
+var DEFAULT_NEWSLETTER_CONSENT_STATEMENT, DEFAULT_COMMUNITY_SETTINGS, READER_HISTORY_COOLDOWN_MS, MAX_READING_LIST_ARTICLES, MAX_PREFERRED_CATEGORIES;
+var init_communityDefaults = __esm({
+  "src/data/communityDefaults.ts"() {
+    DEFAULT_NEWSLETTER_CONSENT_STATEMENT = "I consent to receive EIRVAN editorial dispatch emails and understand I can unsubscribe or delete my preferences at any time.";
+    DEFAULT_COMMUNITY_SETTINGS = {
+      id: "global",
+      commentsEnabled: true,
+      requireVerifiedEmailForComments: true,
+      allowReplies: true,
+      maxCommentLength: 1500,
+      newsletterEnabled: true,
+      smtpConfigured: false,
+      consentStatement: DEFAULT_NEWSLETTER_CONSENT_STATEMENT,
+      updatedAt: "2026-12-12T00:00:00Z"
+    };
+    READER_HISTORY_COOLDOWN_MS = 5 * 60 * 1e3;
+    MAX_READING_LIST_ARTICLES = 25;
+    MAX_PREFERRED_CATEGORIES = 10;
+  }
+});
+
+// src/data/categories.ts
+function normalizeCategoryName(input) {
+  const fallback = CATEGORY_HUBS[0]?.name || "Technology";
+  if (!input) return fallback;
+  const key = input.trim().toLowerCase();
+  const direct = CATEGORY_HUBS.find(
+    (c) => c.name.toLowerCase() === key || c.slug.toLowerCase() === key || c.shortLabel.toLowerCase() === key
+  );
+  if (direct) return direct.name;
+  const alias = LEGACY_CATEGORY_ALIASES[key];
+  if (alias) {
+    const aliasHub = CATEGORY_HUBS.find((c) => c.name.toLowerCase() === alias.toLowerCase());
+    if (aliasHub) return aliasHub.name;
+  }
+  return fallback;
+}
+function getCategoryHubByName(name) {
+  const normalized = normalizeCategoryName(name);
+  return CATEGORY_HUBS.find((c) => c.name.toLowerCase() === normalized.toLowerCase()) || CATEGORY_HUBS[0];
+}
+var DEFAULT_CATEGORY_HUBS, CATEGORY_HUBS, LEGACY_CATEGORY_ALIASES;
+var init_categories = __esm({
+  "src/data/categories.ts"() {
+    DEFAULT_CATEGORY_HUBS = [
+      {
+        id: "cat-tech",
+        slug: "technology",
+        name: "Technology",
+        shortLabel: "Technology",
+        order: 0,
+        kicker: "Deep Computing \xB7 Silicon \xB7 Photonics",
+        headline: "Hardware Physics & Frontier Computing",
+        description: "Investigative technical briefings examining neuromorphic architectures, co-packaged optical interconnects, wafer lithography, and sub-milliwatt edge intelligence.",
+        metaTitle: "Technology Research & Hardware Architecture Analysis",
+        metaDescription: "In-depth analysis of neuromorphic silicon, co-packaged photonics, datacenter power architectures, and reproducible hardware benchmarks.",
+        pillarTopic: "Post-von Neumann Hardware & Optical Computing",
+        clusters: ["Neuromorphic Silicon", "Silicon Photonics", "Edge Inference"],
+        faqs: [
+          {
+            question: "What defines EIRVAN Technology coverage?",
+            answer: "We focus on foundry-level physics, architecture trade-offs, energy per operation, and production validation timelines rather than consumer launch press releases."
+          },
+          {
+            question: "How are semiconductor performance claims verified?",
+            answer: "Every dispatch cross-references primary peer-reviewed conference papers (ISSCC, IEDM), IEEE proceedings, and published thermal or interconnect benchmarks."
+          }
+        ]
+      },
+      {
+        id: "cat-business",
+        slug: "business",
+        name: "Business",
+        shortLabel: "Business",
+        order: 1,
+        kicker: "Quantitative Markets \xB7 Capital \xB7 Microstructure",
+        headline: "Capital Allocation & Market Infrastructure",
+        description: "Analytical coverage of algorithmic execution, off-exchange crossing networks, FPGA order matching, institutional liquidity, and sovereign capital allocation.",
+        metaTitle: "Business Strategy, Quantitative Markets & Liquidity Analysis",
+        metaDescription: "Research on algorithmic market microstructure, institutional dark pools, cross-venue liquidity execution, and sovereign balance-sheet strategy.",
+        pillarTopic: "Market Microstructure & Institutional Capital",
+        clusters: ["Algorithmic Execution", "Dark Pool Liquidity", "Sovereign Allocation"],
+        faqs: [
+          {
+            question: "Does EIRVAN Business publish investment recommendations?",
+            answer: "No. All quantitative markets and institutional capital analyses are published strictly for educational and structural understanding, never as individualized financial advice."
+          },
+          {
+            question: "What primary sources underpin EIRVAN financial reporting?",
+            answer: "Analyses draw upon exchange microstructure disclosures, FINRA ATS transparency reports, SEC filings, and peer-reviewed econometrics literature."
+          }
+        ]
+      },
+      {
+        id: "cat-lifestyle",
+        slug: "lifestyle",
+        name: "Lifestyle",
+        shortLabel: "Lifestyle",
+        order: 2,
+        kicker: "Longevity Science \xB7 Preventive Medicine \xB7 Biology",
+        headline: "Preventive Health & Biological Longevity",
+        description: "Evidence-led reporting on human clinical trials, mitochondrial coenzymes, epigenetic methylation, and sleep-circadian alignment grounded in registered trials.",
+        metaTitle: "Lifestyle, Preventive Biology & Longevity Clinical Trials",
+        metaDescription: "Evidence-based analyses of NAD+ human clinical trials, epigenetic methylation research, vascular health markers, and preventive longevity protocols.",
+        pillarTopic: "Translational Longevity & Preventive Physiology",
+        clusters: ["Clinical Trial Syntheses", "Epigenetic Reprogramming", "Vascular Health"],
+        faqs: [
+          {
+            question: "How does EIRVAN evaluate longevity and health studies?",
+            answer: "We explicitly separate early rodent or in-vitro hypotheses from randomized, double-blind, placebo-controlled human trials and registered clinical endpoints."
+          },
+          {
+            question: "Are articles in Lifestyle intended as medical guidance?",
+            answer: "No. Every health and biotechnology synthesis includes explicit non-medical-advice disclosures encouraging consultation with qualified physicians."
+          }
+        ]
+      },
+      {
+        id: "cat-education",
+        slug: "education",
+        name: "Education",
+        shortLabel: "Education",
+        order: 3,
+        kicker: "Cognitive Science \xB7 Deep Work \xB7 Learning Systems",
+        headline: "Cognitive Ergonomics & Deliberate Mastery",
+        description: "Research-backed methodologies on attention conservation, ultradian sprint architecture, mesolimbic motivation calibration, and technical skill acquisition.",
+        metaTitle: "Education, Cognitive Neuroscience & Deep Work Playbooks",
+        metaDescription: "Practical guides grounded in cognitive neuroscience covering 90-minute ultradian cycles, attention residue elimination, and deep work ergonomics.",
+        pillarTopic: "Applied Cognitive Neuroscience & Learning Architecture",
+        clusters: ["Ultradian Cycles", "Attention Residue", "Motivation Calibration"],
+        faqs: [
+          {
+            question: "What topics belong in EIRVAN Education?",
+            answer: "Deep work protocols, cognitive psychology research, deliberate skill acquisition frameworks, and environmental ergonomics for technical learners."
+          },
+          {
+            question: "How long are EIRVAN methodology guides?",
+            answer: "Each guide is structured with clear step-by-step protocols, scientific study citations, and actionable rest-recovery ratios rather than productivity platitudes."
+          }
+        ]
+      },
+      {
+        id: "cat-news",
+        slug: "news",
+        name: "News",
+        shortLabel: "News",
+        order: 4,
+        kicker: "Briefings \xB7 Standards \xB7 Regulatory Dispatches",
+        headline: "Policy, Foundry & Infrastructure Dispatches",
+        description: "Timely news reporting on global semiconductor capacity expansions, market settlement reforms, AI safety governance, and scientific institutional milestones.",
+        metaTitle: "News Dispatches: Semiconductors, Policy & Market Infrastructure",
+        metaDescription: "Verified reporting on semiconductor manufacturing expansions, global market T+1 settlement architecture, and regulatory milestones.",
+        pillarTopic: "Global Infrastructure, Standards & Regulatory Shifts",
+        clusters: ["Foundry Policy", "Settlement Reform", "Standards Updates"],
+        faqs: [
+          {
+            question: "How is News distinguished from long-form analysis on EIRVAN?",
+            answer: "News dispatches report time-sensitive policy, industry capacity, and regulatory shifts with NewsArticle structured data and primary agency or corporate filings."
+          },
+          {
+            question: "How does EIRVAN handle updates or corrections to breaking news?",
+            answer: "Every factual update is stamped with an updated publication date and logged transparently under our Corrections Policy."
+          }
+        ]
+      }
+    ];
+    CATEGORY_HUBS = DEFAULT_CATEGORY_HUBS.map((hub) => ({
+      ...hub,
+      clusters: [...hub.clusters],
+      faqs: hub.faqs.map((f) => ({ ...f }))
+    }));
+    LEGACY_CATEGORY_ALIASES = {
+      "technology & ai": "Technology",
+      "technology-ai": "Technology",
+      "technology": "Technology",
+      "tech": "Technology",
+      "global markets & finance": "Business",
+      "global-markets-finance": "Business",
+      "business": "Business",
+      "finance": "Business",
+      "markets": "Business",
+      "biotech & longevity": "Lifestyle",
+      "biotech-longevity": "Lifestyle",
+      "lifestyle": "Lifestyle",
+      "health": "Lifestyle",
+      "productivity & mindset": "Education",
+      "productivity-mindset": "Education",
+      "future of work": "Education",
+      "future-of-work": "Education",
+      "education": "Education",
+      "news": "News"
+    };
+  }
+});
+
+// src/utils/editorialApproval.ts
+function sha256Hex(input) {
+  const bytes = new TextEncoder().encode(input);
+  const K = new Uint32Array([
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298
+  ]);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 128;
+  const view = new DataView(padded.buffer);
+  const highBits = Math.floor(bitLen / 4294967296);
+  const lowBits = bitLen >>> 0;
+  view.setUint32(paddedLen - 8, highBits, false);
+  view.setUint32(paddedLen - 4, lowBits, false);
+  let h0 = 1779033703;
+  let h1 = 3144134277;
+  let h2 = 1013904242;
+  let h3 = 2773480762;
+  let h4 = 1359893119;
+  let h5 = 2600822924;
+  let h6 = 528734635;
+  let h7 = 1541459225;
+  const w = new Uint32Array(64);
+  const rotr = (x, n) => x >>> n | x << 32 - n;
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ w[i - 15] >>> 3;
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ w[i - 2] >>> 10;
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1 >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = e & f ^ ~e & g;
+      const temp1 = h + S1 + ch + K[i] + w[i] >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = a & b ^ a & c ^ b & c;
+      const temp2 = S0 + maj >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = d + temp1 >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = temp1 + temp2 >>> 0;
+    }
+    h0 = h0 + a >>> 0;
+    h1 = h1 + b >>> 0;
+    h2 = h2 + c >>> 0;
+    h3 = h3 + d >>> 0;
+    h4 = h4 + e >>> 0;
+    h5 = h5 + f >>> 0;
+    h6 = h6 + g >>> 0;
+    h7 = h7 + h >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((n) => n.toString(16).padStart(8, "0")).join("");
+}
+var init_editorialApproval = __esm({
+  "src/utils/editorialApproval.ts"() {
+    init_interactiveTools();
+  }
+});
+
+// src/data/authors.ts
+var DEFAULT_AUTHORS, AUTHORS, EDITORIAL_DESK_PROFILE;
+var init_authors = __esm({
+  "src/data/authors.ts"() {
+    DEFAULT_AUTHORS = [
+      {
+        id: "auth-001",
+        slug: "evelyn-vance",
+        name: "Dr. Evelyn Vance",
+        role: "Principal Hardware Architect & Research Fellow",
+        department: "Technology Desk",
+        institution: "EIRVAN Computing & Silicon Desk",
+        avatar: "/images/authors/evelyn-vance-400.webp",
+        bio: "Dr. Evelyn Vance leads hardware and semiconductor architecture investigations at EIRVAN. With over 15 years in silicon topology design, mixed-signal ASIC fabrication, and photonic interconnect engineering, she focuses on physical compute efficiency and edge inference architectures.",
+        shortBio: "Covers neuromorphic silicon, optical interconnects, and sub-milliwatt edge compute hardware.",
+        location: "Zurich \xB7 Cambridge",
+        expertise: ["Neuromorphic Silicon", "Co-Packaged Optics", "Wafer Lithography", "Edge Computing"],
+        education: "Ph.D. in Applied Physics & VLSI Systems, ETH Zurich",
+        socialLinks: {
+          twitter: "https://x.com/eirvan",
+          linkedin: "https://linkedin.com/company/eirvan",
+          website: "https://eirvan.com/author/evelyn-vance"
+        },
+        verified: true,
+        order: 0
+      },
+      {
+        id: "auth-002",
+        slug: "marcus-sterling",
+        name: "Marcus Sterling",
+        role: "Senior Markets & Microstructure Analyst",
+        department: "Business & Markets Desk",
+        institution: "EIRVAN Quantitative Research Desk",
+        avatar: "/images/authors/marcus-sterling-400.webp",
+        bio: "Marcus Sterling analyzes electronic exchange microstructure, deterministic order matching, and institutional liquidity routing. Previously an execution systems analyst covering equity and fixed-income crossing venues, he focuses on transparency and systemic resilience.",
+        shortBio: "Covers market microstructure, FPGA matching engines, and institutional liquidity flows.",
+        location: "London \xB7 New York",
+        expertise: ["Order Book Microstructure", "Crossing Networks", "Settlement Reform", "Liquidity Analysis"],
+        education: "M.Sc. in Mathematical Finance & Econometrics, University of Oxford",
+        socialLinks: {
+          twitter: "https://x.com/eirvan",
+          linkedin: "https://linkedin.com/company/eirvan",
+          website: "https://eirvan.com/author/marcus-sterling"
+        },
+        verified: true,
+        order: 1
+      },
+      {
+        id: "auth-003",
+        slug: "clara-thorne",
+        name: "Dr. Clara Thorne",
+        role: "Cognitive Neuroscientist & Learning Systems Editor",
+        department: "Education Desk",
+        institution: "EIRVAN Learning & Cognition Desk",
+        avatar: "/images/authors/clara-thorne-400.webp",
+        bio: "Dr. Clara Thorne researches applied cognitive neuroscience, ultradian rest-activity cycles, and deliberate skill acquisition environments. Her work examines how knowledge workers and technical teams can reduce context-switching residue.",
+        shortBio: "Covers cognitive ergonomics, ultradian focus cycles, and research-backed learning protocols.",
+        location: "San Francisco \xB7 Boston",
+        expertise: ["Cognitive Endurance", "Ultradian Rhythms", "Attention Architecture", "Deep Work Systems"],
+        education: "Ph.D. in Cognitive Neuroscience, Stanford University",
+        socialLinks: {
+          twitter: "https://x.com/eirvan",
+          linkedin: "https://linkedin.com/company/eirvan",
+          website: "https://eirvan.com/author/clara-thorne"
+        },
+        verified: true,
+        order: 2
+      },
+      {
+        id: "auth-004",
+        slug: "aris-thorne",
+        name: "Dr. Aris Thorne",
+        role: "Molecular Biologist & Translational Medicine Editor",
+        department: "Lifestyle & Longevity Desk",
+        institution: "EIRVAN Life Sciences Desk",
+        avatar: "/images/authors/aris-thorne-400.webp",
+        bio: "Dr. Aris Thorne evaluates human clinical trials on cellular metabolism, NAD+ biosynthesis, and targeted epigenetic interventions. His reporting distinguishes early laboratory findings from validated human clinical endpoints.",
+        shortBio: "Covers human longevity trials, mitochondrial biology, and epigenetic clock research.",
+        location: "Boston \xB7 Stockholm",
+        expertise: ["Cellular Senescence", "Epigenetic Methylation", "Clinical Trial Design", "Mitochondrial Biology"],
+        education: "Ph.D. in Molecular & Cellular Biology, Harvard University",
+        socialLinks: {
+          twitter: "https://x.com/eirvan",
+          linkedin: "https://linkedin.com/company/eirvan",
+          website: "https://eirvan.com/author/aris-thorne"
+        },
+        verified: true,
+        order: 3
+      },
+      {
+        id: "auth-005",
+        slug: "elena-rostova",
+        name: "Elena Rostova",
+        role: "Senior Systems & Ergonomics Correspondent",
+        department: "Education & News Desk",
+        institution: "EIRVAN Systems & Policy Desk",
+        avatar: "/images/authors/elena-rostova-400.webp",
+        bio: "Elena Rostova reports on workplace ergonomics, technical learning architectures, and semiconductor industrial policy. She specializes in translating primary regulatory filings and neuroscience studies into structured field guides.",
+        shortBio: "Covers workplace ergonomics, industrial policy, and sustained technical focus.",
+        location: "Geneva \xB7 New York",
+        expertise: ["Cognitive Ergonomics", "Industrial Policy", "Technical Learning", "Focus Protocols"],
+        education: "M.Sc. in Human-Computer Interaction, EPFL Lausanne",
+        socialLinks: {
+          twitter: "https://x.com/eirvan",
+          linkedin: "https://linkedin.com/company/eirvan",
+          website: "https://eirvan.com/author/elena-rostova"
+        },
+        verified: true,
+        order: 4
+      },
+      {
+        id: "auth-006",
+        slug: "editorial-desk",
+        name: "EIRVAN Editorial Desk",
+        role: "Staff Reporting & Standards Collective",
+        department: "News & Standards Desk",
+        institution: "EIRVAN Publication",
+        avatar: "/images/brand/eirvan-icon-192.webp",
+        bio: "The EIRVAN Editorial Desk produces verified multi-author news dispatches, standards briefs, and institutional updates reviewed under our published editorial and corrections policies.",
+        shortBio: "Collaborative staff reporting reviewed under EIRVAN editorial verification standards.",
+        location: "New York \xB7 London",
+        expertise: ["Infrastructure Policy", "Market Standards", "Fact Verification", "Technical Briefings"],
+        education: "EIRVAN Editorial Charter & Review Board",
+        socialLinks: {
+          twitter: "https://x.com/eirvan",
+          linkedin: "https://linkedin.com/company/eirvan",
+          website: "https://eirvan.com/about"
+        },
+        verified: true,
+        order: 5
+      }
+    ];
+    AUTHORS = DEFAULT_AUTHORS.map((author) => ({
+      ...author,
+      expertise: [...author.expertise],
+      socialLinks: { ...author.socialLinks }
+    }));
+    EDITORIAL_DESK_PROFILE = DEFAULT_AUTHORS[DEFAULT_AUTHORS.length - 1];
+  }
+});
+
+// src/utils/seo.ts
+function isPublicPublishedArticle(article, nowMs = Date.now()) {
+  if (!article || article.status !== "published") return false;
+  if (article.scheduledAt) {
+    const schedMs = Date.parse(article.scheduledAt);
+    if (!Number.isNaN(schedMs) && schedMs > nowMs) return false;
+  }
+  return true;
+}
+var SITE_URL, DEFAULT_BRAND_IMAGE, DEFAULT_SOCIAL_IMAGE;
+var init_seo = __esm({
+  "src/utils/seo.ts"() {
+    init_authors();
+    init_categories();
+    init_products();
+    SITE_URL = "https://eirvan.com";
+    DEFAULT_BRAND_IMAGE = `${SITE_URL}/images/brand/eirvan-logo-360.png`;
+    DEFAULT_SOCIAL_IMAGE = `${SITE_URL}/images/editorial/about-library-1200.jpg`;
+  }
+});
+
+// src/utils/communitySecurity.ts
+var communitySecurity_exports = {};
+__export(communitySecurity_exports, {
+  READER_SESSION_HINT_KEY: () => READER_SESSION_HINT_KEY,
+  VALID_NEWSLETTER_SOURCES: () => VALID_NEWSLETTER_SOURCES,
+  buildSubscribersCsv: () => buildSubscribersCsv,
+  canSubmitReplyToComment: () => canSubmitReplyToComment,
+  computeNewsletterSubscriberId: () => computeNewsletterSubscriberId,
+  computePersonalizedRecommendations: () => computePersonalizedRecommendations,
+  containsDangerousHtmlOrScript: () => containsDangerousHtmlOrScript,
+  escapeCsvCell: () => escapeCsvCell,
+  hasReaderSessionHint: () => hasReaderSessionHint,
+  isValidSha256Hex: () => isValidSha256Hex,
+  normalizeCommunitySettings: () => normalizeCommunitySettings,
+  normalizePreferredCategories: () => normalizePreferredCategories,
+  normalizeReaderDisplayName: () => normalizeReaderDisplayName,
+  normalizeReadingListArticleIds: () => normalizeReadingListArticleIds,
+  resolveArticleIdsAgainstLiveCatalog: () => resolveArticleIdsAgainstLiveCatalog,
+  resolveSavedArticlesWithLiveCatalog: () => resolveSavedArticlesWithLiveCatalog,
+  sanitizeCommunityId: () => sanitizeCommunityId,
+  sanitizePlainText: () => sanitizePlainText,
+  setReaderSessionHint: () => setReaderSessionHint,
+  shouldRecordReaderHistoryVisit: () => shouldRecordReaderHistoryVisit,
+  validateCommentSubmission: () => validateCommentSubmission,
+  validateNewsletterEmail: () => validateNewsletterEmail
+});
+function sanitizeCommunityId(raw) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  return SAFE_ID_RX2.test(s) ? s : "";
+}
+function isValidSha256Hex(raw) {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return SHA256_HEX_RX.test(s);
+}
+function sanitizePlainText(raw, maxLen) {
+  if (typeof raw !== "string") return "";
+  let clean = raw.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]*>/g, "").replace(/(?:javascript|vbscript|data):/gi, "").replace(/[\0\x01-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  if (clean.length > maxLen) {
+    clean = clean.slice(0, maxLen).trim();
+  }
+  return clean;
+}
+function containsDangerousHtmlOrScript(raw) {
+  if (typeof raw !== "string") return false;
+  return /<\s*\/?\s*[a-z!][^>]*>|(?:javascript|vbscript|data):|on(?:error|load|click|mouseover|focus)\s*=/i.test(
+    raw
+  );
+}
+function normalizeReaderDisplayName(raw, fallbackEmail) {
+  const cleaned = sanitizePlainText(raw, 80).replace(/\s+/g, " ");
+  if (cleaned.length >= 2) return cleaned;
+  const emailLocal = typeof fallbackEmail === "string" && fallbackEmail.includes("@") ? sanitizePlainText(fallbackEmail.split("@")[0], 40) : "";
+  if (emailLocal.length >= 2) return emailLocal;
+  return "EIRVAN Reader";
+}
+function normalizePreferredCategories(raw) {
+  if (!Array.isArray(raw)) return [];
+  const validSet = new Set(CATEGORY_HUBS.map((h) => h.name));
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const hub = getCategoryHubByName(item);
+    const name = validSet.has(hub.name) ? hub.name : sanitizePlainText(item, 48);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+    if (out.length >= MAX_PREFERRED_CATEGORIES) break;
+  }
+  return out;
+}
+function normalizeReadingListArticleIds(raw, maxItems = MAX_READING_LIST_ARTICLES) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of raw) {
+    const clean = sanitizeCommunityId(item);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+function canSubmitReplyToComment(parentComment, allowReplies = true) {
+  if (!allowReplies) {
+    return { allowed: false, reason: "Nested replies are currently disabled." };
+  }
+  if (!parentComment) {
+    return { allowed: false, reason: "Parent comment was not found." };
+  }
+  if (parentComment.status !== "approved") {
+    return { allowed: false, reason: "Replies are only permitted on approved comments." };
+  }
+  if (parentComment.parentCommentId) {
+    return {
+      allowed: false,
+      reason: "Only 1-level replies are supported; reply directly to the parent comment."
+    };
+  }
+  return { allowed: true };
+}
+function shouldRecordReaderHistoryVisit(lastViewedAtIso, nowMs = Date.now(), cooldownMs = READER_HISTORY_COOLDOWN_MS) {
+  if (!lastViewedAtIso || typeof lastViewedAtIso !== "string") return true;
+  const parsed = Date.parse(lastViewedAtIso);
+  if (Number.isNaN(parsed)) return true;
+  return nowMs - parsed >= cooldownMs;
+}
+function resolveSavedArticlesWithLiveCatalog(entries, allArticles, nowMs = Date.now()) {
+  const publishedMap = /* @__PURE__ */ new Map();
+  for (const art of allArticles) {
+    if (isPublicPublishedArticle(art, nowMs)) {
+      publishedMap.set(art.id, art);
+    }
+  }
+  const validEntries = [];
+  const liveArticles = [];
+  const staleArticleIds = [];
+  for (const entry of entries) {
+    const match = publishedMap.get(entry.articleId);
+    if (match) {
+      validEntries.push(entry);
+      liveArticles.push(match);
+    } else {
+      staleArticleIds.push(entry.articleId);
+    }
+  }
+  return { validEntries, liveArticles, staleArticleIds };
+}
+function resolveArticleIdsAgainstLiveCatalog(articleIds, allArticles, nowMs = Date.now()) {
+  const publishedMap = /* @__PURE__ */ new Map();
+  for (const art of allArticles) {
+    if (isPublicPublishedArticle(art, nowMs)) {
+      publishedMap.set(art.id, art);
+    }
+  }
+  const validIds = [];
+  const articles = [];
+  const staleIds = [];
+  for (const id of articleIds) {
+    const art = publishedMap.get(id);
+    if (art) {
+      validIds.push(id);
+      articles.push(art);
+    } else {
+      staleIds.push(id);
+    }
+  }
+  return { validIds, articles, staleIds };
+}
+function validateNewsletterEmail(rawEmail) {
+  const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+  if (email.length < 5 || email.length > 254 || email.includes("..") || /[\r\n\0]/.test(email) || !EMAIL_RX.test(email)) {
+    return {
+      valid: false,
+      email: "",
+      emailHash: "",
+      reason: "Please enter a valid email address (e.g. reader@domain.com)."
+    };
+  }
+  return {
+    valid: true,
+    email,
+    emailHash: sha256Hex(email)
+  };
+}
+function computeNewsletterSubscriberId(email) {
+  return sha256Hex(email.trim().toLowerCase());
+}
+function validateCommentSubmission(input) {
+  const settings = input.settings || DEFAULT_COMMUNITY_SETTINGS;
+  if (!settings.commentsEnabled) {
+    return {
+      valid: false,
+      cleanBody: "",
+      cleanDisplayName: "",
+      reason: "Article comments are currently paused by editorial settings."
+    };
+  }
+  const articleId = sanitizeCommunityId(input.articleId);
+  const authorUid = sanitizeCommunityId(input.authorUid);
+  if (!articleId || !authorUid) {
+    return {
+      valid: false,
+      cleanBody: "",
+      cleanDisplayName: "",
+      reason: "Valid article and signed-in reader identity are required."
+    };
+  }
+  const rawBody = typeof input.body === "string" ? input.body : "";
+  if (containsDangerousHtmlOrScript(rawBody)) {
+    return {
+      valid: false,
+      cleanBody: "",
+      cleanDisplayName: "",
+      reason: "HTML markup, scripts, and active links are not permitted inside comments."
+    };
+  }
+  const maxLen = Math.min(2e3, Math.max(100, settings.maxCommentLength || 1500));
+  const cleanBody = sanitizePlainText(rawBody, maxLen);
+  if (cleanBody.length < 3) {
+    return {
+      valid: false,
+      cleanBody: "",
+      cleanDisplayName: "",
+      reason: "Comment must contain at least 3 characters of plain text."
+    };
+  }
+  if (rawBody.trim().length > maxLen) {
+    return {
+      valid: false,
+      cleanBody: "",
+      cleanDisplayName: "",
+      reason: `Comment exceeds the maximum length of ${maxLen} characters.`
+    };
+  }
+  let cleanParentId;
+  if (input.parentCommentId) {
+    const pid = sanitizeCommunityId(input.parentCommentId);
+    if (!pid) {
+      return {
+        valid: false,
+        cleanBody: "",
+        cleanDisplayName: "",
+        reason: "Invalid parent comment identifier."
+      };
+    }
+    const replyCheck = canSubmitReplyToComment(input.parentComment, settings.allowReplies);
+    if (!replyCheck.allowed) {
+      return {
+        valid: false,
+        cleanBody: "",
+        cleanDisplayName: "",
+        reason: replyCheck.reason
+      };
+    }
+    cleanParentId = pid;
+  }
+  return {
+    valid: true,
+    cleanBody,
+    cleanDisplayName: normalizeReaderDisplayName(input.authorDisplayName),
+    ...cleanParentId ? { cleanParentId } : {}
+  };
+}
+function normalizeCommunitySettings(raw) {
+  const obj = raw && typeof raw === "object" ? raw : {};
+  const maxLenRaw = Number(obj.maxCommentLength);
+  return {
+    id: "global",
+    commentsEnabled: typeof obj.commentsEnabled === "boolean" ? obj.commentsEnabled : DEFAULT_COMMUNITY_SETTINGS.commentsEnabled,
+    requireVerifiedEmailForComments: typeof obj.requireVerifiedEmailForComments === "boolean" ? obj.requireVerifiedEmailForComments : DEFAULT_COMMUNITY_SETTINGS.requireVerifiedEmailForComments,
+    allowReplies: typeof obj.allowReplies === "boolean" ? obj.allowReplies : DEFAULT_COMMUNITY_SETTINGS.allowReplies,
+    maxCommentLength: Number.isFinite(maxLenRaw) && maxLenRaw >= 100 && maxLenRaw <= 2e3 ? Math.round(maxLenRaw) : DEFAULT_COMMUNITY_SETTINGS.maxCommentLength,
+    newsletterEnabled: typeof obj.newsletterEnabled === "boolean" ? obj.newsletterEnabled : DEFAULT_COMMUNITY_SETTINGS.newsletterEnabled,
+    smtpConfigured: typeof obj.smtpConfigured === "boolean" ? obj.smtpConfigured : DEFAULT_COMMUNITY_SETTINGS.smtpConfigured,
+    consentStatement: sanitizePlainText(obj.consentStatement, 300) || DEFAULT_NEWSLETTER_CONSENT_STATEMENT,
+    updatedAt: sanitizePlainText(obj.updatedAt, 64) || DEFAULT_COMMUNITY_SETTINGS.updatedAt
+  };
+}
+function escapeCsvCell(raw) {
+  const str = raw == null ? "" : String(raw).replace(/[\0\x0B\x0C]/g, "");
+  const trimmedStart = str.replace(/^[\x00-\x20]+/, "");
+  const safe = /^[=+\-@\t\r]/.test(str) || /^[=+\-@]/.test(trimmedStart) ? `'${str}` : str;
+  const escaped = safe.replace(/"/g, '""');
+  return `"${escaped}"`;
+}
+function buildSubscribersCsv(subscribers) {
+  const headers = [
+    "id",
+    "email",
+    "status",
+    "verified",
+    "consentGranted",
+    "source",
+    "preferredTopics",
+    "confirmedAt",
+    "unsubscribedAt",
+    "createdAt"
+  ];
+  const lines = [headers.map(escapeCsvCell).join(",")];
+  for (const sub of subscribers) {
+    lines.push(
+      [
+        sub.id,
+        sub.email,
+        sub.status,
+        String(Boolean(sub.verified)),
+        String(Boolean(sub.consentGranted)),
+        sub.source,
+        (sub.preferredTopics || []).join(" | "),
+        sub.confirmedAt || "",
+        sub.unsubscribedAt || "",
+        sub.createdAt
+      ].map(escapeCsvCell).join(",")
+    );
+  }
+  return `${lines.join("\n")}
+`;
+}
+function computePersonalizedRecommendations(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const preferredSet = new Set(params.preferredCategories.map((c) => getCategoryHubByName(c).name));
+  const historyCategoryWeights = /* @__PURE__ */ new Map();
+  for (const h of params.history) {
+    const cat = getCategoryHubByName(h.category).name;
+    historyCategoryWeights.set(cat, (historyCategoryWeights.get(cat) || 0) + Math.max(1, h.viewCount));
+  }
+  const readIds = new Set(params.history.map((h) => h.articleId));
+  const bookmarkedSet = new Set(params.bookmarkedArticleIds);
+  const published = params.articles.filter((a) => isPublicPublishedArticle(a, nowMs));
+  const scoredArticles = published.filter((a) => !bookmarkedSet.has(a.id)).map((art) => {
+    const cat = getCategoryHubByName(art.category).name;
+    let score = 0;
+    if (preferredSet.has(cat)) score += 30;
+    score += Math.min(20, (historyCategoryWeights.get(cat) || 0) * 4);
+    if (!readIds.has(art.id)) score += 10;
+    if (art.isFeatured) score += 4;
+    if (art.isTrending) score += 3;
+    return { article: art, score };
+  }).sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return Date.parse(b.article.publishedAt || b.article.updatedAt) - Date.parse(a.article.publishedAt || a.article.updatedAt);
+  }).slice(0, 4).map((x) => x.article);
+  const activeCategoryScope = /* @__PURE__ */ new Set([
+    ...preferredSet,
+    ...Array.from(historyCategoryWeights.keys())
+  ]);
+  const affSettings = params.affiliateData?.settings || DEFAULT_AFFILIATE_SETTINGS;
+  const affiliateRecommendations = (params.affiliateData?.products || []).filter((p) => p.status === "published").map((product) => {
+    const offers = resolveAffiliateOffersForProduct({
+      productId: product.id,
+      offers: params.affiliateData.offers,
+      platforms: params.affiliateData.platforms,
+      settings: affSettings
+    });
+    if (offers.length === 0) return null;
+    const matchesTopic = product.categories.some(
+      (c) => activeCategoryScope.has(getCategoryHubByName(c).name)
+    );
+    const score = (matchesTopic ? 20 : 0) + (product.featured ? 10 : 0);
+    return { product, offers, score };
+  }).filter((entry) => Boolean(entry)).sort((a, b) => b.score - a.score).slice(0, 3);
+  const campMap = new Map(
+    (params.sponsorshipData?.campaigns || []).map((c) => [c.id, c])
+  );
+  const eligiblePlacements = (params.sponsorshipData?.placements || []).filter(
+    (plc) => isPlacementCurrentlyEligible(plc, campMap, nowMs, params.sponsorshipData?.settings)
+  );
+  const eligibleSponsoredProducts = (params.sponsorshipData?.sponsoredProducts || []).filter(
+    (sp) => isSponsoredProductCurrentlyEligible(sp, campMap, nowMs, params.sponsorshipData?.settings)
+  );
+  const prioritizedPlacements = [...eligiblePlacements].sort((a, b) => {
+    const aMatch = a.targetCategory && activeCategoryScope.has(getCategoryHubByName(a.targetCategory).name) ? 1 : 0;
+    const bMatch = b.targetCategory && activeCategoryScope.has(getCategoryHubByName(b.targetCategory).name) ? 1 : 0;
+    if (bMatch !== aMatch) return bMatch - aMatch;
+    return b.priority - a.priority || a.displayOrder - b.displayOrder;
+  }).slice(0, 2);
+  return {
+    recommendedArticles: scoredArticles,
+    affiliateRecommendations,
+    sponsoredPlacements: prioritizedPlacements,
+    sponsoredProducts: eligibleSponsoredProducts.slice(0, 2)
+  };
+}
+function setReaderSessionHint(active) {
+  if (typeof window === "undefined") return;
+  try {
+    if (active) {
+      localStorage.setItem(READER_SESSION_HINT_KEY, "1");
+    } else {
+      localStorage.removeItem(READER_SESSION_HINT_KEY);
+    }
+  } catch {
+  }
+}
+function hasReaderSessionHint() {
+  if (typeof window === "undefined") return false;
+  try {
+    return Boolean(localStorage.getItem(READER_SESSION_HINT_KEY));
+  } catch {
+    return false;
+  }
+}
+var SAFE_ID_RX2, EMAIL_RX, SHA256_HEX_RX, VALID_NEWSLETTER_SOURCES, READER_SESSION_HINT_KEY;
+var init_communitySecurity = __esm({
+  "src/utils/communitySecurity.ts"() {
+    init_communityDefaults();
+    init_categories();
+    init_editorialApproval();
+    init_seo();
+    init_affiliateDefaults();
+    init_affiliateSecurity();
+    init_sponsorshipSecurity();
+    SAFE_ID_RX2 = /^[a-zA-Z0-9_-]{1,128}$/;
+    EMAIL_RX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+    SHA256_HEX_RX = /^[a-f0-9]{64}$/;
+    VALID_NEWSLETTER_SOURCES = /* @__PURE__ */ new Set([
+      "modal",
+      "footer",
+      "account",
+      "article"
+    ]);
+    READER_SESSION_HINT_KEY = "eirvan_reader_hint_v1";
+  }
+});
+
 // server.ts
 import express from "express";
 import path2 from "path";
@@ -1141,6 +2051,7 @@ import { initializeApp as initializeAdminApp, getApps as getAdminApps, getApp as
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 
 // src/utils/digitalProductSecurity.ts
+init_products();
 var MAX_DIGITAL_PRODUCT_FILE_BYTES = 50 * 1024 * 1024;
 var SUPPORTED_DIGITAL_PRODUCT_FORMATS = [
   {
@@ -2337,6 +3248,282 @@ async function createServer() {
       return res.status(201).json({ ok: true, inquiryId, createdAt: nowIso });
     } catch {
       return res.status(500).json({ error: "Failed to submit inquiry." });
+    }
+  });
+  const newsletterRateWindow = /* @__PURE__ */ new Map();
+  app.get(["/api/newsletter", "/api/newsletter.php"], async (req, res) => {
+    try {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      if (String(req.query?.action || "") !== "export") {
+        return res.status(400).json({ error: "Unsupported newsletter query action." });
+      }
+      const admin = await verifyAdminBearerToken(req).catch(() => null);
+      if (!admin) {
+        return res.status(403).json({ error: "Verified administrator authorization required." });
+      }
+      const cfg = getFullAdminFirebaseConfig();
+      if (!cfg) {
+        return res.status(500).json({ error: "Firebase configuration not available." });
+      }
+      const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+      const rawAuth = String(req.headers.authorization || "");
+      const listRes = await fetch(`${fsBase}/newsletterSubscribers?pageSize=500`, {
+        headers: { Authorization: rawAuth, Accept: "application/json" }
+      });
+      if (!listRes.ok) {
+        return res.status(502).json({ error: "Unable to fetch newsletter subscribers." });
+      }
+      const json = await listRes.json();
+      const docs = Array.isArray(json.documents) ? json.documents.map(decodeFsRestDoc) : [];
+      const { buildSubscribersCsv: buildSubscribersCsv2 } = await Promise.resolve().then(() => (init_communitySecurity(), communitySecurity_exports));
+      const csv = buildSubscribersCsv2(
+        docs.map((d) => ({
+          id: String(d.id || ""),
+          email: String(d.email || ""),
+          emailHash: String(d.emailHash || d.id || ""),
+          status: d.status === "verified" || d.status === "unsubscribed" ? d.status : "pending",
+          verified: Boolean(d.verified),
+          consentGranted: Boolean(d.consentGranted),
+          source: d.source === "footer" || d.source === "account" || d.source === "article" ? d.source : "modal",
+          preferredTopics: Array.isArray(d.preferredTopics) ? d.preferredTopics.map(String) : [],
+          createdAt: String(d.createdAt || ""),
+          updatedAt: String(d.updatedAt || ""),
+          ...typeof d.confirmedAt === "string" ? { confirmedAt: d.confirmedAt } : {},
+          ...typeof d.unsubscribedAt === "string" ? { unsubscribedAt: d.unsubscribedAt } : {}
+        }))
+      );
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader(
+        "Content-Disposition",
+        'attachment; filename="eirvan-newsletter-subscribers.csv"'
+      );
+      return res.status(200).send(csv);
+    } catch {
+      return res.status(500).json({ error: "Newsletter export failed." });
+    }
+  });
+  app.post(["/api/newsletter", "/api/newsletter.php"], async (req, res) => {
+    try {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      const ipKey = String(req.ip || req.socket.remoteAddress || "local");
+      const now = Date.now();
+      const recentHits = (newsletterRateWindow.get(ipKey) || []).filter(
+        (t) => now - t < 36e5
+      );
+      if (recentHits.length >= 12) {
+        return res.status(429).json({ error: "Newsletter request limit reached for this hour. Please try again later." });
+      }
+      recentHits.push(now);
+      newsletterRateWindow.set(ipKey, recentHits);
+      const body = req.body || {};
+      if (typeof body.honeypot === "string" && body.honeypot.trim() !== "") {
+        return res.status(400).json({ error: "Automated submission rejected." });
+      }
+      const cfg = getFullAdminFirebaseConfig();
+      if (!cfg) {
+        return res.status(500).json({ error: "Firebase configuration not available." });
+      }
+      const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+      let newsletterEnabled = true;
+      let smtpConfigured = false;
+      try {
+        const settingsRes = await fetch(
+          `${fsBase}/communitySettings/global?key=${encodeURIComponent(cfg.apiKey)}`
+        );
+        if (settingsRes.ok) {
+          const settingsDoc = decodeFsRestDoc(await settingsRes.json());
+          if (typeof settingsDoc.newsletterEnabled === "boolean") {
+            newsletterEnabled = settingsDoc.newsletterEnabled;
+          }
+          if (typeof settingsDoc.smtpConfigured === "boolean") {
+            smtpConfigured = settingsDoc.smtpConfigured;
+          }
+        }
+      } catch {
+      }
+      const action = String(body.action || "subscribe").trim().toLowerCase();
+      const {
+        validateNewsletterEmail: validateNewsletterEmail2,
+        normalizePreferredCategories: normalizePreferredCategories2,
+        sanitizePlainText: sanitizePlainText2,
+        isValidSha256Hex: isValidSha256Hex2
+      } = await Promise.resolve().then(() => (init_communitySecurity(), communitySecurity_exports));
+      if (action === "subscribe") {
+        if (!newsletterEnabled) {
+          return res.status(403).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: "Newsletter signups are currently paused."
+          });
+        }
+        const emailCheck = validateNewsletterEmail2(String(body.email || ""));
+        if (!emailCheck.valid) {
+          return res.status(400).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: emailCheck.reason || "Please enter a valid email address."
+          });
+        }
+        if (body.consentGranted !== true) {
+          return res.status(400).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: "Explicit consent confirmation is required before subscribing."
+          });
+        }
+        const allowedSources = ["modal", "footer", "account", "article"];
+        const source = allowedSources.includes(String(body.source || "")) ? String(body.source) : "modal";
+        const consentStatement = sanitizePlainText2(
+          body.consentStatement || "I consent to receive EIRVAN editorial dispatches and occasional sponsor updates.",
+          300
+        ) || "I consent to receive EIRVAN editorial dispatches and occasional sponsor updates.";
+        const preferredTopics = normalizePreferredCategories2(body.preferredTopics);
+        const uidRaw = String(body.uid || "").trim();
+        const uidClean = /^[a-zA-Z0-9_-]{1,128}$/.test(uidRaw) ? uidRaw : "";
+        const verifyTokenHash = crypto2.createHash("sha256").update(crypto2.randomBytes(32).toString("hex")).digest("hex");
+        const unsubTokenHash = crypto2.createHash("sha256").update(crypto2.randomBytes(32).toString("hex")).digest("hex");
+        const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+        const fields = {
+          id: { stringValue: emailCheck.emailHash },
+          email: { stringValue: emailCheck.email },
+          emailHash: { stringValue: emailCheck.emailHash },
+          status: { stringValue: "pending" },
+          verified: { booleanValue: false },
+          consentGranted: { booleanValue: true },
+          consentStatement: { stringValue: consentStatement },
+          source: { stringValue: source },
+          preferredTopics: {
+            arrayValue: preferredTopics.length > 0 ? { values: preferredTopics.map((t) => ({ stringValue: t })) } : {}
+          },
+          verificationTokenHash: { stringValue: verifyTokenHash },
+          unsubscribeTokenHash: { stringValue: unsubTokenHash },
+          createdAt: { stringValue: nowIso },
+          updatedAt: { stringValue: nowIso }
+        };
+        if (uidClean) fields.uid = { stringValue: uidClean };
+        const createRes = await fetch(
+          `${fsBase}/newsletterSubscribers?documentId=${encodeURIComponent(emailCheck.emailHash)}&key=${encodeURIComponent(cfg.apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fields })
+          }
+        );
+        if (createRes.status === 409) {
+          return res.status(200).json({
+            ok: true,
+            status: "pending",
+            subscriberId: emailCheck.emailHash,
+            emailDelivered: false,
+            smtpConfigured,
+            message: smtpConfigured ? "Subscription request processed. Sign in on /account to manage preferences." : "Subscription request recorded. Outbound email delivery (SMTP/ESP) is not configured on this server; signed-in readers can manage status on /account."
+          });
+        }
+        if (!createRes.ok) {
+          return res.status(502).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: "Unable to record newsletter subscription right now."
+          });
+        }
+        return res.status(201).json({
+          ok: true,
+          status: "pending",
+          subscriberId: emailCheck.emailHash,
+          emailDelivered: false,
+          smtpConfigured,
+          message: smtpConfigured ? "Pending subscription created. Outbound email adapter must send the confirmation link." : "Pending subscription recorded securely. Outbound confirmation emails are not sent because SMTP/ESP delivery is not configured on this server."
+        });
+      }
+      if (action === "confirm" || action === "unsubscribe") {
+        const id = String(body.id || "").trim().toLowerCase();
+        const token = String(body.token || "").trim();
+        if (!isValidSha256Hex2(id) || token.length < 16 || token.length > 256) {
+          return res.status(400).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: "Invalid subscriber identifier or token."
+          });
+        }
+        const tokenProofHash = crypto2.createHash("sha256").update(token).digest("hex");
+        const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+        let maskParams = "";
+        let patchFields = {};
+        if (action === "confirm") {
+          const rotatedHash = crypto2.createHash("sha256").update("consumed:" + crypto2.randomBytes(32).toString("hex")).digest("hex");
+          maskParams = [
+            "updateMask.fieldPaths=status",
+            "updateMask.fieldPaths=verified",
+            "updateMask.fieldPaths=confirmedAt",
+            "updateMask.fieldPaths=updatedAt",
+            "updateMask.fieldPaths=tokenProofHash",
+            "updateMask.fieldPaths=verificationTokenHash",
+            "currentDocument.exists=true",
+            `key=${encodeURIComponent(cfg.apiKey)}`
+          ].join("&");
+          patchFields = {
+            status: { stringValue: "verified" },
+            verified: { booleanValue: true },
+            confirmedAt: { stringValue: nowIso },
+            updatedAt: { stringValue: nowIso },
+            tokenProofHash: { stringValue: tokenProofHash },
+            verificationTokenHash: { stringValue: rotatedHash }
+          };
+        } else {
+          maskParams = [
+            "updateMask.fieldPaths=status",
+            "updateMask.fieldPaths=verified",
+            "updateMask.fieldPaths=unsubscribedAt",
+            "updateMask.fieldPaths=updatedAt",
+            "updateMask.fieldPaths=tokenProofHash",
+            "currentDocument.exists=true",
+            `key=${encodeURIComponent(cfg.apiKey)}`
+          ].join("&");
+          patchFields = {
+            status: { stringValue: "unsubscribed" },
+            verified: { booleanValue: false },
+            unsubscribedAt: { stringValue: nowIso },
+            updatedAt: { stringValue: nowIso },
+            tokenProofHash: { stringValue: tokenProofHash }
+          };
+        }
+        const patchRes = await fetch(
+          `${fsBase}/newsletterSubscribers/${encodeURIComponent(id)}?${maskParams}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fields: patchFields })
+          }
+        );
+        if (!patchRes.ok) {
+          return res.status(400).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: "Invalid, expired, or already used newsletter token."
+          });
+        }
+        return res.json({
+          ok: true,
+          status: action === "confirm" ? "verified" : "unsubscribed",
+          subscriberId: id,
+          emailDelivered: false,
+          smtpConfigured,
+          message: action === "confirm" ? "Subscription confirmed successfully." : "You have been unsubscribed from EIRVAN newsletter dispatches."
+        });
+      }
+      return res.status(400).json({ error: "Unsupported newsletter action." });
+    } catch {
+      return res.status(500).json({ error: "Failed to process newsletter request." });
     }
   });
   app.get(["/rss.xml", "/feed.xml"], (req, res) => {

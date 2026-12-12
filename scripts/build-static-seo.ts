@@ -1630,7 +1630,7 @@ ${previousSlugRedirects.join('\n')}
   RewriteRule ^articles/([^/]+)/?$ /api/article-ssr.php?slug=$1 [QSA,L]
 
   # SPA fallback strictly for interactive utility/admin routes; unknown paths trigger 404.html
-  RewriteRule ^(sponsor|sponsorships|admin|bookmarks|search|checkout)(/.*)?$ /index.html [L]
+  RewriteRule ^(sponsor|sponsorships|admin|bookmarks|search|checkout|account)(/.*)?$ /index.html [L]
 </IfModule>
 
 <IfModule mod_headers.c>
@@ -1709,6 +1709,7 @@ function buildRobotsTxt(): string {
 Allow: /
 Disallow: /admin
 Disallow: /bookmarks
+Disallow: /account
 Disallow: /checkout
 Disallow: /search
 

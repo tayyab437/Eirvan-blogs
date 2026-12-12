@@ -19,6 +19,7 @@ export interface RouteState {
     | 'checkout-payment'
     | 'checkout-confirmation'
     | 'bookmarks'
+    | 'account'
     | 'tools'
     | 'about'
     | 'advertise'
@@ -124,6 +125,10 @@ export function parseRoute(
 
   if (normalizedPath === '/bookmarks') {
     return { path: normalizedPath, pathname: normalizedPath, search, queryParams, visitSeq, routeType: 'bookmarks' };
+  }
+
+  if (normalizedPath === '/account' || normalizedPath.startsWith('/account/')) {
+    return { path: '/account', pathname: '/account', search, queryParams, visitSeq, routeType: 'account' };
   }
 
   if (normalizedPath === '/tools') {

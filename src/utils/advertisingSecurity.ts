@@ -109,7 +109,8 @@ export const BLOCKED_AD_ROUTE_TYPES = new Set<string>([
   'checkout-confirmation',
   'product', // Digital product detail / download routes (/store/:slug)
   'not-found',
-  'bookmarks'
+  'bookmarks',
+  'account'
 ]);
 
 export const ALLOWED_AD_ROUTE_TYPES = new Set<string>([
@@ -523,7 +524,8 @@ export function isRouteEligibleForDisplayAds(options: {
   if (
     path.startsWith('/admin') ||
     path.startsWith('/checkout') ||
-    path.startsWith('/bookmarks')
+    path.startsWith('/bookmarks') ||
+    path.startsWith('/account')
   ) {
     return false;
   }

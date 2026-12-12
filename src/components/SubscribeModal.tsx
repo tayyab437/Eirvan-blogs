@@ -1,20 +1,31 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Mail, CheckCircle2, Shield, ArrowRight, Bell, Rss } from 'lucide-react';
 import { StorageService } from '../services/storage';
+import { subscribeToNewsletter } from '../services/newsletter-service';
 import { CATEGORY_HUBS } from '../data/categories';
+import { DEFAULT_NEWSLETTER_CONSENT_STATEMENT } from '../data/communityDefaults';
 import { CategoryHubConfig } from '../types/blog';
 
 interface SubscribeModalProps {
   isOpen: boolean;
   onClose: () => void;
   categories?: CategoryHubConfig[];
+  readerUid?: string;
 }
 
-export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose, categories }) => {
+export const SubscribeModal: React.FC<SubscribeModalProps> = ({
+  isOpen,
+  onClose,
+  categories,
+  readerUid
+}) => {
   const activeCategories = categories && categories.length > 0 ? categories : CATEGORY_HUBS;
   const [email, setEmail] = useState('');
+  const [consentGranted, setConsentGranted] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
+  const [resultMessage, setResultMessage] = useState('');
   const [selectedTopics, setSelectedTopics] = useState<string[]>([
     'Technology',
     'Business',
@@ -26,7 +37,10 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
     if (isOpen) {
       setStatus('idle');
       setEmail('');
+      setConsentGranted(false);
+      setHoneypot('');
       setErrorMessage('');
+      setResultMessage('');
       setTimeout(() => inputRef.current?.focus(), 80);
     }
   }, [isOpen]);
@@ -43,9 +57,10 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
+    setResultMessage('');
 
     const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!email.trim() || !re.test(email.trim())) {
@@ -54,16 +69,31 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
       return;
     }
 
+    if (!consentGranted) {
+      setErrorMessage('Please check the consent box before subscribing.');
+      setStatus('error');
+      return;
+    }
+
     setStatus('submitting');
-    setTimeout(() => {
-      const success = StorageService.addSubscriber(email);
-      if (success) {
-        setStatus('success');
-      } else {
-        setErrorMessage('Unable to save preferences right now.');
-        setStatus('error');
-      }
-    }, 250);
+    const res = await subscribeToNewsletter({
+      email,
+      consentGranted: true,
+      consentStatement: DEFAULT_NEWSLETTER_CONSENT_STATEMENT,
+      source: 'modal',
+      preferredTopics: selectedTopics,
+      uid: readerUid,
+      honeypot
+    });
+
+    if (res.ok) {
+      StorageService.addSubscriber(email);
+      setResultMessage(res.message);
+      setStatus('success');
+    } else {
+      setErrorMessage(res.error || res.message || 'Unable to process subscription right now.');
+      setStatus('error');
+    }
   };
 
   const toggleTopic = (topic: string) => {
@@ -97,10 +127,10 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
             EIRVAN Reader Dispatch
           </div>
           <h2 id="subscribe-modal-title" className="text-2xl sm:text-3xl font-serif font-bold text-white">
-            Follow New Briefings
+            Subscribe to Briefings
           </h2>
           <p className="text-xs sm:text-sm text-stone-300 mt-2 leading-relaxed">
-            Save your preferred reading desks locally or connect your RSS reader to receive every published dispatch automatically.
+            Register your dispatch consent and preferred desks, or subscribe directly via our XML feed.
           </p>
         </div>
 
@@ -110,12 +140,12 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
               <div className="w-12 h-12 bg-emerald-50 text-emerald-700 rounded-full flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-7 h-7" aria-hidden="true" />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <h3 className="text-xl font-serif font-bold text-stone-900">
-                  Preferences Saved
+                  Subscription Recorded
                 </h3>
                 <p className="text-xs text-stone-600 max-w-sm mx-auto leading-relaxed">
-                  <span className="font-semibold text-stone-900">{email}</span> has been recorded locally for selected sections. For instant syndication alerts across all readers, subscribe directly via our XML feed.
+                  <span className="font-semibold text-stone-900">{email}</span> — {resultMessage}
                 </p>
               </div>
 
@@ -147,9 +177,19 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
             <form
               onSubmit={handleSubmit}
               toolname="save_reader_dispatch_preferences"
-              tooldescription="Save reader email address and preferred EIRVAN editorial desks locally in browser storage."
+              tooldescription="Submit consent-verified newsletter subscription request and preferred editorial desks."
               className="space-y-5"
             >
+              <input
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={honeypot}
+                onChange={e => setHoneypot(e.target.value)}
+                className="hidden"
+                aria-hidden="true"
+              />
+
               <div>
                 <label htmlFor="subscribe-email-modal" className="block text-xs font-semibold text-stone-700 mb-1.5">
                   Email Address
@@ -161,7 +201,7 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
                     id="subscribe-email-modal"
                     name="email"
                     type="email"
-                    toolparamdescription="Reader email address for saving local dispatch preferences."
+                    toolparamdescription="Reader email address for newsletter subscription."
                     value={email}
                     onChange={e => setEmail(e.target.value)}
                     placeholder="reader@domain.com"
@@ -199,17 +239,30 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
                 </div>
               </div>
 
+              <label className="flex items-start gap-2.5 text-xs text-stone-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={consentGranted}
+                  onChange={e => setConsentGranted(e.target.checked)}
+                  className="mt-0.5 rounded border-stone-300"
+                />
+                <span>{DEFAULT_NEWSLETTER_CONSENT_STATEMENT}</span>
+              </label>
+
               <div className="flex items-center gap-2 text-[11px] text-stone-500">
                 <Shield className="w-3.5 h-3.5 text-blue-900 shrink-0" aria-hidden="true" />
-                <span>Stored in local browser preferences on this static release. Or use <a href="/rss.xml" className="text-blue-900 underline">RSS 2.0</a>.</span>
+                <span>
+                  Double opt-in status recorded securely. You can also follow via{' '}
+                  <a href="/rss.xml" className="text-blue-900 underline">RSS 2.0</a>.
+                </span>
               </div>
 
               <button
                 type="submit"
                 disabled={status === 'submitting'}
-                className="w-full py-3.5 bg-stone-900 hover:bg-blue-900 text-white font-semibold text-xs uppercase tracking-wider rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-3.5 bg-stone-900 hover:bg-blue-900 text-white font-semibold text-xs uppercase tracking-wider rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
-                <span>Save Dispatch Preferences</span>
+                <span>{status === 'submitting' ? 'Submitting…' : 'Confirm Subscription Request'}</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </form>
@@ -219,3 +272,4 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({ isOpen, onClose,
     </div>
   );
 };
+

@@ -1026,6 +1026,345 @@ async function createServer() {
     }
   });
 
+  // Phase 5 Newsletter Subscribe / Token Action / Admin CSV Export (Dev Parity with /api/newsletter.php)
+  const newsletterRateWindow = new Map<string, number[]>();
+  app.get(['/api/newsletter', '/api/newsletter.php'], async (req, res) => {
+    try {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+      if (String(req.query?.action || '') !== 'export') {
+        return res.status(400).json({ error: 'Unsupported newsletter query action.' });
+      }
+
+      const admin = await verifyAdminBearerToken(req).catch(() => null);
+      if (!admin) {
+        return res.status(403).json({ error: 'Verified administrator authorization required.' });
+      }
+
+      const cfg = getFullAdminFirebaseConfig();
+      if (!cfg) {
+        return res.status(500).json({ error: 'Firebase configuration not available.' });
+      }
+      const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+      const rawAuth = String(req.headers.authorization || '');
+
+      const listRes = await fetch(`${fsBase}/newsletterSubscribers?pageSize=500`, {
+        headers: { Authorization: rawAuth, Accept: 'application/json' },
+      });
+      if (!listRes.ok) {
+        return res.status(502).json({ error: 'Unable to fetch newsletter subscribers.' });
+      }
+      const json = (await listRes.json()) as { documents?: any[] };
+      const docs = Array.isArray(json.documents) ? json.documents.map(decodeFsRestDoc) : [];
+
+      const { buildSubscribersCsv } = await import('./src/utils/communitySecurity');
+      const csv = buildSubscribersCsv(
+        docs.map((d) => ({
+          id: String(d.id || ''),
+          email: String(d.email || ''),
+          emailHash: String(d.emailHash || d.id || ''),
+          status:
+            d.status === 'verified' || d.status === 'unsubscribed' ? d.status : 'pending',
+          verified: Boolean(d.verified),
+          consentGranted: Boolean(d.consentGranted),
+          source:
+            d.source === 'footer' || d.source === 'account' || d.source === 'article'
+              ? d.source
+              : 'modal',
+          preferredTopics: Array.isArray(d.preferredTopics)
+            ? d.preferredTopics.map(String)
+            : [],
+          createdAt: String(d.createdAt || ''),
+          updatedAt: String(d.updatedAt || ''),
+          ...(typeof d.confirmedAt === 'string' ? { confirmedAt: d.confirmedAt } : {}),
+          ...(typeof d.unsubscribedAt === 'string'
+            ? { unsubscribedAt: d.unsubscribedAt }
+            : {}),
+        }))
+      );
+
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="eirvan-newsletter-subscribers.csv"'
+      );
+      return res.status(200).send(csv);
+    } catch {
+      return res.status(500).json({ error: 'Newsletter export failed.' });
+    }
+  });
+
+  app.post(['/api/newsletter', '/api/newsletter.php'], async (req, res) => {
+    try {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+      const ipKey = String(req.ip || req.socket.remoteAddress || 'local');
+      const now = Date.now();
+      const recentHits = (newsletterRateWindow.get(ipKey) || []).filter(
+        (t) => now - t < 3_600_000
+      );
+      if (recentHits.length >= 12) {
+        return res
+          .status(429)
+          .json({ error: 'Newsletter request limit reached for this hour. Please try again later.' });
+      }
+      recentHits.push(now);
+      newsletterRateWindow.set(ipKey, recentHits);
+
+      const body = req.body || {};
+      if (typeof body.honeypot === 'string' && body.honeypot.trim() !== '') {
+        return res.status(400).json({ error: 'Automated submission rejected.' });
+      }
+
+      const cfg = getFullAdminFirebaseConfig();
+      if (!cfg) {
+        return res.status(500).json({ error: 'Firebase configuration not available.' });
+      }
+      const fsBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.databaseId)}/documents`;
+
+      let newsletterEnabled = true;
+      let smtpConfigured = false;
+      try {
+        const settingsRes = await fetch(
+          `${fsBase}/communitySettings/global?key=${encodeURIComponent(cfg.apiKey)}`
+        );
+        if (settingsRes.ok) {
+          const settingsDoc = decodeFsRestDoc(await settingsRes.json());
+          if (typeof settingsDoc.newsletterEnabled === 'boolean') {
+            newsletterEnabled = settingsDoc.newsletterEnabled;
+          }
+          if (typeof settingsDoc.smtpConfigured === 'boolean') {
+            smtpConfigured = settingsDoc.smtpConfigured;
+          }
+        }
+      } catch {
+        // Default safely when communitySettings/global is absent
+      }
+
+      const action = String(body.action || 'subscribe').trim().toLowerCase();
+      const {
+        validateNewsletterEmail,
+        normalizePreferredCategories,
+        sanitizePlainText,
+        isValidSha256Hex,
+      } = await import('./src/utils/communitySecurity');
+
+      if (action === 'subscribe') {
+        if (!newsletterEnabled) {
+          return res.status(403).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: 'Newsletter signups are currently paused.',
+          });
+        }
+        const emailCheck = validateNewsletterEmail(String(body.email || ''));
+        if (!emailCheck.valid) {
+          return res.status(400).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: emailCheck.reason || 'Please enter a valid email address.',
+          });
+        }
+        if (body.consentGranted !== true) {
+          return res.status(400).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: 'Explicit consent confirmation is required before subscribing.',
+          });
+        }
+
+        const allowedSources = ['modal', 'footer', 'account', 'article'];
+        const source = allowedSources.includes(String(body.source || ''))
+          ? String(body.source)
+          : 'modal';
+        const consentStatement =
+          sanitizePlainText(
+            body.consentStatement ||
+              'I consent to receive EIRVAN editorial dispatches and occasional sponsor updates.',
+            300
+          ) || 'I consent to receive EIRVAN editorial dispatches and occasional sponsor updates.';
+        const preferredTopics = normalizePreferredCategories(body.preferredTopics);
+        const uidRaw = String(body.uid || '').trim();
+        const uidClean = /^[a-zA-Z0-9_-]{1,128}$/.test(uidRaw) ? uidRaw : '';
+
+        const verifyTokenHash = crypto
+          .createHash('sha256')
+          .update(crypto.randomBytes(32).toString('hex'))
+          .digest('hex');
+        const unsubTokenHash = crypto
+          .createHash('sha256')
+          .update(crypto.randomBytes(32).toString('hex'))
+          .digest('hex');
+        const nowIso = new Date().toISOString();
+
+        const fields: Record<string, any> = {
+          id: { stringValue: emailCheck.emailHash },
+          email: { stringValue: emailCheck.email },
+          emailHash: { stringValue: emailCheck.emailHash },
+          status: { stringValue: 'pending' },
+          verified: { booleanValue: false },
+          consentGranted: { booleanValue: true },
+          consentStatement: { stringValue: consentStatement },
+          source: { stringValue: source },
+          preferredTopics: {
+            arrayValue:
+              preferredTopics.length > 0
+                ? { values: preferredTopics.map((t) => ({ stringValue: t })) }
+                : {},
+          },
+          verificationTokenHash: { stringValue: verifyTokenHash },
+          unsubscribeTokenHash: { stringValue: unsubTokenHash },
+          createdAt: { stringValue: nowIso },
+          updatedAt: { stringValue: nowIso },
+        };
+        if (uidClean) fields.uid = { stringValue: uidClean };
+
+        const createRes = await fetch(
+          `${fsBase}/newsletterSubscribers?documentId=${encodeURIComponent(emailCheck.emailHash)}&key=${encodeURIComponent(cfg.apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields }),
+          }
+        );
+
+        if (createRes.status === 409) {
+          return res.status(200).json({
+            ok: true,
+            status: 'pending',
+            subscriberId: emailCheck.emailHash,
+            emailDelivered: false,
+            smtpConfigured,
+            message: smtpConfigured
+              ? 'Subscription request processed. Sign in on /account to manage preferences.'
+              : 'Subscription request recorded. Outbound email delivery (SMTP/ESP) is not configured on this server; signed-in readers can manage status on /account.',
+          });
+        }
+
+        if (!createRes.ok) {
+          return res.status(502).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: 'Unable to record newsletter subscription right now.',
+          });
+        }
+
+        return res.status(201).json({
+          ok: true,
+          status: 'pending',
+          subscriberId: emailCheck.emailHash,
+          emailDelivered: false,
+          smtpConfigured,
+          message: smtpConfigured
+            ? 'Pending subscription created. Outbound email adapter must send the confirmation link.'
+            : 'Pending subscription recorded securely. Outbound confirmation emails are not sent because SMTP/ESP delivery is not configured on this server.',
+        });
+      }
+
+      if (action === 'confirm' || action === 'unsubscribe') {
+        const id = String(body.id || '').trim().toLowerCase();
+        const token = String(body.token || '').trim();
+        if (!isValidSha256Hex(id) || token.length < 16 || token.length > 256) {
+          return res.status(400).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: 'Invalid subscriber identifier or token.',
+          });
+        }
+
+        const tokenProofHash = crypto.createHash('sha256').update(token).digest('hex');
+        const nowIso = new Date().toISOString();
+
+        let maskParams = '';
+        let patchFields: Record<string, any> = {};
+        if (action === 'confirm') {
+          const rotatedHash = crypto
+            .createHash('sha256')
+            .update('consumed:' + crypto.randomBytes(32).toString('hex'))
+            .digest('hex');
+          maskParams = [
+            'updateMask.fieldPaths=status',
+            'updateMask.fieldPaths=verified',
+            'updateMask.fieldPaths=confirmedAt',
+            'updateMask.fieldPaths=updatedAt',
+            'updateMask.fieldPaths=tokenProofHash',
+            'updateMask.fieldPaths=verificationTokenHash',
+            'currentDocument.exists=true',
+            `key=${encodeURIComponent(cfg.apiKey)}`,
+          ].join('&');
+          patchFields = {
+            status: { stringValue: 'verified' },
+            verified: { booleanValue: true },
+            confirmedAt: { stringValue: nowIso },
+            updatedAt: { stringValue: nowIso },
+            tokenProofHash: { stringValue: tokenProofHash },
+            verificationTokenHash: { stringValue: rotatedHash },
+          };
+        } else {
+          maskParams = [
+            'updateMask.fieldPaths=status',
+            'updateMask.fieldPaths=verified',
+            'updateMask.fieldPaths=unsubscribedAt',
+            'updateMask.fieldPaths=updatedAt',
+            'updateMask.fieldPaths=tokenProofHash',
+            'currentDocument.exists=true',
+            `key=${encodeURIComponent(cfg.apiKey)}`,
+          ].join('&');
+          patchFields = {
+            status: { stringValue: 'unsubscribed' },
+            verified: { booleanValue: false },
+            unsubscribedAt: { stringValue: nowIso },
+            updatedAt: { stringValue: nowIso },
+            tokenProofHash: { stringValue: tokenProofHash },
+          };
+        }
+
+        const patchRes = await fetch(
+          `${fsBase}/newsletterSubscribers/${encodeURIComponent(id)}?${maskParams}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields: patchFields }),
+          }
+        );
+
+        if (!patchRes.ok) {
+          return res.status(400).json({
+            ok: false,
+            emailDelivered: false,
+            smtpConfigured,
+            error: 'Invalid, expired, or already used newsletter token.',
+          });
+        }
+
+        return res.json({
+          ok: true,
+          status: action === 'confirm' ? 'verified' : 'unsubscribed',
+          subscriberId: id,
+          emailDelivered: false,
+          smtpConfigured,
+          message:
+            action === 'confirm'
+              ? 'Subscription confirmed successfully.'
+              : 'You have been unsubscribed from EIRVAN newsletter dispatches.',
+        });
+      }
+
+      return res.status(400).json({ error: 'Unsupported newsletter action.' });
+    } catch {
+      return res.status(500).json({ error: 'Failed to process newsletter request.' });
+    }
+  });
+
   // Explicitly serve RSS feed with correct application/rss+xml MIME type
   app.get(['/rss.xml', '/feed.xml'], (req, res) => {
     const rssPath = path.resolve(__dirname, 'public', 'rss.xml');

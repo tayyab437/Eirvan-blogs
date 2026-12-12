@@ -559,6 +559,7 @@ export function buildRouteHeadMetadata(
   const noindexRoutes = new Set([
     'admin',
     'bookmarks',
+    'account',
     'search',
     'not-found',
     'checkout-cart',
@@ -571,6 +572,7 @@ export function buildRouteHeadMetadata(
     const titleMap: Record<string, string> = {
       admin: `Publisher Studio CMS | ${SITE_NAME}`,
       bookmarks: `Saved Reading List | ${SITE_NAME}`,
+      account: `Reader Account | ${SITE_NAME}`,
       search: `Search Articles | ${SITE_NAME}`,
       'not-found': `Page Not Found (404) | ${SITE_NAME}`,
       'checkout-cart': `Checkout Cart | ${SITE_NAME}`,
@@ -580,6 +582,7 @@ export function buildRouteHeadMetadata(
     };
 
     const descMap: Record<string, string> = {
+      account: 'Manage your EIRVAN reader profile, saved reading lists, reading history, and newsletter preferences.',
       'not-found':
         'The requested page could not be found on EIRVAN. Return to the homepage or browse Technology, Business, Lifestyle, Education, and News dispatches.'
     };
@@ -588,7 +591,7 @@ export function buildRouteHeadMetadata(
       title: titleMap[route.routeType] || `${SITE_NAME}`,
       description: descMap[route.routeType] || 'EIRVAN utility and administrative view.',
       canonicalUrl: `${SITE_URL}${route.pathname === '/not-found' ? '/404.html' : route.pathname}`,
-      robots: 'noindex, follow',
+      robots: route.routeType === 'account' ? 'noindex, nofollow' : 'noindex, follow',
       ogType: 'website',
       ogImage: DEFAULT_SOCIAL_IMAGE,
       schemas: []

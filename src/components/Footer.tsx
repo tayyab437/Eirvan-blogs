@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { Mail, Check, ArrowRight, Rss } from 'lucide-react';
 import { Link } from '../utils/router';
 import { CATEGORY_HUBS } from '../data/categories';
+import { DEFAULT_NEWSLETTER_CONSENT_STATEMENT } from '../data/communityDefaults';
 import { CategoryHubConfig } from '../types/blog';
 import { StorageService } from '../services/storage';
+import { subscribeToNewsletter } from '../services/newsletter-service';
 import { PWAInstallButton } from './PWAInstallButton';
 import { LanguageSelector } from './LanguageSelector';
 
@@ -28,15 +30,42 @@ export const Footer: React.FC<FooterProps> = ({
 }) => {
   const activeCategories = categories && categories.length > 0 ? categories : CATEGORY_HUBS;
   const [email, setEmail] = useState('');
+  const [consentGranted, setConsentGranted] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
+  const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [feedbackError, setFeedbackError] = useState('');
 
-  const handleSubscribe = (e: React.FormEvent) => {
+  const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (email && email.includes('@')) {
+    setFeedbackMessage('');
+    setFeedbackError('');
+    if (!email.trim() || !email.includes('@')) {
+      setFeedbackError('Enter a valid email address.');
+      return;
+    }
+    if (!consentGranted) {
+      setFeedbackError('Confirm newsletter consent before joining.');
+      return;
+    }
+    setSubmitting(true);
+    const res = await subscribeToNewsletter({
+      email,
+      consentGranted: true,
+      consentStatement: DEFAULT_NEWSLETTER_CONSENT_STATEMENT,
+      source: 'footer',
+      honeypot
+    });
+    setSubmitting(false);
+    if (res.ok) {
       StorageService.addSubscriber(email);
       setSubscribed(true);
+      setFeedbackMessage(res.message);
       setEmail('');
-      setTimeout(() => setSubscribed(false), 5000);
+      setConsentGranted(false);
+    } else {
+      setFeedbackError(res.error || res.message || 'Subscription failed.');
     }
   };
 
@@ -151,52 +180,74 @@ export const Footer: React.FC<FooterProps> = ({
               Editorial Dispatch Updates
             </span>
             <p className="text-xs text-stone-600 leading-relaxed">
-              Save your email locally or subscribe via RSS to follow new dispatches across all five desks.
+              Confirm consent to join the reader dispatch list or follow dispatches via RSS.
             </p>
 
             <form
               onSubmit={handleSubscribe}
               toolname="subscribe_dispatch_updates"
-              tooldescription="Save a reader email address locally in browser preferences to follow EIRVAN weekly editorial dispatch updates."
-              className="flex items-center gap-2"
+              tooldescription="Submit consent-confirmed reader email for EIRVAN weekly editorial dispatch updates."
+              className="space-y-2.5"
             >
-              <div className="relative flex-1">
-                <Mail className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" aria-hidden="true" />
-                <input
-                  id="footer-email-input"
-                  name="email"
-                  type="email"
-                  aria-label="Email address for weekly dispatch updates"
-                  toolparamdescription="Reader email address to store locally for weekly dispatch updates."
-                  required
-                  value={email}
-                  onChange={e => setEmail(e.target.value)}
-                  placeholder="reader@domain.com"
-                  className="w-full pl-9 pr-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-900 text-stone-900 min-h-[40px]"
-                />
+              <input
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={honeypot}
+                onChange={e => setHoneypot(e.target.value)}
+                className="hidden"
+                aria-hidden="true"
+              />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Mail className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" aria-hidden="true" />
+                  <input
+                    id="footer-email-input"
+                    name="email"
+                    type="email"
+                    aria-label="Email address for weekly dispatch updates"
+                    toolparamdescription="Reader email address for newsletter updates."
+                    required
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="reader@domain.com"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-900 text-stone-900 min-h-[40px]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  aria-label="Join dispatch list"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-stone-900 hover:bg-blue-900 rounded-lg transition-colors shrink-0 flex items-center gap-1 cursor-pointer min-h-[40px] disabled:opacity-60"
+                >
+                  {subscribed ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Recorded</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{submitting ? 'Sending' : 'Join'}</span>
+                      <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                    </>
+                  )}
+                </button>
               </div>
-              <button
-                type="submit"
-                aria-label="Join dispatch list"
-                className="px-4 py-2 text-xs font-semibold text-white bg-stone-900 hover:bg-blue-900 rounded-lg transition-colors shrink-0 flex items-center gap-1 cursor-pointer min-h-[40px]"
-              >
-                {subscribed ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Saved</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Join</span>
-                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                  </>
-                )}
-              </button>
+              <label className="flex items-start gap-2 text-[11px] text-stone-600 cursor-pointer leading-snug">
+                <input
+                  type="checkbox"
+                  checked={consentGranted}
+                  onChange={e => setConsentGranted(e.target.checked)}
+                  className="mt-0.5 rounded border-stone-300"
+                />
+                <span>{DEFAULT_NEWSLETTER_CONSENT_STATEMENT}</span>
+              </label>
             </form>
-            {subscribed && (
-              <p className="text-[11px] text-emerald-700 font-medium">
-                Email recorded in local reader preferences. You can also follow updates anytime via /rss.xml.
-              </p>
+            {feedbackError && (
+              <p className="text-[11px] text-rose-700 font-medium">{feedbackError}</p>
+            )}
+            {feedbackMessage && (
+              <p className="text-[11px] text-emerald-700 font-medium">{feedbackMessage}</p>
             )}
           </div>
         </div>
@@ -246,6 +297,10 @@ export const Footer: React.FC<FooterProps> = ({
             <span aria-hidden="true" className="text-stone-300">·</span>
             <Link href="/bookmarks" className="hover:text-blue-900 transition-colors">
               Saved List
+            </Link>
+            <span aria-hidden="true" className="text-stone-300">·</span>
+            <Link href="/account" className="hover:text-blue-900 transition-colors">
+              Reader Account
             </Link>
             <span aria-hidden="true" className="text-stone-300">·</span>
             <LanguageSelector variant="footer" />

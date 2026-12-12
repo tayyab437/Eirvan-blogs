@@ -81,17 +81,34 @@ function eirvanIsValidExternalAffiliateUrl(string $rawUrl): ?string
     return $trimmed;
 }
 
-function eirvanEnforceAffiliateRateLimit(): bool
+function eirvanEnforceAffiliateRateLimit(?string $cacheDirOverride = null): array
 {
     $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
     $hash = hash('sha256', $ip);
-    $cacheDir = eirvanGetProtectedBaseDir() . '/cache';
-    if (!is_dir($cacheDir) || is_link($cacheDir) || !is_writable($cacheDir)) {
-        return true; // Fail-open if shared host cache dir is temporarily read-only
+    $cacheDir = $cacheDirOverride !== null
+        ? rtrim($cacheDirOverride, "/\\")
+        : dirname(__DIR__) . '/protected-products/cache';
+    $baseDir = dirname($cacheDir);
+    if (
+        $cacheDir === '' ||
+        is_link($baseDir) ||
+        is_link($cacheDir) ||
+        !is_dir($cacheDir) ||
+        !is_writable($cacheDir)
+    ) {
+        return [
+            'allowed' => false,
+            'status' => 503,
+            'error' => 'Affiliate tracking is temporarily unavailable.',
+        ];
     }
     $rateFile = $cacheDir . '/aff-rate-' . substr($hash, 0, 24) . '.json';
-    if (is_link($rateFile)) {
-        return false;
+    if (is_link($rateFile) || (file_exists($rateFile) && (!is_file($rateFile) || !is_writable($rateFile)))) {
+        return [
+            'allowed' => false,
+            'status' => 503,
+            'error' => 'Affiliate tracking is temporarily unavailable.',
+        ];
     }
     $now = time();
     $windowSeconds = 60;
@@ -99,38 +116,66 @@ function eirvanEnforceAffiliateRateLimit(): bool
 
     $fp = @fopen($rateFile, 'c+');
     if ($fp === false) {
-        return true;
+        return [
+            'allowed' => false,
+            'status' => 503,
+            'error' => 'Affiliate tracking is temporarily unavailable.',
+        ];
     }
-    $allowed = true;
+    $result = [
+        'allowed' => false,
+        'status' => 503,
+        'error' => 'Affiliate tracking is temporarily unavailable.',
+    ];
     try {
-        if (@flock($fp, LOCK_EX)) {
-            $raw = stream_get_contents($fp);
-            $timestamps = [];
-            if (is_string($raw) && $raw !== '') {
-                $decoded = json_decode($raw, true);
-                if (is_array($decoded)) {
-                    foreach ($decoded as $ts) {
-                        if (is_int($ts) && $ts >= ($now - $windowSeconds)) {
-                            $timestamps[] = $ts;
-                        }
+        if (!@flock($fp, LOCK_EX)) {
+            return $result;
+        }
+        $raw = stream_get_contents($fp);
+        if ($raw === false) {
+            return $result;
+        }
+        $timestamps = [];
+        if ($raw !== '') {
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $ts) {
+                    if (is_int($ts) && $ts >= ($now - $windowSeconds)) {
+                        $timestamps[] = $ts;
                     }
                 }
             }
-            if (count($timestamps) >= $maxRequests) {
-                $allowed = false;
-            } else {
-                $timestamps[] = $now;
-                ftruncate($fp, 0);
-                rewind($fp);
-                fwrite($fp, json_encode($timestamps));
-                fflush($fp);
+        }
+        if (count($timestamps) >= $maxRequests) {
+            $result = [
+                'allowed' => false,
+                'status' => 429,
+                'error' => 'Too many requests. Please try again shortly.',
+            ];
+        } else {
+            $timestamps[] = $now;
+            $encoded = json_encode($timestamps);
+            if (
+                $encoded === false ||
+                !@ftruncate($fp, 0) ||
+                !@rewind($fp) ||
+                @fwrite($fp, $encoded) !== strlen($encoded) ||
+                !@fflush($fp)
+            ) {
+                return [
+                    'allowed' => false,
+                    'status' => 503,
+                    'error' => 'Affiliate tracking is temporarily unavailable.',
+                ];
             }
+            @chmod($rateFile, 0640);
+            $result = ['allowed' => true, 'status' => 200, 'error' => ''];
         }
     } finally {
         @flock($fp, LOCK_UN);
         @fclose($fp);
     }
-    return $allowed;
+    return $result;
 }
 
 function eirvanFetchFirestoreSingleDoc(array $cfg, string $collection, string $docId): ?array
@@ -157,8 +202,12 @@ function eirvanFetchFirestoreSingleDoc(array $cfg, string $collection, string $d
     return null;
 }
 
-if (!eirvanEnforceAffiliateRateLimit()) {
-    eirvanAffiliateSendError(429, 'Too many requests. Please try again shortly.');
+$rateResult = eirvanEnforceAffiliateRateLimit();
+if (empty($rateResult['allowed'])) {
+    eirvanAffiliateSendError(
+        (int)($rateResult['status'] ?? 503),
+        (string)($rateResult['error'] ?? 'Affiliate tracking is temporarily unavailable.')
+    );
 }
 
 $cfg = eirvanLoadFirebasePublicConfig();
@@ -245,15 +294,37 @@ $writeUrl = sprintf(
     rawurlencode($cfg['apiKey'])
 );
 
-eirvanHttpRequest(
+$encodedClickBody = json_encode(['fields' => $fields]);
+if ($encodedClickBody === false) {
+    eirvanAffiliateSendError(500, 'Unable to prepare affiliate click record.');
+}
+
+$writeRes = eirvanHttpRequest(
     'POST',
     $writeUrl,
-    ['Content-Type: application/json'],
-    (string)json_encode(['fields' => $fields]),
+    ['Content-Type: application/json', 'Accept: application/json'],
+    $encodedClickBody,
     3
 );
 
+$writeStatus = (int)($writeRes['status'] ?? 0);
+$writeBody = (string)($writeRes['body'] ?? '');
+$writeDecoded = $writeBody !== '' ? json_decode($writeBody, true) : null;
+$expectedDocSuffix = '/documents/affiliateClicks/' . $clickId;
+$writeAccepted =
+    $writeStatus >= 200 &&
+    $writeStatus < 300 &&
+    is_array($writeDecoded) &&
+    !empty($writeDecoded['name']) &&
+    is_string($writeDecoded['name']) &&
+    str_ends_with($writeDecoded['name'], $expectedDocSuffix) &&
+    !empty($writeDecoded['fields']) &&
+    is_array($writeDecoded['fields']);
+
 if ($mode === 'track' || $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$writeAccepted) {
+        eirvanAffiliateSendError(502, 'Unable to record affiliate click right now.');
+    }
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([
         'ok' => true,

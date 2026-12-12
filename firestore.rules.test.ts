@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import {
   initializeTestEnvironment,
@@ -1785,6 +1786,11 @@ async function testHardenedProductionFirestoreRules() {
   );
   await assertFails(
     updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
+      affiliateSections: [{ ...makeAffSectionItem(0), productIds: [] }]
+    })
+  );
+  await assertFails(
+    updateDoc(doc(adminDb, 'articles', 'art-sp-pub-1'), {
       affiliateSections: [0, 1, 2, 3, 4].map(makeAffSectionItem).concat([
         { ...makeAffSectionItem(5), id: 'bad/sec/id', templateOverride: 'malformed-template' }
       ])
@@ -2162,6 +2168,350 @@ async function testHardenedProductionFirestoreRules() {
   await assertSucceeds(deleteDoc(doc(adminDb, 'advertisingNetworks', 'adsense-primary')));
   await assertSucceeds(deleteDoc(doc(adminDb, 'advertisingNetworks', 'adsense-draft')));
   await assertSucceeds(deleteDoc(doc(adminDb, 'advertisingNetworks', 'carbon-compat')));
+
+  // 10e. Reader Accounts, Engagement & Community (Phase 5)
+  const validReaderProfile123 = {
+    uid: 'user_123',
+    displayName: 'Pat Reader',
+    email: 'reader@example.com',
+    emailVerified: true,
+    bio: 'Systems architecture researcher',
+    preferredCategories: ['Technology', 'Business'],
+    status: 'active',
+    deletionRequested: false,
+    createdAt: '2026-12-11T10:00:00Z',
+    updatedAt: '2026-12-11T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(ordinaryDb, 'readerProfiles', 'user_123'), validReaderProfile123));
+  await assertSucceeds(getDoc(doc(ordinaryDb, 'readerProfiles', 'user_123')));
+  await assertFails(getDoc(doc(ordinaryOtherDb, 'readerProfiles', 'user_123')));
+  await assertFails(getDoc(doc(unauthDb, 'readerProfiles', 'user_123')));
+  await assertFails(getDocs(collection(ordinaryDb, 'readerProfiles')));
+  await assertFails(setDoc(doc(ordinaryDb, 'readerProfiles', 'user_456'), { ...validReaderProfile123, uid: 'user_456' }));
+  await assertFails(setDoc(doc(ordinaryOtherDb, 'readerProfiles', 'user_other_bad'), {
+    ...validReaderProfile123,
+    uid: 'user_other_bad',
+    email: 'other@example.com',
+    status: 'suspended'
+  }));
+  await assertFails(updateDoc(doc(ordinaryDb, 'readerProfiles', 'user_123'), { status: 'suspended', updatedAt: '2026-12-11T10:01:00Z' }));
+  await assertSucceeds(updateDoc(doc(ordinaryDb, 'readerProfiles', 'user_123'), {
+    displayName: 'Pat Reader PhD',
+    preferredCategories: ['Technology', 'News'],
+    updatedAt: '2026-12-11T10:02:00Z'
+  }));
+
+  // Community Settings (/communitySettings/global): public read, admin-only write
+  const validCommunityCfg = {
+    id: 'global',
+    commentsEnabled: true,
+    requireVerifiedEmailForComments: true,
+    allowReplies: true,
+    maxCommentLength: 1500,
+    newsletterEnabled: true,
+    smtpConfigured: false,
+    consentStatement: 'I consent to receive EIRVAN editorial dispatches.',
+    updatedAt: '2026-12-11T10:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'communitySettings', 'global'), validCommunityCfg));
+  await assertSucceeds(getDoc(doc(unauthDb, 'communitySettings', 'global')));
+  await assertFails(setDoc(doc(ordinaryDb, 'communitySettings', 'global'), validCommunityCfg));
+  await assertFails(deleteDoc(doc(adminDb, 'communitySettings', 'global')));
+
+  // Cloud Bookmarks (/readerBookmarks): own create/read/delete on published articles only; updates forbidden
+  const validBookmark = {
+    id: 'user_123__art-001',
+    uid: 'user_123',
+    articleId: 'art-001',
+    articleSlug: 'published-article',
+    articleTitle: 'Published Article',
+    category: 'Technology',
+    createdAt: '2026-12-11T10:05:00Z',
+    updatedAt: '2026-12-11T10:05:00Z'
+  };
+  await assertSucceeds(setDoc(doc(ordinaryDb, 'readerBookmarks', 'user_123__art-001'), validBookmark));
+  await assertSucceeds(getDoc(doc(ordinaryDb, 'readerBookmarks', 'user_123__art-001')));
+  await assertFails(getDoc(doc(ordinaryOtherDb, 'readerBookmarks', 'user_123__art-001')));
+  await assertFails(updateDoc(doc(ordinaryDb, 'readerBookmarks', 'user_123__art-001'), { articleTitle: 'Tampered' }));
+  await assertFails(setDoc(doc(ordinaryDb, 'readerBookmarks', 'user_123__art-draft'), {
+    ...validBookmark,
+    id: 'user_123__art-draft',
+    articleId: 'art-draft'
+  }));
+  await assertFails(setDoc(doc(ordinaryDb, 'readerBookmarks', 'user_123__art-archived'), {
+    ...validBookmark,
+    id: 'user_123__art-archived',
+    articleId: 'art-archived'
+  }));
+
+  // Custom Reading Lists (/readerLists): validate all 25 entries including index 24; isolate per UID
+  const validList = {
+    id: 'list_tech_1',
+    uid: 'user_123',
+    title: 'Photonics Reading Queue',
+    description: 'Deep hardware dispatches',
+    articleIds: Array.from({ length: 25 }, (_, i) => `art_${i}`),
+    createdAt: '2026-12-11T10:06:00Z',
+    updatedAt: '2026-12-11T10:06:00Z'
+  };
+  await assertSucceeds(setDoc(doc(ordinaryDb, 'readerLists', 'list_tech_1'), validList));
+  await assertFails(getDoc(doc(ordinaryOtherDb, 'readerLists', 'list_tech_1')));
+  await assertFails(
+    updateDoc(doc(ordinaryDb, 'readerLists', 'list_tech_1'), {
+      articleIds: [...Array.from({ length: 24 }, (_, i) => `art_${i}`), 'bad/id$!'],
+      updatedAt: '2026-12-11T10:07:00Z'
+    })
+  );
+  await assertFails(
+    updateDoc(doc(ordinaryDb, 'readerLists', 'list_tech_1'), {
+      articleIds: Array.from({ length: 26 }, (_, i) => `art_${i}`),
+      updatedAt: '2026-12-11T10:07:00Z'
+    })
+  );
+
+  // Private Reading History (/readerReadingHistory): strict +1 increments on published articles, private per reader
+  const validHistory = {
+    id: 'user_123__art-001',
+    uid: 'user_123',
+    articleId: 'art-001',
+    articleSlug: 'published-article',
+    articleTitle: 'Published Article',
+    category: 'Technology',
+    viewCount: 1,
+    lastViewedAt: '2026-12-11T10:08:00Z',
+    createdAt: '2026-12-11T10:08:00Z',
+    updatedAt: '2026-12-11T10:08:00Z'
+  };
+  await assertSucceeds(setDoc(doc(ordinaryDb, 'readerReadingHistory', 'user_123__art-001'), validHistory));
+  await assertSucceeds(
+    updateDoc(doc(ordinaryDb, 'readerReadingHistory', 'user_123__art-001'), {
+      viewCount: 2,
+      lastViewedAt: '2026-12-11T10:15:00Z',
+      updatedAt: '2026-12-11T10:15:00Z'
+    })
+  );
+  await assertFails(
+    updateDoc(doc(ordinaryDb, 'readerReadingHistory', 'user_123__art-001'), {
+      viewCount: 99,
+      lastViewedAt: '2026-12-11T10:16:00Z',
+      updatedAt: '2026-12-11T10:16:00Z'
+    })
+  );
+  await assertFails(getDoc(doc(ordinaryOtherDb, 'readerReadingHistory', 'user_123__art-001')));
+  await assertFails(setDoc(doc(ordinaryDb, 'readerReadingHistory', 'user_123__art-draft'), {
+    ...validHistory,
+    id: 'user_123__art-draft',
+    articleId: 'art-draft'
+  }));
+
+  // Moderated Comments (/articleComments) & Reports (/commentReports)
+  const validComment = {
+    id: 'cmt_parent_1',
+    articleId: 'art-001',
+    articleSlug: 'published-article',
+    articleTitle: 'Published Article',
+    authorUid: 'user_123',
+    authorDisplayName: 'Pat Reader PhD',
+    body: 'Clear thermal comparison across interconnect generations.',
+    status: 'pending',
+    createdAt: '2026-12-11T10:20:00Z',
+    updatedAt: '2026-12-11T10:20:00Z'
+  };
+  await assertSucceeds(setDoc(doc(ordinaryDb, 'articleComments', 'cmt_parent_1'), validComment));
+  // Unverified, anonymous, pre-approved, HTML script tags, and replies to unapproved parent rejected
+  await assertFails(setDoc(doc(unverifiedCustomerDb, 'articleComments', 'cmt_unver'), {
+    ...validComment,
+    id: 'cmt_unver',
+    authorUid: 'user_unverified'
+  }));
+  await assertFails(setDoc(doc(ordinaryDb, 'articleComments', 'cmt_auto_app'), {
+    ...validComment,
+    id: 'cmt_auto_app',
+    status: 'approved'
+  }));
+  await assertFails(setDoc(doc(ordinaryDb, 'articleComments', 'cmt_xss'), {
+    ...validComment,
+    id: 'cmt_xss',
+    body: '<script>alert(1)</script>'
+  }));
+  await assertFails(setDoc(doc(ordinaryOtherDb, 'articleComments', 'cmt_reply_pending'), {
+    ...validComment,
+    id: 'cmt_reply_pending',
+    authorUid: 'user_456',
+    parentCommentId: 'cmt_parent_1'
+  }));
+  // Public cannot read pending comment; author & admin can
+  await assertFails(getDoc(doc(unauthDb, 'articleComments', 'cmt_parent_1')));
+  await assertSucceeds(getDoc(doc(ordinaryDb, 'articleComments', 'cmt_parent_1')));
+
+  // Admin approves parent comment; public can read; verified peer posts 1-level reply; depth-2 reply denied
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articleComments', 'cmt_parent_1'), {
+      status: 'approved',
+      moderationNote: 'Approved for thread',
+      moderatedByUid: 'admin_001',
+      moderatedAt: '2026-12-11T10:21:00Z',
+      updatedAt: '2026-12-11T10:21:00Z'
+    })
+  );
+  await assertSucceeds(getDoc(doc(unauthDb, 'articleComments', 'cmt_parent_1')));
+  await assertSucceeds(
+    setDoc(doc(ordinaryOtherDb, 'articleComments', 'cmt_reply_1'), {
+      ...validComment,
+      id: 'cmt_reply_1',
+      authorUid: 'user_456',
+      authorDisplayName: 'Peer Reviewer',
+      body: 'Concur on co-packaged optical losses.',
+      parentCommentId: 'cmt_parent_1'
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'articleComments', 'cmt_reply_1'), {
+      status: 'approved',
+      moderatedByUid: 'admin_001',
+      moderatedAt: '2026-12-11T10:22:00Z',
+      updatedAt: '2026-12-11T10:22:00Z'
+    })
+  );
+  await assertFails(
+    setDoc(doc(ordinaryDb, 'articleComments', 'cmt_depth_2'), {
+      ...validComment,
+      id: 'cmt_depth_2',
+      parentCommentId: 'cmt_reply_1'
+    })
+  );
+
+  // Suspended reader blocked from submitting new comments
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'readerProfiles', 'user_123'), {
+      status: 'suspended',
+      suspensionReason: 'Cooldown test',
+      updatedAt: '2026-12-11T10:23:00Z'
+    })
+  );
+  await assertFails(
+    setDoc(doc(ordinaryDb, 'articleComments', 'cmt_while_suspended'), {
+      ...validComment,
+      id: 'cmt_while_suspended'
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'readerProfiles', 'user_123'), {
+      status: 'active',
+      suspensionReason: '',
+      updatedAt: '2026-12-11T10:24:00Z'
+    })
+  );
+
+  // Comment Reports
+  await assertSucceeds(
+    setDoc(doc(ordinaryOtherDb, 'commentReports', 'rpt_1'), {
+      id: 'rpt_1',
+      commentId: 'cmt_parent_1',
+      articleId: 'art-001',
+      reporterUid: 'user_456',
+      reason: 'off-topic',
+      status: 'open',
+      createdAt: '2026-12-11T10:25:00Z',
+      updatedAt: '2026-12-11T10:25:00Z'
+    })
+  );
+  await assertFails(getDocs(collection(ordinaryDb, 'commentReports')));
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'commentReports', 'rpt_1'), {
+      status: 'resolved',
+      resolvedByUid: 'admin_001',
+      resolvedAt: '2026-12-11T10:26:00Z',
+      updatedAt: '2026-12-11T10:26:00Z'
+    })
+  );
+
+  // Newsletter Subscribers (/newsletterSubscribers): zero anonymous reads, explicit consent, single-use confirmation & unsubscribe token hashes
+  const subEmail = 'subscriber.phase5@example.com';
+  const subHash = crypto.createHash('sha256').update(subEmail).digest('hex');
+  const rawVerifyToken = 'verify_secret_token_phase5_32bytes_hex_ok';
+  const rawUnsubToken = 'unsub_secret_token_phase5_32bytes_hex_ok';
+  const verifyHash = crypto.createHash('sha256').update(rawVerifyToken).digest('hex');
+  const unsubHash = crypto.createHash('sha256').update(rawUnsubToken).digest('hex');
+
+  await assertSucceeds(
+    setDoc(doc(unauthDb, 'newsletterSubscribers', subHash), {
+      id: subHash,
+      email: subEmail,
+      emailHash: subHash,
+      status: 'pending',
+      verified: false,
+      consentGranted: true,
+      consentStatement: 'I consent to receive EIRVAN dispatches.',
+      source: 'footer',
+      preferredTopics: ['Technology'],
+      verificationTokenHash: verifyHash,
+      unsubscribeTokenHash: unsubHash,
+      createdAt: '2026-12-11T10:30:00Z',
+      updatedAt: '2026-12-11T10:30:00Z'
+    })
+  );
+  await assertFails(getDoc(doc(unauthDb, 'newsletterSubscribers', subHash)));
+  await assertFails(getDocs(collection(unauthDb, 'newsletterSubscribers')));
+  await assertFails(getDocs(collection(ordinaryDb, 'newsletterSubscribers')));
+  await assertFails(
+    setDoc(doc(unauthDb, 'newsletterSubscribers', 'f'.repeat(64)), {
+      id: 'f'.repeat(64),
+      email: 'noconsent@example.com',
+      emailHash: 'f'.repeat(64),
+      status: 'pending',
+      verified: false,
+      consentGranted: false,
+      source: 'modal',
+      preferredTopics: [],
+      verificationTokenHash: verifyHash,
+      unsubscribeTokenHash: unsubHash,
+      createdAt: '2026-12-11T10:30:00Z',
+      updatedAt: '2026-12-11T10:30:00Z'
+    })
+  );
+  // Single-use confirmation requires matching SHA-256 tokenProofHash & rotated verificationTokenHash
+  const rotatedVerifyHash = crypto.createHash('sha256').update('consumed_verify_token').digest('hex');
+  await assertFails(
+    updateDoc(doc(unauthDb, 'newsletterSubscribers', subHash), {
+      status: 'verified',
+      verified: true,
+      tokenProofHash: '0'.repeat(64),
+      verificationTokenHash: rotatedVerifyHash,
+      confirmedAt: '2026-12-11T10:31:00Z',
+      updatedAt: '2026-12-11T10:31:00Z'
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(unauthDb, 'newsletterSubscribers', subHash), {
+      status: 'verified',
+      verified: true,
+      tokenProofHash: verifyHash,
+      verificationTokenHash: rotatedVerifyHash,
+      confirmedAt: '2026-12-11T10:31:00Z',
+      updatedAt: '2026-12-11T10:31:00Z'
+    })
+  );
+  // Token unsubscribe works with matching unsubscribeTokenHash
+  await assertSucceeds(
+    updateDoc(doc(unauthDb, 'newsletterSubscribers', subHash), {
+      status: 'unsubscribed',
+      verified: false,
+      tokenProofHash: unsubHash,
+      unsubscribedAt: '2026-12-11T10:32:00Z',
+      updatedAt: '2026-12-11T10:32:00Z'
+    })
+  );
+
+  // Cleanup Phase 5 fixtures
+  await assertSucceeds(deleteDoc(doc(adminDb, 'commentReports', 'rpt_1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'articleComments', 'cmt_reply_1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'articleComments', 'cmt_parent_1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'readerReadingHistory', 'user_123__art-001')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'readerLists', 'list_tech_1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'readerBookmarks', 'user_123__art-001')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'readerProfiles', 'user_123')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'newsletterSubscribers', subHash)));
 
   // 11. Email-based Admin Whitelist (/adminEmails): Super Admin manages; user can only verify own email doc
   const invitedAdminDoc = {

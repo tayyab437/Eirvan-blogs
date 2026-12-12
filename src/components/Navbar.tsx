@@ -6,7 +6,8 @@ import {
   Rss,
   Menu,
   X,
-  ChevronRight
+  ChevronRight,
+  User
 } from 'lucide-react';
 import { Link } from '../utils/router';
 import { CATEGORY_HUBS, getCategoryHubByName } from '../data/categories';
@@ -24,6 +25,9 @@ interface NavbarProps {
   bookmarkCount: number;
   onToggleBookmarksView: () => void;
   isBookmarksView: boolean;
+  isAccountView?: boolean;
+  readerDisplayName?: string;
+  onOpenAccount?: () => void;
   isProductsView?: boolean;
   onOpenStore?: () => void;
   isToolsView?: boolean;
@@ -44,6 +48,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   bookmarkCount,
   onToggleBookmarksView,
   isBookmarksView,
+  isAccountView,
+  readerDisplayName,
+  onOpenAccount,
   isProductsView,
   onOpenStore,
   isToolsView,
@@ -197,6 +204,20 @@ export const Navbar: React.FC<NavbarProps> = ({
             </Link>
 
             <Link
+              href="/account"
+              onClick={onOpenAccount}
+              aria-label="Reader account and reading lists"
+              className={`hidden md:inline-flex px-3 py-2 text-xs font-medium rounded-lg border transition-colors items-center gap-1.5 whitespace-nowrap min-h-[40px] max-w-[140px] ${
+                isAccountView
+                  ? 'bg-blue-900 text-white border-blue-900'
+                  : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+              }`}
+            >
+              <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{readerDisplayName || 'Account'}</span>
+            </Link>
+
+            <Link
               href={isAdminView ? '/' : '/admin'}
               onClick={onOpenAdmin}
               className={`hidden md:inline-flex px-3 py-2 text-xs font-medium rounded-lg border transition-colors items-center gap-1.5 whitespace-nowrap min-h-[40px] ${
@@ -306,17 +327,31 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </a>
               </div>
 
-              <Link
-                href={isAdminView ? '/' : '/admin'}
-                onClick={() => {
-                  setIsMobileMenuOpen(false);
-                  onOpenAdmin();
-                }}
-                className="px-3.5 py-2 bg-stone-100 text-stone-900 font-medium rounded-lg border border-stone-200 flex items-center gap-1.5 min-h-[40px]"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-blue-900" aria-hidden="true" />
-                <span>{isAdminView ? 'Reader View' : 'Publisher Studio'}</span>
-              </Link>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/account"
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    onOpenAccount?.();
+                  }}
+                  className="px-3 py-2 bg-white text-stone-800 font-medium rounded-lg border border-stone-200 flex items-center gap-1.5 min-h-[40px]"
+                >
+                  <User className="w-3.5 h-3.5 text-blue-900" aria-hidden="true" />
+                  <span>{readerDisplayName || 'Account'}</span>
+                </Link>
+
+                <Link
+                  href={isAdminView ? '/' : '/admin'}
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    onOpenAdmin();
+                  }}
+                  className="px-3.5 py-2 bg-stone-100 text-stone-900 font-medium rounded-lg border border-stone-200 flex items-center gap-1.5 min-h-[40px]"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-blue-900" aria-hidden="true" />
+                  <span>{isAdminView ? 'Reader View' : 'Publisher Studio'}</span>
+                </Link>
+              </div>
             </div>
           </div>
         </div>

@@ -45,6 +45,10 @@ import { AffiliateDisclosureNotice } from './affiliate/AffiliateDisclosureNotice
 import { SponsoredBadge } from './sponsorship/SponsoredBadge';
 import { SponsoredPlacementCard } from './sponsorship/SponsoredPlacementCard';
 import { AdPlacement } from './advertising/AdPlacement';
+import { ArticleReaderBar } from './community/ArticleReaderBar';
+import { ArticleCommentsSection } from './community/ArticleCommentsSection';
+import type { ReaderSessionState } from '../services/reader-auth-service';
+import type { ReaderBookmark, ReaderReadingList } from '../types/community';
 
 export interface ArticleViewProps {
   article: Article;
@@ -55,6 +59,12 @@ export interface ArticleViewProps {
   advertisingBundle?: PublicAdvertisingBundle | null;
   adConsent?: AdConsentPreferences;
   deviceCategory?: AdDeviceCategory;
+  readerSession?: ReaderSessionState | null;
+  readerBookmarks?: ReaderBookmark[];
+  readerLists?: ReaderReadingList[];
+  onReaderListsChange?: (next: ReaderReadingList[]) => void;
+  onReaderSessionRefresh?: (next: ReaderSessionState | null) => void;
+  onNavigate?: (url: string) => void;
   onBack: () => void;
   onSelectArticle?: (article: Article) => void;
   onSelectAffiliateProduct?: (slug: string) => void;
@@ -70,6 +80,12 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
   advertisingBundle = null,
   adConsent = DEFAULT_AD_CONSENT_PREFERENCES,
   deviceCategory = 'desktop',
+  readerSession = null,
+  readerBookmarks = [],
+  readerLists = [],
+  onReaderListsChange,
+  onReaderSessionRefresh,
+  onNavigate,
   onBack,
   onSelectArticle,
   onSelectAffiliateProduct,
@@ -519,6 +535,17 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
               )}
             </div>
           </div>
+
+          <ArticleReaderBar
+            article={article}
+            readerSession={readerSession}
+            bookmarks={readerBookmarks}
+            lists={readerLists}
+            isBookmarkedLocally={Boolean(article.isBookmarked)}
+            onToggleBookmark={() => onToggleBookmark(article.id)}
+            onListsChange={next => onReaderListsChange?.(next)}
+            onNavigate={url => onNavigate?.(url)}
+          />
         </header>
 
         {/* Hero Media */}
@@ -926,6 +953,14 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
                 {authorProfile.bio}
               </p>
             </section>
+
+            {/* Phase 5 Moderated Reader Discussion */}
+            <ArticleCommentsSection
+              article={article}
+              readerSession={readerSession}
+              onSessionRefresh={next => onReaderSessionRefresh?.(next)}
+              onNavigate={url => onNavigate?.(url)}
+            />
 
             {/* Curated Related Articles */}
             {relatedArticles.length > 0 && (

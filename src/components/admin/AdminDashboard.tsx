@@ -53,7 +53,8 @@ import {
   Package,
   ShoppingBag,
   Megaphone,
-  Monitor
+  Monitor,
+  MessageSquare
 } from 'lucide-react';
 import { PWAInstallButton } from '../PWAInstallButton';
 import {
@@ -111,6 +112,7 @@ import { SponsorshipManager } from './SponsorshipManager';
 import { ArticleSponsorshipBuilder } from './ArticleSponsorshipBuilder';
 import { AdvertisingManager } from './AdvertisingManager';
 import { ArticleAdvertisingControls } from './ArticleAdvertisingControls';
+import { CommunityManager } from './CommunityManager';
 import { InteractiveToolFrame } from '../InteractiveToolFrame';
 import { StorageService, toPublicAdSlot } from '../../services/storage';
 import { FirebaseAdminService } from '../../services/firebase-admin';
@@ -207,7 +209,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const activeAuthors = authors.length > 0 ? authors : DEFAULT_AUTHORS;
 
   const [activeTab, setActiveTab] = useState<
-    'articles' | 'editor' | 'tools' | 'categories' | 'authors' | 'media' | 'digital-products' | 'affiliates' | 'sponsorships' | 'display-ads' | 'ads' | 'analytics' | 'technical' | 'admins'
+    'articles' | 'editor' | 'tools' | 'categories' | 'authors' | 'media' | 'digital-products' | 'affiliates' | 'sponsorships' | 'display-ads' | 'ads' | 'community' | 'analytics' | 'technical' | 'admins'
   >('articles');
   const [searchFilter, setSearchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<ArticleStatus | 'all'>('all');
@@ -2563,6 +2565,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setActiveTab('community');
+                  setIsMobileSidebarOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                  activeTab === 'community'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Community &amp; Readers</span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                  Phase 5
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   setActiveTab('analytics');
                   setIsMobileSidebarOpen(false);
                 }}
@@ -2716,6 +2739,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {activeTab === 'affiliates' && 'Affiliate Products, Marketplaces, Click Analytics & Display Settings'}
                 {activeTab === 'sponsorships' && 'Brand Partnerships, Sponsored Campaigns, Placements & Analytics'}
                 {activeTab === 'display-ads' && 'Display Advertising Networks, Placements, Consent & Diagnostics'}
+                {activeTab === 'community' && 'Reader Accounts, Comment Moderation, Reports & Newsletter'}
                 {activeTab === 'ads' && 'Sponsor Placements & Protected Ad Metrics'}
                 {activeTab === 'analytics' && 'Local Session Telemetry & External Analytics Status'}
                 {activeTab === 'technical' && 'Static SEO Artifacts & IONOS Deployment Workflow'}
@@ -6570,6 +6594,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               categories={activeCategories}
               onNotify={showNotification}
             />
+          )}
+
+          {/* TAB: COMMUNITY & READERS (PHASE 5) */}
+          {activeTab === 'community' && adminUser && (
+            <CommunityManager adminUser={adminUser} onNotify={showNotification} />
           )}
 
           {/* TAB 4: LOCAL SESSION TELEMETRY */}

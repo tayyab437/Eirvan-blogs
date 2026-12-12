@@ -749,6 +749,160 @@
         "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 }
       },
       "required": ["id", "eventType", "placementId", "placementType", "networkId", "deviceCategory", "routeType", "createdAt"]
+    },
+    "ReaderProfile": {
+      "title": "ReaderProfile",
+      "description": "Strictly non-admin reader account profile document keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "emailVerified": { "type": "boolean" },
+        "bio": { "type": "string", "maxLength": 300 },
+        "preferredCategories": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "suspensionReason": { "type": "string", "maxLength": 200 },
+        "deletionRequested": { "type": "boolean" },
+        "deletionRequestedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["uid", "displayName", "email", "emailVerified", "preferredCategories", "status", "createdAt", "updatedAt"]
+    },
+    "ReaderBookmark": {
+      "title": "ReaderBookmark",
+      "description": "Cloud-synced reader article bookmark linked to a published article",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleSlug": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "articleTitle": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "featuredImage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "uid", "articleId", "articleSlug", "articleTitle", "category", "createdAt", "updatedAt"]
+    },
+    "ReaderReadingList": {
+      "title": "ReaderReadingList",
+      "description": "Custom curated reading list belonging to an authenticated reader (max 25 articleIds)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "articleIds": { "type": "array" },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "uid", "title", "articleIds", "createdAt", "updatedAt"]
+    },
+    "ReaderReadingHistoryEntry": {
+      "title": "ReaderReadingHistoryEntry",
+      "description": "Private per-reader reading history separated from public articles.views",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleSlug": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "articleTitle": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "viewCount": { "type": "number" },
+        "lastViewedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "uid", "articleId", "articleSlug", "articleTitle", "category", "viewCount", "lastViewedAt", "createdAt", "updatedAt"]
+    },
+    "ArticleComment": {
+      "title": "ArticleComment",
+      "description": "Plain-text moderated article comment with zero author email or PII exposure",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleSlug": { "type": "string", "maxLength": 180 },
+        "articleTitle": { "type": "string", "maxLength": 240 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorDisplayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "body": { "type": "string", "minLength": 3, "maxLength": 2000 },
+        "parentCommentId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "moderationNote": { "type": "string", "maxLength": 300 },
+        "moderatedByUid": { "type": "string", "maxLength": 128 },
+        "moderatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "articleId", "authorUid", "authorDisplayName", "body", "status", "createdAt", "updatedAt"]
+    },
+    "CommentReport": {
+      "title": "CommentReport",
+      "description": "Reader moderation flag submitted against an article comment",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "commentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "enum": ["spam", "harassment", "misinformation", "off-topic", "other"] },
+        "details": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "resolvedByUid": { "type": "string", "maxLength": 128 },
+        "resolvedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "commentId", "articleId", "reporterUid", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "NewsletterSubscriber": {
+      "title": "NewsletterSubscriber",
+      "description": "Consent-gated newsletter subscription keyed by lowercase email SHA-256 hash",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "emailHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "status": { "type": "string", "enum": ["pending", "verified", "unsubscribed"] },
+        "verified": { "type": "boolean" },
+        "consentGranted": { "type": "boolean" },
+        "consentStatement": { "type": "string", "maxLength": 300 },
+        "source": { "type": "string", "enum": ["modal", "footer", "account", "article"] },
+        "preferredTopics": { "type": "array" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "verificationTokenHash": { "type": "string", "maxLength": 64 },
+        "unsubscribeTokenHash": { "type": "string", "maxLength": 64 },
+        "tokenProofHash": { "type": "string", "maxLength": 64 },
+        "confirmedAt": { "type": "string", "maxLength": 64 },
+        "unsubscribedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "email", "emailHash", "status", "verified", "consentGranted", "source", "preferredTopics", "createdAt", "updatedAt"]
+    },
+    "CommunitySettings": {
+      "title": "CommunitySettings",
+      "description": "Global comment moderation and newsletter SMTP delivery policy settings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["global"] },
+        "commentsEnabled": { "type": "boolean" },
+        "requireVerifiedEmailForComments": { "type": "boolean" },
+        "allowReplies": { "type": "boolean" },
+        "maxCommentLength": { "type": "number" },
+        "newsletterEnabled": { "type": "boolean" },
+        "smtpConfigured": { "type": "boolean" },
+        "consentStatement": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "commentsEnabled", "requireVerifiedEmailForComments", "allowReplies", "maxCommentLength", "newsletterEnabled", "smtpConfigured", "consentStatement", "updatedAt"]
     }
   },
   "firestore": {
@@ -887,6 +1041,38 @@
     "/advertisingEvents/{eventId}": {
       "schema": "AdvertisingEvent",
       "description": "Zero-PII first-party display ad telemetry (public create with strict zero-PII schema, admin-only read)"
+    },
+    "/readerProfiles/{uid}": {
+      "schema": "ReaderProfile",
+      "description": "Private reader profile records strictly isolated from admin authentication and role collections"
+    },
+    "/readerBookmarks/{bookmarkId}": {
+      "schema": "ReaderBookmark",
+      "description": "Per-reader cloud article bookmarks verified against published articles"
+    },
+    "/readerLists/{listId}": {
+      "schema": "ReaderReadingList",
+      "description": "Custom curated reading lists owned by individual authenticated readers"
+    },
+    "/readerReadingHistory/{historyId}": {
+      "schema": "ReaderReadingHistoryEntry",
+      "description": "Private per-reader reading history separated from public articles.views"
+    },
+    "/articleComments/{commentId}": {
+      "schema": "ArticleComment",
+      "description": "Plain-text article comments (public read only when approved, pending on creation, admin moderation)"
+    },
+    "/commentReports/{reportId}": {
+      "schema": "CommentReport",
+      "description": "Moderation flags reported on article comments"
+    },
+    "/newsletterSubscribers/{subscriberId}": {
+      "schema": "NewsletterSubscriber",
+      "description": "Consent-gated newsletter subscribers keyed by lowercase email SHA-256 hash"
+    },
+    "/communitySettings/{settingId}": {
+      "schema": "CommunitySettings",
+      "description": "Global comment moderation and newsletter delivery configuration at /communitySettings/global"
     }
   }
 }

@@ -70,6 +70,9 @@ import {
 } from './utils/router';
 import { createVisitTracker, createArticleViewSyncCoordinator } from './utils/visitTracker';
 import type { AdminUser } from './services/auth-service';
+import type { ReaderSessionState } from './services/reader-auth-service';
+import { hasReaderSessionHint } from './utils/communitySecurity';
+import type { ReaderBookmark, ReaderReadingList } from './types/community';
 import { LanguageProvider } from './i18n/LanguageContext';
 import type { AuthorProfile } from './types/author';
 import { getAuthorBySlug, getAuthorByName, AUTHORS, DEFAULT_AUTHORS } from './data/authors';
@@ -226,6 +229,9 @@ const SponsoredPlacementCard = lazyWithRetry(() =>
 const SearchPage = lazyWithRetry(() =>
   import('./components/SearchPage').then(m => ({ default: m.SearchPage }))
 );
+const ReaderAccountPage = lazyWithRetry(() =>
+  import('./components/community/ReaderAccountPage').then(m => ({ default: m.ReaderAccountPage }))
+);
 
 const HOME_PAGE_SIZE = 6;
 const appVisitTracker = createVisitTracker();
@@ -293,6 +299,11 @@ export default function App(props: AppProps) {
     }
   });
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(() => shouldLoadAuth);
+  const [readerSession, setReaderSession] = useState<ReaderSessionState | null>(null);
+  const [readerAuthLoading, setReaderAuthLoading] = useState<boolean>(false);
+  const [readerBookmarks, setReaderBookmarks] = useState<ReaderBookmark[]>([]);
+  const [readerLists, setReaderLists] = useState<ReaderReadingList[]>([]);
+  const recordedReaderHistoryRef = useRef<string | null>(null);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
   const [initialArticlesSettled, setInitialArticlesSettled] = useState<boolean>(false);
   const [initialArticlesFetchSucceeded, setInitialArticlesFetchSucceeded] = useState<boolean>(false);
@@ -308,16 +319,26 @@ export default function App(props: AppProps) {
       )
   );
 
+  const cloudBookmarkIds = useMemo(
+    () => new Set(readerBookmarks.map(b => b.articleId)),
+    [readerBookmarks]
+  );
+
   // Strictly enforce published status & schedule release timestamp on all public views
   const publishedArticles = useMemo(() => {
     return articles
       .filter(a => isPublicPublishedArticle(a))
+      .map(a =>
+        readerSession && cloudBookmarkIds.has(a.id) && !a.isBookmarked
+          ? { ...a, isBookmarked: true }
+          : a
+      )
       .sort(
         (a, b) =>
           new Date(b.publishedAt || b.updatedAt).getTime() -
           new Date(a.publishedAt || a.updatedAt).getTime()
       );
-  }, [articles]);
+  }, [articles, readerSession, cloudBookmarkIds]);
 
   // Match active article strictly among published articles (including previousSlugs for seamless SPA resolution)
   const activeArticle = useMemo(() => {
@@ -461,12 +482,13 @@ export default function App(props: AppProps) {
     };
   }, [route.routeType, route.param, productsFetchAttempted, checkedProductSlug, loadedProducts, ssrProducts]);
 
-  // Fetch published affiliate catalog via REST on Store, Affiliate Product Detail, or Article views
+  // Fetch published affiliate catalog via REST on Store, Affiliate Product Detail, Article, or Reader Account views
   useEffect(() => {
     const needsAffiliates =
       route.routeType === 'products' ||
       route.routeType === 'affiliate-product' ||
-      route.routeType === 'article';
+      route.routeType === 'article' ||
+      route.routeType === 'account';
     if (!needsAffiliates) return;
 
     let isActive = true;
@@ -505,7 +527,8 @@ export default function App(props: AppProps) {
       route.routeType === 'home' ||
       route.routeType === 'article' ||
       route.routeType === 'products' ||
-      route.routeType === 'advertise';
+      route.routeType === 'advertise' ||
+      route.routeType === 'account';
     if (!needsSponsorships || sponsorshipFetchAttempted) return;
 
     let isActive = true;
@@ -873,6 +896,77 @@ export default function App(props: AppProps) {
     };
   }, [shouldLoadAuth]);
 
+  // Lazy Reader Auth subscriber (runs only on /account, articles, or returning reader sessions)
+  const needsReaderAuth =
+    typeof window !== 'undefined' &&
+    (route.routeType === 'account' || route.routeType === 'article' || hasReaderSessionHint());
+
+  useEffect(() => {
+    if (!needsReaderAuth) return;
+    let isActive = true;
+    let unsub: (() => void) | null = null;
+    setReaderAuthLoading(true);
+
+    import('./services/reader-auth-service')
+      .then(({ subscribeReaderAuth }) => {
+        if (!isActive) return;
+        unsub = subscribeReaderAuth((session, loading) => {
+          if (!isActive) return;
+          setReaderSession(session);
+          setReaderAuthLoading(loading);
+        });
+      })
+      .catch(() => {
+        if (isActive) setReaderAuthLoading(false);
+      });
+
+    return () => {
+      isActive = false;
+      if (unsub) unsub();
+    };
+  }, [needsReaderAuth]);
+
+  // Load signed-in reader cloud bookmarks & custom reading lists
+  useEffect(() => {
+    if (!readerSession) {
+      setReaderBookmarks([]);
+      setReaderLists([]);
+      return;
+    }
+    let active = true;
+    import('./services/reader-library-service')
+      .then(({ fetchReaderBookmarks, fetchReaderLists }) =>
+        Promise.all([
+          fetchReaderBookmarks(readerSession.user.uid),
+          fetchReaderLists(readerSession.user.uid)
+        ])
+      )
+      .then(([bks, lsts]) => {
+        if (!active) return;
+        setReaderBookmarks(bks);
+        setReaderLists(lsts);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [readerSession?.user.uid]);
+
+  // Record private reader reading history on published article visits (strictly independent of articles.views)
+  useEffect(() => {
+    if (!readerSession || route.routeType !== 'article' || !activeArticle) return;
+    const visitKey = `${readerSession.user.uid}:${activeArticle.id}:${route.visitSeq ?? 1}`;
+    if (recordedReaderHistoryRef.current === visitKey) return;
+    recordedReaderHistoryRef.current = visitKey;
+
+    import('./services/reader-library-service')
+      .then(({ recordReaderHistoryVisit }) =>
+        recordReaderHistoryVisit(readerSession.user.uid, activeArticle)
+      )
+      .catch(() => {});
+  }, [readerSession?.user.uid, route.routeType, activeArticle?.id, route.visitSeq]);
+
   // Real-time synchronization strictly inside Admin Studio
   useEffect(() => {
     if (!isAdminView) return;
@@ -1118,9 +1212,57 @@ export default function App(props: AppProps) {
     navigate(getCategoryPath(cat));
   };
 
+  const handleReaderBookmarksChange = (nextBookmarks: ReaderBookmark[]) => {
+    const nextIds = new Set(nextBookmarks.map(b => b.articleId));
+    const removedIds = new Set(
+      readerBookmarks.filter(b => !nextIds.has(b.articleId)).map(b => b.articleId)
+    );
+    if (removedIds.size > 0) {
+      const localStored = StorageService.getArticles();
+      let changedLocal = false;
+      for (const localArt of localStored) {
+        if (removedIds.has(localArt.id) && localArt.isBookmarked) {
+          StorageService.toggleBookmark(localArt.id);
+          changedLocal = true;
+        }
+      }
+      if (changedLocal) {
+        refreshData();
+      } else {
+        setArticles(prev =>
+          prev.map(a => (removedIds.has(a.id) && a.isBookmarked ? { ...a, isBookmarked: false } : a))
+        );
+      }
+    }
+    setReaderBookmarks(nextBookmarks);
+  };
+
   const handleToggleBookmark = (articleId: string) => {
-    StorageService.toggleBookmark(articleId);
-    refreshData();
+    const targetArticle = publishedArticles.find(a => a.id === articleId);
+    const alreadySavedCloud = Boolean(readerSession && readerBookmarks.some(b => b.articleId === articleId));
+    const alreadySavedLocal = Boolean(
+      StorageService.getArticles().find(a => a.id === articleId)?.isBookmarked
+    );
+    const shouldSave = !(alreadySavedCloud || alreadySavedLocal);
+
+    if (alreadySavedLocal !== shouldSave) {
+      StorageService.toggleBookmark(articleId);
+      refreshData();
+    }
+
+    if (readerSession) {
+      import('./services/reader-library-service')
+        .then(async ({ removeReaderBookmark, saveReaderBookmark }) => {
+          if (!shouldSave) {
+            await removeReaderBookmark(readerSession.user.uid, articleId);
+            setReaderBookmarks(prev => prev.filter(b => b.articleId !== articleId));
+          } else if (targetArticle) {
+            const saved = await saveReaderBookmark(readerSession.user.uid, targetArticle);
+            setReaderBookmarks(prev => [saved, ...prev.filter(b => b.articleId !== articleId)]);
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const handleOpenAdminPortal = () => {
@@ -1140,8 +1282,11 @@ export default function App(props: AppProps) {
   };
 
   const bookmarkedArticles = useMemo(
-    () => publishedArticles.filter(a => a.isBookmarked),
-    [publishedArticles]
+    () =>
+      publishedArticles.filter(
+        a => a.isBookmarked || Boolean(readerSession && cloudBookmarkIds.has(a.id))
+      ),
+    [publishedArticles, readerSession, cloudBookmarkIds]
   );
 
   // Home page 10-section curation
@@ -1392,6 +1537,9 @@ export default function App(props: AppProps) {
           bookmarkCount={bookmarkedArticles.length}
           onToggleBookmarksView={() => navigate(isBookmarksView ? '/' : '/bookmarks')}
           isBookmarksView={isBookmarksView}
+          isAccountView={route.routeType === 'account'}
+          readerDisplayName={readerSession?.profile.displayName}
+          onOpenAccount={() => navigate('/account')}
           isProductsView={isProductsCatalogView || isProductDetailView || isAffiliateDetailView}
           onOpenStore={() => navigate('/store')}
           isToolsView={route.routeType === 'tools'}
@@ -1513,6 +1661,12 @@ export default function App(props: AppProps) {
                   advertisingBundle={advertisingData}
                   adConsent={adConsent}
                   deviceCategory={deviceCategory}
+                  readerSession={readerSession}
+                  readerBookmarks={readerBookmarks}
+                  readerLists={readerLists}
+                  onReaderListsChange={setReaderLists}
+                  onReaderSessionRefresh={setReaderSession}
+                  onNavigate={url => navigate(url)}
                   onBack={() => navigate('/')}
                   onSelectArticle={handleSelectArticle}
                   onSelectAffiliateProduct={slug => navigate(`/store/affiliate/${slug}`)}
@@ -1738,6 +1892,25 @@ export default function App(props: AppProps) {
                 onGoHome={() => navigate('/')}
               />
             </Suspense>
+          ) : route.routeType === 'account' ? (
+            <ErrorBoundary fallbackTitle="Reader Account">
+              <Suspense fallback={<div className="max-w-5xl mx-auto px-4 py-16 text-center text-xs font-mono text-stone-500">Loading reader account...</div>}>
+                <ReaderAccountPage
+                  route={route}
+                  articles={publishedArticles}
+                  affiliateData={affiliateData}
+                  sponsorshipData={sponsorshipData}
+                  readerSession={readerSession}
+                  authLoading={readerAuthLoading}
+                  bookmarks={readerBookmarks}
+                  lists={readerLists}
+                  onBookmarksChange={handleReaderBookmarksChange}
+                  onListsChange={setReaderLists}
+                  onSessionRefresh={setReaderSession}
+                  onNavigate={(url: string) => navigate(url)}
+                />
+              </Suspense>
+            </ErrorBoundary>
           ) : isBookmarksView ? (
             <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
               <header className="border-b border-stone-200 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -2342,6 +2515,7 @@ export default function App(props: AppProps) {
                 isOpen={isSubscribeOpen}
                 onClose={() => setIsSubscribeOpen(false)}
                 categories={categories}
+                readerUid={readerSession?.user.uid}
               />
             )}
             {isLoginModalOpen && (
