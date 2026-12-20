@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { X, Smartphone, Monitor, CheckCircle2, AlertTriangle, XCircle, Code2, Copy, Check } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, Smartphone, Monitor, CheckCircle2, AlertTriangle, XCircle, Code2, Copy, Check, Image as ImageIcon } from 'lucide-react';
 import { Article } from '../types/blog';
-import { generateArticleSchema } from '../utils/seo';
+import { buildRouteHeadMetadata, generateArticleSchema, getOptimizedImageUrl, toAbsoluteImageUrl } from '../utils/seo';
 import { auditArticleSEO } from '../utils/seoAudit';
+import { analyzeArticleImageSyncState } from '../utils/articleImages';
 import { getCategoryHubByName } from '../data/categories';
 
 interface SERPPreviewModalProps {
@@ -15,10 +16,34 @@ export const SERPPreviewModal: React.FC<SERPPreviewModalProps> = ({ article, all
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [activeTab, setActiveTab] = useState<'serp' | 'audit' | 'schema'>('serp');
   const [copied, setCopied] = useState(false);
+  const [featuredBroken, setFeaturedBroken] = useState(false);
+  const [socialBroken, setSocialBroken] = useState(false);
 
   const audit = auditArticleSEO(article, allArticles);
   const schemas = generateArticleSchema(article);
   const jsonLdString = JSON.stringify(schemas, null, 2);
+  const headMeta = buildRouteHeadMetadata(
+    {
+      path: `/articles/${article.slug}`,
+      pathname: `/articles/${article.slug}`,
+      search: '',
+      queryParams: {},
+      routeType: 'article',
+      param: article.slug
+    },
+    { article }
+  );
+  const resolvedFeaturedImage = toAbsoluteImageUrl(getOptimizedImageUrl(article.featuredImage, 1200));
+  const resolvedSocialImage = headMeta.ogImage;
+  const imageSync = analyzeArticleImageSyncState({
+    featuredImage: article.featuredImage,
+    socialImage: article.socialImage
+  });
+
+  useEffect(() => {
+    setFeaturedBroken(false);
+    setSocialBroken(false);
+  }, [article.featuredImage, article.socialImage]);
 
   const handleCopySchema = () => {
     if (navigator.clipboard) {
@@ -178,6 +203,79 @@ export const SERPPreviewModal: React.FC<SERPPreviewModalProps> = ({ article, all
                   <p className="text-stone-500 mt-1">
                     Recommended summary window: 115–160 characters.
                   </p>
+                </div>
+              </div>
+
+              <div className="p-4 bg-white rounded-xl border border-stone-200 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold text-stone-900">
+                    <ImageIcon className="w-4 h-4 text-blue-900" aria-hidden="true" />
+                    <span>Featured Hero &amp; Social / Open Graph Image Metadata</span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded font-mono text-[10px] uppercase font-semibold ${
+                      imageSync.isDivergent
+                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                        : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    }`}
+                  >
+                    {imageSync.statusLabel}
+                  </span>
+                </div>
+
+                {imageSync.warningMessage && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                    <p className="text-[11px] leading-relaxed">{imageSync.warningMessage}</p>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 space-y-2">
+                    <span className="block text-[10px] font-mono uppercase text-stone-500 font-semibold">
+                      Featured Hero Image (Article &amp; LCP Preload)
+                    </span>
+                    <div className="aspect-video rounded-md overflow-hidden bg-stone-100 border border-stone-200 flex items-center justify-center">
+                      {!featuredBroken ? (
+                        <img
+                          src={article.featuredImage}
+                          alt={article.imageAlt || article.title}
+                          onError={() => setFeaturedBroken(true)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-[11px] font-mono text-stone-500 px-2 text-center">
+                          Preview unavailable in browser
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-mono text-[10px] text-stone-700 break-all">
+                      {resolvedFeaturedImage}
+                    </p>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 space-y-2">
+                    <span className="block text-[10px] font-mono uppercase text-stone-500 font-semibold">
+                      Social Image (og:image / twitter:image / JSON-LD)
+                    </span>
+                    <div className="aspect-video rounded-md overflow-hidden bg-stone-100 border border-stone-200 flex items-center justify-center">
+                      {!socialBroken ? (
+                        <img
+                          src={resolvedSocialImage}
+                          alt={article.imageAlt || article.title}
+                          onError={() => setSocialBroken(true)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-[11px] font-mono text-stone-500 px-2 text-center">
+                          Preview unavailable in browser
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-mono text-[10px] text-stone-700 break-all">
+                      {resolvedSocialImage}
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>

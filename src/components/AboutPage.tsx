@@ -70,16 +70,16 @@ export const AboutPage: React.FC<AboutPageProps> = ({
           </h1>
 
           <p className="text-lg sm:text-xl text-stone-600 leading-relaxed max-w-3xl">
-            EIRVAN is an independent digital publication covering Technology, Business, Lifestyle, Education, and News with named contributors, primary citations, and transparent editorial policies.
+            EIRVAN publishes practical, evidence-based guides, useful tools, and analytical explainers across five desks: Technology, Business, Education, Lifestyle, and News.
           </p>
 
           <div className="pt-1 flex flex-wrap items-center gap-4 text-xs text-stone-600 font-medium">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-blue-900" aria-hidden="true" />
-              <span>Primary Source Citations</span>
+              <span>Evidence-Based Guidance</span>
             </span>
             <span aria-hidden="true" className="text-stone-300">·</span>
-            <span>Named Human Editorial Review</span>
+            <span>Collective &amp; Contributor Review</span>
             <span aria-hidden="true" className="text-stone-300">·</span>
             <span>Sponsored Placements Explicitly Labeled</span>
           </div>
@@ -101,7 +101,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
             />
           </div>
           <figcaption className="text-xs font-serif italic text-stone-500">
-            Fig. 1 — EIRVAN editorial research desk, tracing reporting directly to technical proceedings, market filings, and clinical trial registries.
+            Fig. 1 — EIRVAN editorial workspace focused on clear documentation, primary-source verification, and practical reader tools.
           </figcaption>
         </figure>
 
@@ -112,19 +112,19 @@ export const AboutPage: React.FC<AboutPageProps> = ({
               Publishing Charter
             </span>
             <h2 id="mission-heading" className="text-2xl sm:text-3xl font-serif font-bold text-stone-900">
-              Clarity Over Click Velocity
+              Practical Clarity Over Click Velocity
             </h2>
           </div>
 
           <div className="prose-editorial max-w-prose">
             <p>
-              Modern digital publishing frequently rewards speed over accuracy—recycling press releases, headline fragments, and unverified preprints without context. EIRVAN exists to slow the analytical cycle down until claims can be traced to primary evidence.
+              Digital publishing often trades depth for volume—repeating surface-level summaries without verifying original documentation or giving readers usable frameworks. EIRVAN slows the editorial cycle down to publish thoroughly checked guides, interactive tools, and clear explainers.
             </p>
             <p>
-              Across hardware physics, market microstructure, cognitive science, preventive health, and global industrial policy, every briefing is written for readers who expect precise numbers, cited sources, and explicit separation between reporting and advertising.
+              Across Technology, Business, Education, Lifestyle, and News, every published piece states its sources transparently, distinguishes verified fact from practical estimation, and separates independent editorial content from advertising or sponsorship.
             </p>
             <blockquote>
-              &ldquo;Trace every quantitative claim directly to its primary paper, regulatory filing, or registered clinical endpoint—and state clearly what remains uncertain.&rdquo;
+              &ldquo;Ground every practical recommendation in verifiable documentation, state assumptions plainly, and keep editorial judgment independent of commercial partners.&rdquo;
             </blockquote>
           </div>
         </section>
@@ -180,62 +180,113 @@ export const AboutPage: React.FC<AboutPageProps> = ({
           </div>
         </section>
 
-        {/* Masthead Contributors */}
+        {/* Masthead Contributors & Collective Desk */}
         <section aria-labelledby="masthead-heading" className="space-y-6">
           <div className="border-b border-stone-200 pb-4">
             <span className="text-xs font-mono uppercase tracking-widest text-stone-500 block mb-1">
               Editorial Masthead
             </span>
             <h2 id="masthead-heading" className="text-2xl sm:text-3xl font-serif font-bold text-stone-900">
-              Editors &amp; Contributing Analysts
+              Editorial Desk &amp; Desk Contributors
             </h2>
+            <p className="text-sm text-stone-600 mt-1">
+              Staff-produced guides and calculators are published under the collective EIRVAN Editorial Desk byline; subject contributors cover specialized desks as assigned.
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            {activeAuthors.map(author => (
-              <div
-                key={author.id}
-                className="bg-white rounded-2xl p-6 border border-stone-200 flex flex-col justify-between space-y-4"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center gap-4">
-                    <Link href={`/author/${author.slug}`} className="w-14 h-14 rounded-full overflow-hidden border border-stone-200 shrink-0 block">
-                      <ResponsiveImage
-                        src={author.avatar}
-                        alt={author.name}
-                        width={160}
-                        height={160}
-                        sizes="56px"
-                        preferredWidth={160}
-                        className="w-full h-full object-cover"
-                      />
-                    </Link>
-                    <div>
-                      <h3 className="text-lg font-serif font-bold text-stone-900">
-                        <Link href={`/author/${author.slug}`} className="hover:text-blue-900 hover:underline">
-                          {author.name}
-                        </Link>
-                      </h3>
-                      <span className="text-xs text-stone-600 block">
-                        {author.role}
-                      </span>
+          {(() => {
+            const deskCollective = activeAuthors.filter(a => a.slug === 'editorial-desk');
+            const contributors = activeAuthors.filter(a => a.slug !== 'editorial-desk');
+            return (
+              <div className="space-y-6">
+                {deskCollective.map(desk => (
+                  <div
+                    key={desk.id}
+                    className="bg-white rounded-2xl p-6 border-2 border-blue-900/20 flex flex-col sm:flex-row sm:items-center justify-between gap-5"
+                  >
+                    <div className="flex items-start sm:items-center gap-4">
+                      <Link href={`/author/${desk.slug}`} className="w-14 h-14 rounded-xl overflow-hidden border border-stone-200 shrink-0 block bg-stone-50">
+                        <ResponsiveImage
+                          src={desk.avatar}
+                          alt={desk.name}
+                          width={160}
+                          height={160}
+                          sizes="56px"
+                          preferredWidth={160}
+                          className="w-full h-full object-cover"
+                        />
+                      </Link>
+                      <div className="space-y-1">
+                        <span className="text-[11px] font-mono uppercase tracking-wider text-blue-900 font-semibold block">
+                          Collective Staff Byline
+                        </span>
+                        <h3 className="text-lg font-serif font-bold text-stone-900">
+                          <Link href={`/author/${desk.slug}`} className="hover:text-blue-900 hover:underline">
+                            {desk.name}
+                          </Link>
+                        </h3>
+                        <p className="text-sm text-stone-600 leading-relaxed max-w-2xl">
+                          {desk.shortBio}
+                        </p>
+                      </div>
                     </div>
+                    <Link
+                      href={`/author/${desk.slug}`}
+                      className="text-xs font-semibold text-blue-900 hover:underline whitespace-nowrap self-start sm:self-center"
+                    >
+                      View Desk Archive →
+                    </Link>
                   </div>
+                ))}
 
-                  <p className="text-sm text-stone-600 leading-relaxed">
-                    {author.shortBio}
-                  </p>
-                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                  {contributors.map(author => (
+                    <div
+                      key={author.id}
+                      className="bg-white rounded-2xl p-6 border border-stone-200 flex flex-col justify-between space-y-4"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-center gap-4">
+                          <Link href={`/author/${author.slug}`} className="w-14 h-14 rounded-full overflow-hidden border border-stone-200 shrink-0 block">
+                            <ResponsiveImage
+                              src={author.avatar}
+                              alt={author.name}
+                              width={160}
+                              height={160}
+                              sizes="56px"
+                              preferredWidth={160}
+                              className="w-full h-full object-cover"
+                            />
+                          </Link>
+                          <div>
+                            <h3 className="text-lg font-serif font-bold text-stone-900">
+                              <Link href={`/author/${author.slug}`} className="hover:text-blue-900 hover:underline">
+                                {author.name}
+                              </Link>
+                            </h3>
+                            <span className="text-xs text-stone-600 block">
+                              {author.role}
+                            </span>
+                          </div>
+                        </div>
 
-                <div className="pt-3 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500 font-mono">
-                  <span>{author.department}</span>
-                  <Link href={`/author/${author.slug}`} className="text-blue-900 font-sans font-semibold hover:underline">
-                    View Dossier →
-                  </Link>
+                        <p className="text-sm text-stone-600 leading-relaxed">
+                          {author.shortBio}
+                        </p>
+                      </div>
+
+                      <div className="pt-3 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500 font-mono">
+                        <span>{author.department}</span>
+                        <Link href={`/author/${author.slug}`} className="text-blue-900 font-sans font-semibold hover:underline">
+                          View Profile →
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            ))}
-          </div>
+            );
+          })()}
         </section>
 
         {/* Secondary Craft Highlight */}

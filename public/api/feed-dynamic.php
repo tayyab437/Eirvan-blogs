@@ -9,6 +9,8 @@ declare(strict_types=1);
  * to the prebuilt static XML files on disk if Firestore is unreachable.
  */
 
+require_once __DIR__ . '/lib/categories-firestore.php';
+
 const FEED_SITE_URL = 'https://eirvan.com';
 const FEED_SITE_NAME = 'EIRVAN';
 const FEED_DEFAULT_IMAGE = FEED_SITE_URL . '/images/editorial/about-library-1200.jpg';
@@ -209,21 +211,10 @@ function fetchPublishedArticles(array $cfg): ?array
     return $list;
 }
 
-function normCatSlug(string $raw): array
+function normCatSlug(string $raw, array $hubs): array
 {
-    $map = [
-        'technology' => ['Technology', 'technology'],
-        'technology & ai' => ['Technology', 'technology'],
-        'business' => ['Business', 'business'],
-        'global markets & finance' => ['Business', 'business'],
-        'lifestyle' => ['Lifestyle', 'lifestyle'],
-        'biotech & longevity' => ['Lifestyle', 'lifestyle'],
-        'education' => ['Education', 'education'],
-        'productivity & mindset' => ['Education', 'education'],
-        'future of work' => ['Education', 'education'],
-        'news' => ['News', 'news'],
-    ];
-    return $map[strtolower(trim($raw))] ?? ['Technology', 'technology'];
+    $resolved = eirvanResolveCategoryForArticle($hubs, $raw);
+    return [$resolved['name'], $resolved['slug']];
 }
 
 function absImage(string $url): string
@@ -312,11 +303,97 @@ function fetchPublishedDigitalProducts(array $cfg): array
     return $list;
 }
 
+function countEnabledToolsInArticles(array $articles): int
+{
+    $count = 0;
+    foreach ($articles as $art) {
+        if (!empty($art['tools']) && is_array($art['tools'])) {
+            foreach ($art['tools'] as $t) {
+                if (is_array($t) && !empty($t['title']) && (!array_key_exists('isEnabled', $t) || !empty($t['isEnabled']))) {
+                    $count++;
+                }
+            }
+        }
+    }
+    return $count;
+}
+
+function countPublishedStoreAffiliates(array $cfg): int
+{
+    $url = sprintf(
+        'https://firestore.googleapis.com/v1/projects/%s/databases/%s/documents:runQuery?key=%s',
+        rawurlencode($cfg['projectId']),
+        rawurlencode($cfg['firestoreDatabaseId']),
+        rawurlencode($cfg['apiKey'])
+    );
+    $body = json_encode([
+        'structuredQuery' => [
+            'from' => [['collectionId' => 'affiliateProducts']],
+            'where' => [
+                'compositeFilter' => [
+                    'op' => 'AND',
+                    'filters' => [
+                        ['fieldFilter' => ['field' => ['fieldPath' => 'status'], 'op' => 'EQUAL', 'value' => ['stringValue' => 'published']]],
+                        ['fieldFilter' => ['field' => ['fieldPath' => 'showInStore'], 'op' => 'EQUAL', 'value' => ['booleanValue' => true]]],
+                    ],
+                ],
+            ],
+            'limit' => 50,
+        ],
+    ]);
+    if ($body === false || !function_exists('curl_init')) {
+        return 0;
+    }
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => $body,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT => 4,
+        CURLOPT_SSL_VERIFYPEER => true,
+    ]);
+    $r = curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($status < 200 || $status >= 300 || !is_string($r) || $r === '') {
+        return 0;
+    }
+    $rows = json_decode($r, true);
+    if (!is_array($rows)) {
+        return 0;
+    }
+    $count = 0;
+    foreach ($rows as $row) {
+        if (!empty($row['document']['fields'])) {
+            $count++;
+        }
+    }
+    return $count;
+}
+
+function deriveSafeAuthorSlug(array $art): string
+{
+    $rawSlug = trim((string)($art['author']['slug'] ?? ''));
+    if ($rawSlug !== '') {
+        return trim((string)preg_replace('/[^a-z0-9-]+/i', '-', strtolower($rawSlug)), '-');
+    }
+    $rawName = trim((string)($art['author']['name'] ?? 'EIRVAN Editorial Desk'));
+    $stripped = preg_replace('/^(?:dr|mr|ms|mrs)\.?\s+/i', '', $rawName) ?? $rawName;
+    if (stripos($stripped, 'eirvan editorial desk') !== false || stripos($stripped, 'editorial desk') !== false) {
+        return 'editorial-desk';
+    }
+    $slug = trim((string)preg_replace('/[^a-z0-9]+/i', '-', strtolower($stripped)), '-');
+    return $slug !== '' ? $slug : 'editorial-desk';
+}
+
 $cfg = loadConfig();
 if ($cfg === null) {
     serveStaticFallback($type);
 }
 
+$hubs = eirvanFetchFirestoreCategories($cfg);
 $articles = fetchPublishedArticles($cfg);
 if ($articles === null) {
     serveStaticFallback($type);
@@ -324,25 +401,44 @@ if ($articles === null) {
 
 if ($type === 'sitemap') {
     $today = gmdate('Y-m-d');
+    $pageSize = 6;
     $urls = [];
+
+    $digitalProducts = fetchPublishedDigitalProducts($cfg);
+    $storeAffiliateCount = countPublishedStoreAffiliates($cfg);
+    $enabledToolsCount = countEnabledToolsInArticles($articles);
+    $storeItemCount = count($digitalProducts) + $storeAffiliateCount;
 
     if (count($articles) > 0) {
         $urls[] = ['loc' => FEED_SITE_URL . '/', 'lastmod' => $today, 'changefreq' => 'daily', 'priority' => '1.0'];
+        $totalHomePages = (int)max(1, ceil(count($articles) / $pageSize));
+        for ($p = 2; p <= $totalHomePages; p++) {
+            $urls[] = ['loc' => FEED_SITE_URL . '/page/' . $p, 'lastmod' => $today, 'changefreq' => 'daily', 'priority' => '0.6'];
+        }
     }
 
-    $urls[] = ['loc' => FEED_SITE_URL . '/tools', 'lastmod' => $today, 'changefreq' => 'weekly', 'priority' => '0.8'];
-    $urls[] = ['loc' => FEED_SITE_URL . '/store', 'lastmod' => $today, 'changefreq' => 'weekly', 'priority' => '0.8'];
+    if ($enabledToolsCount > 0) {
+        $urls[] = ['loc' => FEED_SITE_URL . '/tools', 'lastmod' => $today, 'changefreq' => 'weekly', 'priority' => '0.8'];
+    }
+    if ($storeItemCount > 0) {
+        $urls[] = ['loc' => FEED_SITE_URL . '/store', 'lastmod' => $today, 'changefreq' => 'weekly', 'priority' => '0.8'];
+    }
 
     foreach (['about', 'editorial-policy', 'corrections-policy', 'contact', 'advertise', 'privacy', 'terms'] as $sr) {
         $urls[] = ['loc' => FEED_SITE_URL . '/' . $sr, 'lastmod' => $today, 'changefreq' => 'monthly', 'priority' => '0.6'];
     }
 
-    $catCounts = ['technology' => 0, 'business' => 0, 'lifestyle' => 0, 'education' => 0, 'news' => 0];
+    $catCounts = [];
+    foreach ($hubs as $h) {
+        $catCounts[(string)$h['slug']] = 0;
+    }
     $authorSet = [];
     foreach ($articles as $art) {
-        [, $cSlug] = normCatSlug((string)($art['category'] ?? 'Technology'));
-        $catCounts[$cSlug] = ($catCounts[$cSlug] ?? 0) + 1;
-        $aSlug = (string)($art['author']['slug'] ?? '');
+        [, $cSlug] = normCatSlug((string)($art['category'] ?? ''), $hubs);
+        if ($cSlug !== '') {
+            $catCounts[$cSlug] = ($catCounts[$cSlug] ?? 0) + 1;
+        }
+        $aSlug = deriveSafeAuthorSlug($art);
         if ($aSlug !== '') {
             $authorSet[$aSlug] = true;
         }
@@ -351,6 +447,10 @@ if ($type === 'sitemap') {
     foreach ($catCounts as $cSlug => $cnt) {
         if ($cnt > 0) {
             $urls[] = ['loc' => FEED_SITE_URL . '/category/' . $cSlug, 'lastmod' => $today, 'changefreq' => 'daily', 'priority' => '0.9'];
+            $totalCatPages = (int)max(1, ceil($cnt / $pageSize));
+            for ($p = 2; $p <= $totalCatPages; p++) {
+                $urls[] = ['loc' => FEED_SITE_URL . '/category/' . $cSlug . '/page/' . $p, 'lastmod' => $today, 'changefreq' => 'weekly', 'priority' => '0.6'];
+            }
         }
     }
     foreach (array_keys($authorSet) as $aSlug) {
@@ -363,6 +463,10 @@ if ($type === 'sitemap') {
         $lastmodTs = strtotime($lastmodRaw);
         $lastmod = $lastmodTs !== false ? gmdate('Y-m-d', $lastmodTs) : $today;
         $img = absImage((string)($art['featuredImage'] ?? $art['socialImage'] ?? ''));
+        $caption = trim((string)($art['imageAlt'] ?? ''));
+        if ($caption === '') {
+            $caption = (string)$art['title'];
+        }
         $urls[] = [
             'loc' => FEED_SITE_URL . '/articles/' . $slug,
             'lastmod' => $lastmod,
@@ -370,10 +474,10 @@ if ($type === 'sitemap') {
             'priority' => !empty($art['isFeatured']) ? '0.95' : '0.85',
             'image' => $img,
             'imageTitle' => (string)$art['title'],
+            'imageCaption' => $caption,
         ];
     }
 
-    $digitalProducts = fetchPublishedDigitalProducts($cfg);
     foreach ($digitalProducts as $prod) {
         $pSlug = (string)$prod['slug'];
         $lastmodRaw = (string)($prod['updatedAt'] ?? $prod['publishedAt'] ?? $today);
@@ -387,6 +491,7 @@ if ($type === 'sitemap') {
             'priority' => !empty($prod['isFeatured']) ? '0.85' : '0.75',
             'image' => $pImg,
             'imageTitle' => (string)$prod['title'],
+            'imageCaption' => (string)$prod['title'],
         ];
     }
 
@@ -407,6 +512,7 @@ if ($type === 'sitemap') {
             echo "    <image:image>\n";
             echo "      <image:loc>" . xmlEscape($u['image']) . "</image:loc>\n";
             echo "      <image:title>" . xmlEscape((string)($u['imageTitle'] ?? '')) . "</image:title>\n";
+            echo "      <image:caption>" . xmlEscape((string)($u['imageCaption'] ?? $u['imageTitle'] ?? '')) . "</image:caption>\n";
             echo "    </image:image>\n";
         }
         echo "  </url>\n";
@@ -435,7 +541,7 @@ echo "    <atom:link href=\"" . FEED_SITE_URL . "/rss.xml\" rel=\"self\" type=\"
 foreach (array_slice($articles, 0, 50) as $art) {
     $link = FEED_SITE_URL . '/articles/' . (string)$art['slug'];
     $pubTs = strtotime((string)($art['publishedAt'] ?? $art['updatedAt'] ?? '')) ?: time();
-    [$catName] = normCatSlug((string)($art['category'] ?? 'Technology'));
+    [$catName] = normCatSlug((string)($art['category'] ?? ''), $hubs);
     $authorName = (string)($art['author']['name'] ?? 'EIRVAN Editorial Desk');
     $desc = (string)($art['metaDescription'] ?? $art['summary'] ?? '');
 

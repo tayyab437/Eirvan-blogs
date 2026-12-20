@@ -7,8 +7,8 @@ import DOMPurify, { Config } from 'dompurify';
  */
 const SANITIZE_CONFIG: Config = {
   ALLOWED_TAGS: [
-    // Headings
-    'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    // Headings (top-level article heading is rendered as H1 by the page shell; embedded body headings start at H2)
+    'h2', 'h3', 'h4', 'h5', 'h6',
     // Structural & Text Elements
     'p', 'span', 'div', 'blockquote', 'hr', 'br',
     'strong', 'b', 'em', 'i', 'u', 's', 'sub', 'sup', 'mark', 'small', 'del', 'ins',
@@ -73,8 +73,18 @@ if (isBrowserDom && typeof DOMPurify?.addHook === 'function') {
   });
 }
 
+/**
+ * Demotes any embedded `<h1>` / `</h1>` tags inside article body HTML to `<h2>` / `</h2>`
+ * while preserving attributes (e.g. id, class) and nested inline formatting, ensuring each
+ * article page contains strictly one visible `<h1>` (the article headline).
+ */
+export function demoteEmbeddedH1Tags(html: string): string {
+  if (!html || typeof html !== 'string') return '';
+  return html.replace(/<(\/?)h1(?=\s|>|\/)/gi, '<$1h2');
+}
+
 function sanitizeArticleHtmlSsrFallback(rawHtml: string): string {
-  return rawHtml
+  return demoteEmbeddedH1Tags(rawHtml)
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
     .replace(/<\/?(?:iframe|frame|object|embed|base|form|input|button)\b[^>]*>/gi, '')
@@ -86,15 +96,16 @@ function sanitizeArticleHtmlSsrFallback(rawHtml: string): string {
 /**
  * Sanitizes arbitrary HTML strings using DOMPurify with the editorial allowlist.
  * Guarantees zero script execution, removes dangerous protocols (javascript:),
- * and prevents event handler attribute injection.
+ * demotes duplicate embedded H1 headings to H2, and prevents event handler injection.
  */
 export function sanitizeArticleHtml(rawHtml: string): string {
   if (!rawHtml || typeof rawHtml !== 'string') {
     return '';
   }
+  const normalizedHtml = demoteEmbeddedH1Tags(rawHtml);
   if (isBrowserDom) {
-    return String(DOMPurify.sanitize(rawHtml, SANITIZE_CONFIG));
+    return String(DOMPurify.sanitize(normalizedHtml, SANITIZE_CONFIG));
   }
-  return sanitizeArticleHtmlSsrFallback(rawHtml);
+  return sanitizeArticleHtmlSsrFallback(normalizedHtml);
 }
 

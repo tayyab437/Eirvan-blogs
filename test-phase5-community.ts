@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   buildSubscribersCsv,
   canSubmitReplyToComment,
+  computeCommunityAnalytics,
   computePersonalizedRecommendations,
   containsDangerousHtmlOrScript,
   escapeCsvCell,
@@ -167,12 +168,20 @@ function runPhase5CommunityTests() {
   assert.equal(normalizeCommunitySettings({ maxCommentLength: 99999 }).maxCommentLength, 1500);
   assert.equal(normalizeCommunitySettings({ maxCommentLength: 1800 }).maxCommentLength, 1800);
 
-  // 6. Routing, SEO noindex & Display Ad blocking on /account
+  // 6. Routing, SEO noindex & Display Ad blocking on /account and form overlays
   const accountRoute = parseRoute('/account');
   assert.equal(accountRoute.routeType, 'account');
   const accountSeo = buildRouteHeadMetadata(accountRoute);
   assert.equal(accountSeo.robots, 'noindex, nofollow');
   assert.equal(isRouteEligibleForDisplayAds({ routeType: 'account', pathname: '/account' }), false);
+  assert.equal(
+    isRouteEligibleForDisplayAds({
+      routeType: 'home',
+      pathname: '/',
+      hasFormOverlayOpen: true
+    }),
+    false
+  );
 
   // 7. Personalized recommendations integrating Articles + Affiliate Marketing + Active Sponsorships
   const recs = computePersonalizedRecommendations({
@@ -272,7 +281,70 @@ function runPhase5CommunityTests() {
   assert.equal(recs.affiliateRecommendations.length, 1);
   assert.equal(recs.sponsoredPlacements.length, 1);
 
-  console.log('[PASS] Phase 5 community, CSV safety, personalization & ad-isolation checks passed.');
+  // 8. Admin Engagement Analytics breakdown
+  const analytics = computeCommunityAnalytics({
+    comments: [
+      {
+        id: 'c1',
+        articleId: 'art-tech',
+        articleSlug: 'tech',
+        articleTitle: 'Optics',
+        authorUid: 'u1',
+        authorDisplayName: 'Alex',
+        body: 'Great analysis',
+        status: 'approved',
+        createdAt: '2026-12-11T10:00:00Z',
+        updatedAt: '2026-12-11T10:00:00Z'
+      },
+      {
+        id: 'c2',
+        articleId: 'art-tech',
+        articleSlug: 'tech',
+        articleTitle: 'Optics',
+        authorUid: 'u2',
+        authorDisplayName: 'Sam',
+        body: 'Follow-up question',
+        status: 'pending',
+        createdAt: '2026-12-11T10:05:00Z',
+        updatedAt: '2026-12-11T10:05:00Z'
+      }
+    ],
+    subscribers: [
+      {
+        id: emailRes.emailHash,
+        email: 'reader@example.com',
+        emailHash: emailRes.emailHash,
+        status: 'verified',
+        verified: true,
+        consentGranted: true,
+        source: 'account',
+        preferredTopics: ['Technology'],
+        createdAt: '2026-12-11T10:00:00Z',
+        updatedAt: '2026-12-11T10:00:00Z'
+      },
+      {
+        id: 'b'.repeat(64),
+        email: 'optedout@example.com',
+        emailHash: 'b'.repeat(64),
+        status: 'unsubscribed',
+        verified: false,
+        consentGranted: true,
+        source: 'footer',
+        preferredTopics: [],
+        createdAt: '2026-12-11T10:00:00Z',
+        updatedAt: '2026-12-11T10:00:00Z'
+      }
+    ],
+    preferredCategoryLists: [['Technology', 'Business'], ['Technology']]
+  });
+  assert.equal(analytics.commentApprovalRatePct, 100);
+  assert.equal(analytics.topDiscussedArticles[0]?.articleId, 'art-tech');
+  assert.equal(analytics.newsletterBySource.find(s => s.source === 'account')?.count, 1);
+  assert.equal(analytics.newsletterBySource.find(s => s.source === 'footer')?.count, 0);
+  assert.equal(analytics.topReaderTopics[0]?.topic, 'Technology');
+  assert.equal(analytics.topReaderTopics[0]?.readerCount, 2);
+
+  console.log('[PASS] Phase 5 community, CSV safety, analytics, personalization & ad-isolation checks passed.');
 }
 
 runPhase5CommunityTests();

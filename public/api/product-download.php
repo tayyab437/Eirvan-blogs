@@ -45,7 +45,8 @@ if ($productId === '' && $slug === '') {
 
 $bearerToken = eirvanExtractBearerToken();
 $callerClaims = $bearerToken !== '' ? eirvanVerifyFirebaseIdToken($bearerToken, $cfg['projectId']) : null;
-$isCallerAdmin = $callerClaims !== null && eirvanIsVerifiedAdmin($cfg, $callerClaims);
+$staffAccess = $callerClaims !== null ? eirvanResolveStaffAccess($cfg, $callerClaims) : null;
+$isCallerAdmin = $staffAccess !== null && in_array($staffAccess['canonicalRole'], ['super_admin', 'admin'], true);
 
 $product = eirvanFetchDigitalProduct($cfg, $productId, $slug, $callerClaims ? $callerClaims['idToken'] : null);
 if ($product === null || empty($product['id'])) {
@@ -157,16 +158,24 @@ if ($manifestFile === null || empty($manifestFile['storageKey'])) {
 }
 
 $storageKey = basename((string)$manifestFile['storageKey']);
-$filesDir = realpath(eirvanGetProtectedBaseDir() . '/files');
-if ($filesDir === false || is_link($filesDir)) {
+$baseDir = eirvanGetProtectedBaseDir();
+$rawFilesDir = $baseDir . '/files';
+clearstatcache(true, $baseDir);
+clearstatcache(true, $rawFilesDir);
+if (is_link($baseDir) || is_link($rawFilesDir)) {
+    sendDownloadError(500, 'Protected storage directory link configuration is invalid.');
+}
+$filesDir = realpath($rawFilesDir);
+if ($filesDir === false || is_link($filesDir) || !is_dir($filesDir)) {
     sendDownloadError(500, 'Protected storage directory unavailable.');
 }
 $candidatePath = $filesDir . DIRECTORY_SEPARATOR . $storageKey;
+clearstatcache(true, $candidatePath);
 if (is_link($candidatePath)) {
     sendDownloadError(403, 'Protected file link configuration is invalid.');
 }
 $diskPath = realpath($candidatePath);
-if ($diskPath === false || strpos($diskPath, $filesDir . DIRECTORY_SEPARATOR) !== 0 || !is_file($diskPath) || is_link($diskPath)) {
+if ($diskPath === false || !eirvanProductIsPathStrictlyInsideBase($diskPath, $filesDir) || !is_file($diskPath) || is_link($diskPath)) {
     sendDownloadError(404, 'Protected file not found on storage volume.');
 }
 

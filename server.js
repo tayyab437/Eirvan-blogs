@@ -1158,24 +1158,25 @@ var init_communityDefaults = __esm({
 });
 
 // src/data/categories.ts
-function normalizeCategoryName(input) {
-  const fallback = CATEGORY_HUBS[0]?.name || "Technology";
-  if (!input) return fallback;
-  const key = input.trim().toLowerCase();
-  const direct = CATEGORY_HUBS.find(
-    (c) => c.name.toLowerCase() === key || c.slug.toLowerCase() === key || c.shortLabel.toLowerCase() === key
-  );
-  if (direct) return direct.name;
-  const alias = LEGACY_CATEGORY_ALIASES[key];
-  if (alias) {
-    const aliasHub = CATEGORY_HUBS.find((c) => c.name.toLowerCase() === alias.toLowerCase());
-    if (aliasHub) return aliasHub.name;
-  }
-  return fallback;
+function slugifyCategorySlug(input) {
+  return (input || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 100);
 }
-function getCategoryHubByName(name) {
-  const normalized = normalizeCategoryName(name);
-  return CATEGORY_HUBS.find((c) => c.name.toLowerCase() === normalized.toLowerCase()) || CATEGORY_HUBS[0];
+function findCategoryHubForArticle(name, hubs = CATEGORY_HUBS) {
+  if (!name || !name.trim()) return void 0;
+  const clean = name.trim().toLowerCase();
+  const slugified = slugifyCategorySlug(name);
+  const direct = hubs.find(
+    (c) => c.name.toLowerCase() === clean || c.slug.toLowerCase() === clean || c.slug.toLowerCase() === slugified || c.shortLabel.toLowerCase() === clean
+  );
+  if (direct) return direct;
+  const mappedName = LEGACY_CATEGORY_ALIASES[clean] || LEGACY_CATEGORY_ALIASES[slugified];
+  if (mappedName) {
+    return hubs.find((c) => c.name.toLowerCase() === mappedName.toLowerCase());
+  }
+  return void 0;
+}
+function getCategoryHubByName(name, hubs = CATEGORY_HUBS) {
+  return findCategoryHubForArticle(name, hubs) || hubs[0] || CATEGORY_HUBS[0];
 }
 var DEFAULT_CATEGORY_HUBS, CATEGORY_HUBS, LEGACY_CATEGORY_ALIASES;
 var init_categories = __esm({
@@ -1187,21 +1188,21 @@ var init_categories = __esm({
         name: "Technology",
         shortLabel: "Technology",
         order: 0,
-        kicker: "Deep Computing \xB7 Silicon \xB7 Photonics",
-        headline: "Hardware Physics & Frontier Computing",
-        description: "Investigative technical briefings examining neuromorphic architectures, co-packaged optical interconnects, wafer lithography, and sub-milliwatt edge intelligence.",
-        metaTitle: "Technology Research & Hardware Architecture Analysis",
-        metaDescription: "In-depth analysis of neuromorphic silicon, co-packaged photonics, datacenter power architectures, and reproducible hardware benchmarks.",
-        pillarTopic: "Post-von Neumann Hardware & Optical Computing",
-        clusters: ["Neuromorphic Silicon", "Silicon Photonics", "Edge Inference"],
+        kicker: "Web Infrastructure \xB7 Software \xB7 Computing",
+        headline: "Practical Software, Hosting & Systems Guides",
+        description: "Evidence-based comparisons, web hosting evaluations, cloud infrastructure explainers, and practical software selection frameworks.",
+        metaTitle: "Technology Guides: Hosting, Cloud Infrastructure & Software",
+        metaDescription: "Practical technology guides on choosing web hosting, evaluating cloud and server architecture, security trade-offs, and software infrastructure.",
+        pillarTopic: "Practical Web Infrastructure & Computing Systems",
+        clusters: ["Web Hosting & Cloud", "Performance & Security", "Applied AI & Software"],
         faqs: [
           {
-            question: "What defines EIRVAN Technology coverage?",
-            answer: "We focus on foundry-level physics, architecture trade-offs, energy per operation, and production validation timelines rather than consumer launch press releases."
+            question: "What does the EIRVAN Technology desk publish?",
+            answer: "We publish practical buying frameworks, infrastructure comparisons, performance evaluations, and technical explainers focused on reliability, cost, and real-world trade-offs."
           },
           {
-            question: "How are semiconductor performance claims verified?",
-            answer: "Every dispatch cross-references primary peer-reviewed conference papers (ISSCC, IEDM), IEEE proceedings, and published thermal or interconnect benchmarks."
+            question: "How are software and hosting claims verified?",
+            answer: "Guides cross-reference published provider documentation, SLA terms, independent performance standards, and transparent cost modeling."
           }
         ]
       },
@@ -1211,21 +1212,21 @@ var init_categories = __esm({
         name: "Business",
         shortLabel: "Business",
         order: 1,
-        kicker: "Quantitative Markets \xB7 Capital \xB7 Microstructure",
-        headline: "Capital Allocation & Market Infrastructure",
-        description: "Analytical coverage of algorithmic execution, off-exchange crossing networks, FPGA order matching, institutional liquidity, and sovereign capital allocation.",
-        metaTitle: "Business Strategy, Quantitative Markets & Liquidity Analysis",
-        metaDescription: "Research on algorithmic market microstructure, institutional dark pools, cross-venue liquidity execution, and sovereign balance-sheet strategy.",
-        pillarTopic: "Market Microstructure & Institutional Capital",
-        clusters: ["Algorithmic Execution", "Dark Pool Liquidity", "Sovereign Allocation"],
+        kicker: "Operations \xB7 Digital Strategy \xB7 Economics",
+        headline: "Practical Operations, Strategy & Market Explainers",
+        description: "Analytical explainers and decision guides covering digital business operations, SaaS unit economics, online payments, and financial literacy.",
+        metaTitle: "Business Guides, Strategy Frameworks & Market Explainers",
+        metaDescription: "Practical guides and analytical explainers on digital business models, pricing strategy, operations, and financial infrastructure.",
+        pillarTopic: "Business Operations & Digital Economics",
+        clusters: ["Digital Strategy", "Operations & Pricing", "Market Infrastructure"],
         faqs: [
           {
-            question: "Does EIRVAN Business publish investment recommendations?",
-            answer: "No. All quantitative markets and institutional capital analyses are published strictly for educational and structural understanding, never as individualized financial advice."
+            question: "Does EIRVAN Business publish individualized investment advice?",
+            answer: "No. Business and economics guides are informational and analytical only and do not constitute licensed financial or legal advice."
           },
           {
-            question: "What primary sources underpin EIRVAN financial reporting?",
-            answer: "Analyses draw upon exchange microstructure disclosures, FINRA ATS transparency reports, SEC filings, and peer-reviewed econometrics literature."
+            question: "What topics are prioritized in Business coverage?",
+            answer: "Decision frameworks, total cost of ownership analyses, merchant infrastructure, and evidence-backed operational explainers."
           }
         ]
       },
@@ -1235,21 +1236,21 @@ var init_categories = __esm({
         name: "Lifestyle",
         shortLabel: "Lifestyle",
         order: 2,
-        kicker: "Longevity Science \xB7 Preventive Medicine \xB7 Biology",
-        headline: "Preventive Health & Biological Longevity",
-        description: "Evidence-led reporting on human clinical trials, mitochondrial coenzymes, epigenetic methylation, and sleep-circadian alignment grounded in registered trials.",
-        metaTitle: "Lifestyle, Preventive Biology & Longevity Clinical Trials",
-        metaDescription: "Evidence-based analyses of NAD+ human clinical trials, epigenetic methylation research, vascular health markers, and preventive longevity protocols.",
-        pillarTopic: "Translational Longevity & Preventive Physiology",
-        clusters: ["Clinical Trial Syntheses", "Epigenetic Reprogramming", "Vascular Health"],
+        kicker: "Wellbeing \xB7 Daily Habits \xB7 Evidence",
+        headline: "Mindfulness, Daily Habits & Evidence-Based Wellbeing",
+        description: "Practical, research-informed explainers on mindfulness, spirituality, sleep habits, mental wellbeing, and intentional daily routines grounded in cited studies.",
+        metaTitle: "Lifestyle Guides: Mindfulness, Wellbeing & Daily Habits",
+        metaDescription: "Evidence-informed lifestyle guides examining mindfulness practices, mental wellbeing research, sustainable habits, and practical daily routines.",
+        pillarTopic: "Evidence-Informed Wellbeing & Intentional Living",
+        clusters: ["Mindfulness & Reflection", "Wellbeing Research", "Daily Routines"],
         faqs: [
           {
-            question: "How does EIRVAN evaluate longevity and health studies?",
-            answer: "We explicitly separate early rodent or in-vitro hypotheses from randomized, double-blind, placebo-controlled human trials and registered clinical endpoints."
+            question: "How does EIRVAN approach health and wellbeing topics?",
+            answer: "We summarize peer-reviewed public health, psychology, and clinical findings clearly, note limitations, and direct readers to qualified professionals for medical questions."
           },
           {
-            question: "Are articles in Lifestyle intended as medical guidance?",
-            answer: "No. Every health and biotechnology synthesis includes explicit non-medical-advice disclosures encouraging consultation with qualified physicians."
+            question: "Are Lifestyle articles medical advice?",
+            answer: "No. Educational wellbeing guides summarize general evidence and never substitute for professional medical or psychological care."
           }
         ]
       },
@@ -1259,21 +1260,21 @@ var init_categories = __esm({
         name: "Education",
         shortLabel: "Education",
         order: 3,
-        kicker: "Cognitive Science \xB7 Deep Work \xB7 Learning Systems",
-        headline: "Cognitive Ergonomics & Deliberate Mastery",
-        description: "Research-backed methodologies on attention conservation, ultradian sprint architecture, mesolimbic motivation calibration, and technical skill acquisition.",
-        metaTitle: "Education, Cognitive Neuroscience & Deep Work Playbooks",
-        metaDescription: "Practical guides grounded in cognitive neuroscience covering 90-minute ultradian cycles, attention residue elimination, and deep work ergonomics.",
-        pillarTopic: "Applied Cognitive Neuroscience & Learning Architecture",
-        clusters: ["Ultradian Cycles", "Attention Residue", "Motivation Calibration"],
+        kicker: "Exams \xB7 Accreditation \xB7 Study Tools",
+        headline: "Exam Scoring Tools, Study Guides & Online Learning",
+        description: "Practical guides, official score calculators, accreditation checklists, and funding pathways for IELTS test-takers and online learners.",
+        metaTitle: "Education Guides, IELTS Calculators & Accredited Online Learning",
+        metaDescription: "Practical education guides and interactive tools covering IELTS band score calculation, UK online course accreditation, funding options, and study planning.",
+        pillarTopic: "Exam Tools, Accredited Learning & Study Systems",
+        clusters: ["IELTS Scoring & Prep", "UK Online Courses", "Study Planning"],
         faqs: [
           {
-            question: "What topics belong in EIRVAN Education?",
-            answer: "Deep work protocols, cognitive psychology research, deliberate skill acquisition frameworks, and environmental ergonomics for technical learners."
+            question: "What tools and guides are in EIRVAN Education?",
+            answer: "Official-style score estimation tools, country requirement breakdowns, course accreditation checklists, and structured study guides."
           },
           {
-            question: "How long are EIRVAN methodology guides?",
-            answer: "Each guide is structured with clear step-by-step protocols, scientific study citations, and actionable rest-recovery ratios rather than productivity platitudes."
+            question: "How are exam requirements and course rules checked?",
+            answer: "Education dispatches reference official testing body rubrics, government accreditation registries, and published institutional admissions pages."
           }
         ]
       },
@@ -1283,21 +1284,21 @@ var init_categories = __esm({
         name: "News",
         shortLabel: "News",
         order: 4,
-        kicker: "Briefings \xB7 Standards \xB7 Regulatory Dispatches",
-        headline: "Policy, Foundry & Infrastructure Dispatches",
-        description: "Timely news reporting on global semiconductor capacity expansions, market settlement reforms, AI safety governance, and scientific institutional milestones.",
-        metaTitle: "News Dispatches: Semiconductors, Policy & Market Infrastructure",
-        metaDescription: "Verified reporting on semiconductor manufacturing expansions, global market T+1 settlement architecture, and regulatory milestones.",
-        pillarTopic: "Global Infrastructure, Standards & Regulatory Shifts",
-        clusters: ["Foundry Policy", "Settlement Reform", "Standards Updates"],
+        kicker: "Policy \xB7 Platforms \xB7 Industry Updates",
+        headline: "Technology, Education & Standards Updates",
+        description: "Timely analytical briefings on technology platform changes, testing and accreditation policy updates, regulatory developments, and digital standards.",
+        metaTitle: "News Briefings: Technology, Education Policy & Digital Standards",
+        metaDescription: "Clear analytical reporting on technology platform shifts, education standards, regulatory developments, and primary institutional announcements.",
+        pillarTopic: "Platform Policy, Standards & Regulatory Updates",
+        clusters: ["Tech & Platform Shifts", "Education & Policy", "Industry Standards"],
         faqs: [
           {
-            question: "How is News distinguished from long-form analysis on EIRVAN?",
-            answer: "News dispatches report time-sensitive policy, industry capacity, and regulatory shifts with NewsArticle structured data and primary agency or corporate filings."
+            question: "How is News structured on EIRVAN?",
+            answer: "News briefings focus on verifiable institutional announcements, policy shifts, and primary documents rather than speculative rumor."
           },
           {
-            question: "How does EIRVAN handle updates or corrections to breaking news?",
-            answer: "Every factual update is stamped with an updated publication date and logged transparently under our Corrections Policy."
+            question: "How are factual updates or corrections handled?",
+            answer: "Updates are dated transparently inside the article and governed by our published Corrections Policy."
           }
         ]
       }
@@ -1478,19 +1479,17 @@ var init_authors = __esm({
       {
         id: "auth-001",
         slug: "evelyn-vance",
-        name: "Dr. Evelyn Vance",
-        role: "Principal Hardware Architect & Research Fellow",
+        name: "Evelyn Vance",
+        role: "Technology & Infrastructure Contributor",
         department: "Technology Desk",
-        institution: "EIRVAN Computing & Silicon Desk",
+        institution: "EIRVAN Technology Desk",
         avatar: "/images/authors/evelyn-vance-400.webp",
-        bio: "Dr. Evelyn Vance leads hardware and semiconductor architecture investigations at EIRVAN. With over 15 years in silicon topology design, mixed-signal ASIC fabrication, and photonic interconnect engineering, she focuses on physical compute efficiency and edge inference architectures.",
-        shortBio: "Covers neuromorphic silicon, optical interconnects, and sub-milliwatt edge compute hardware.",
-        location: "Zurich \xB7 Cambridge",
-        expertise: ["Neuromorphic Silicon", "Co-Packaged Optics", "Wafer Lithography", "Edge Computing"],
-        education: "Ph.D. in Applied Physics & VLSI Systems, ETH Zurich",
+        bio: "Evelyn Vance contributes practical analysis on hosting architecture, cloud reliability, developer workflows, and computing hardware for the EIRVAN Technology desk.",
+        shortBio: "Covers hosting infrastructure, software systems, and computing architecture.",
+        location: "London",
+        expertise: ["Web Infrastructure", "Cloud Systems", "Software Architecture", "Hardware"],
+        education: "EIRVAN Technology Desk",
         socialLinks: {
-          twitter: "https://x.com/eirvan",
-          linkedin: "https://linkedin.com/company/eirvan",
           website: "https://eirvan.com/author/evelyn-vance"
         },
         verified: true,
@@ -1500,18 +1499,16 @@ var init_authors = __esm({
         id: "auth-002",
         slug: "marcus-sterling",
         name: "Marcus Sterling",
-        role: "Senior Markets & Microstructure Analyst",
-        department: "Business & Markets Desk",
-        institution: "EIRVAN Quantitative Research Desk",
+        role: "Business & Operations Contributor",
+        department: "Business Desk",
+        institution: "EIRVAN Business Desk",
         avatar: "/images/authors/marcus-sterling-400.webp",
-        bio: "Marcus Sterling analyzes electronic exchange microstructure, deterministic order matching, and institutional liquidity routing. Previously an execution systems analyst covering equity and fixed-income crossing venues, he focuses on transparency and systemic resilience.",
-        shortBio: "Covers market microstructure, FPGA matching engines, and institutional liquidity flows.",
-        location: "London \xB7 New York",
-        expertise: ["Order Book Microstructure", "Crossing Networks", "Settlement Reform", "Liquidity Analysis"],
-        education: "M.Sc. in Mathematical Finance & Econometrics, University of Oxford",
+        bio: "Marcus Sterling covers business strategy, digital commerce operations, pricing models, and market structure explainers for EIRVAN Business.",
+        shortBio: "Covers digital business strategy, operations, and market infrastructure.",
+        location: "London",
+        expertise: ["Business Operations", "Digital Strategy", "Pricing Models", "Market Analysis"],
+        education: "EIRVAN Business Desk",
         socialLinks: {
-          twitter: "https://x.com/eirvan",
-          linkedin: "https://linkedin.com/company/eirvan",
           website: "https://eirvan.com/author/marcus-sterling"
         },
         verified: true,
@@ -1520,19 +1517,17 @@ var init_authors = __esm({
       {
         id: "auth-003",
         slug: "clara-thorne",
-        name: "Dr. Clara Thorne",
-        role: "Cognitive Neuroscientist & Learning Systems Editor",
+        name: "Clara Thorne",
+        role: "Education & Learning Systems Contributor",
         department: "Education Desk",
-        institution: "EIRVAN Learning & Cognition Desk",
+        institution: "EIRVAN Education Desk",
         avatar: "/images/authors/clara-thorne-400.webp",
-        bio: "Dr. Clara Thorne researches applied cognitive neuroscience, ultradian rest-activity cycles, and deliberate skill acquisition environments. Her work examines how knowledge workers and technical teams can reduce context-switching residue.",
-        shortBio: "Covers cognitive ergonomics, ultradian focus cycles, and research-backed learning protocols.",
-        location: "San Francisco \xB7 Boston",
-        expertise: ["Cognitive Endurance", "Ultradian Rhythms", "Attention Architecture", "Deep Work Systems"],
-        education: "Ph.D. in Cognitive Neuroscience, Stanford University",
+        bio: "Clara Thorne writes study planning guides, assessment explainers, and accredited online learning resources for the EIRVAN Education desk.",
+        shortBio: "Covers exam frameworks, accredited online learning, and structured study guides.",
+        location: "Cambridge",
+        expertise: ["Study Frameworks", "Language Testing", "Accredited Learning", "Focus Systems"],
+        education: "EIRVAN Education Desk",
         socialLinks: {
-          twitter: "https://x.com/eirvan",
-          linkedin: "https://linkedin.com/company/eirvan",
           website: "https://eirvan.com/author/clara-thorne"
         },
         verified: true,
@@ -1541,19 +1536,17 @@ var init_authors = __esm({
       {
         id: "auth-004",
         slug: "aris-thorne",
-        name: "Dr. Aris Thorne",
-        role: "Molecular Biologist & Translational Medicine Editor",
-        department: "Lifestyle & Longevity Desk",
-        institution: "EIRVAN Life Sciences Desk",
+        name: "Aris Thorne",
+        role: "Lifestyle & Wellbeing Contributor",
+        department: "Lifestyle Desk",
+        institution: "EIRVAN Lifestyle Desk",
         avatar: "/images/authors/aris-thorne-400.webp",
-        bio: "Dr. Aris Thorne evaluates human clinical trials on cellular metabolism, NAD+ biosynthesis, and targeted epigenetic interventions. His reporting distinguishes early laboratory findings from validated human clinical endpoints.",
-        shortBio: "Covers human longevity trials, mitochondrial biology, and epigenetic clock research.",
-        location: "Boston \xB7 Stockholm",
-        expertise: ["Cellular Senescence", "Epigenetic Methylation", "Clinical Trial Design", "Mitochondrial Biology"],
-        education: "Ph.D. in Molecular & Cellular Biology, Harvard University",
+        bio: "Aris Thorne covers evidence-informed habits, mindfulness practices, sleep routines, and mental wellbeing explainers for EIRVAN Lifestyle.",
+        shortBio: "Covers mindfulness research, daily habits, and evidence-informed wellbeing.",
+        location: "Boston",
+        expertise: ["Mindfulness Practices", "Wellbeing Evidence", "Sleep & Recovery", "Daily Routines"],
+        education: "EIRVAN Lifestyle Desk",
         socialLinks: {
-          twitter: "https://x.com/eirvan",
-          linkedin: "https://linkedin.com/company/eirvan",
           website: "https://eirvan.com/author/aris-thorne"
         },
         verified: true,
@@ -1563,18 +1556,16 @@ var init_authors = __esm({
         id: "auth-005",
         slug: "elena-rostova",
         name: "Elena Rostova",
-        role: "Senior Systems & Ergonomics Correspondent",
-        department: "Education & News Desk",
-        institution: "EIRVAN Systems & Policy Desk",
+        role: "Policy & Systems Contributor",
+        department: "News & Education Desk",
+        institution: "EIRVAN Policy & Standards Desk",
         avatar: "/images/authors/elena-rostova-400.webp",
-        bio: "Elena Rostova reports on workplace ergonomics, technical learning architectures, and semiconductor industrial policy. She specializes in translating primary regulatory filings and neuroscience studies into structured field guides.",
-        shortBio: "Covers workplace ergonomics, industrial policy, and sustained technical focus.",
-        location: "Geneva \xB7 New York",
-        expertise: ["Cognitive Ergonomics", "Industrial Policy", "Technical Learning", "Focus Protocols"],
-        education: "M.Sc. in Human-Computer Interaction, EPFL Lausanne",
+        bio: "Elena Rostova contributes briefings on digital policy, online education standards, and workplace systems across the EIRVAN News and Education desks.",
+        shortBio: "Covers platform policy, education standards, and operational systems.",
+        location: "Geneva",
+        expertise: ["Digital Policy", "Education Standards", "Work Systems", "Briefings"],
+        education: "EIRVAN Editorial Masthead",
         socialLinks: {
-          twitter: "https://x.com/eirvan",
-          linkedin: "https://linkedin.com/company/eirvan",
           website: "https://eirvan.com/author/elena-rostova"
         },
         verified: true,
@@ -1584,15 +1575,15 @@ var init_authors = __esm({
         id: "auth-006",
         slug: "editorial-desk",
         name: "EIRVAN Editorial Desk",
-        role: "Staff Reporting & Standards Collective",
-        department: "News & Standards Desk",
+        role: "Staff Reporting & Editorial Standards Collective",
+        department: "All Five Desks",
         institution: "EIRVAN Publication",
         avatar: "/images/brand/eirvan-icon-192.webp",
-        bio: "The EIRVAN Editorial Desk produces verified multi-author news dispatches, standards briefs, and institutional updates reviewed under our published editorial and corrections policies.",
-        shortBio: "Collaborative staff reporting reviewed under EIRVAN editorial verification standards.",
-        location: "New York \xB7 London",
-        expertise: ["Infrastructure Policy", "Market Standards", "Fact Verification", "Technical Briefings"],
-        education: "EIRVAN Editorial Charter & Review Board",
+        bio: "The EIRVAN Editorial Desk produces, updates, and fact-checks our core practical guides, interactive calculators, and analytical explainers under published editorial and corrections standards.",
+        shortBio: "Collective editorial team producing and reviewing EIRVAN guides, tools, and explainers.",
+        location: "International",
+        expertise: ["Editorial Verification", "Practical Guides", "Analytical Explainers", "Interactive Tools"],
+        education: "EIRVAN Editorial Charter & Review Standards",
         socialLinks: {
           twitter: "https://x.com/eirvan",
           linkedin: "https://linkedin.com/company/eirvan",
@@ -1639,6 +1630,7 @@ __export(communitySecurity_exports, {
   VALID_NEWSLETTER_SOURCES: () => VALID_NEWSLETTER_SOURCES,
   buildSubscribersCsv: () => buildSubscribersCsv,
   canSubmitReplyToComment: () => canSubmitReplyToComment,
+  computeCommunityAnalytics: () => computeCommunityAnalytics,
   computeNewsletterSubscriberId: () => computeNewsletterSubscriberId,
   computePersonalizedRecommendations: () => computePersonalizedRecommendations,
   containsDangerousHtmlOrScript: () => containsDangerousHtmlOrScript,
@@ -1997,6 +1989,56 @@ function computePersonalizedRecommendations(params) {
     sponsoredProducts: eligibleSponsoredProducts.slice(0, 2)
   };
 }
+function computeCommunityAnalytics(params) {
+  const approvedCount = params.comments.filter((c) => c.status === "approved").length;
+  const rejectedCount = params.comments.filter((c) => c.status === "rejected").length;
+  const decidedCommentsCount = approvedCount + rejectedCount;
+  const commentApprovalRatePct = decidedCommentsCount > 0 ? Math.round(approvedCount / decidedCommentsCount * 100) : 0;
+  const articleBuckets = /* @__PURE__ */ new Map();
+  for (const c of params.comments) {
+    const entry = articleBuckets.get(c.articleId) || {
+      articleId: c.articleId,
+      articleTitle: c.articleTitle || c.articleSlug || c.articleId,
+      approvedCount: 0,
+      pendingCount: 0
+    };
+    if (c.status === "approved") entry.approvedCount += 1;
+    if (c.status === "pending") entry.pendingCount += 1;
+    articleBuckets.set(c.articleId, entry);
+  }
+  const topDiscussedArticles = Array.from(articleBuckets.values()).filter((a) => a.approvedCount + a.pendingCount > 0).sort((a, b) => b.approvedCount + b.pendingCount - (a.approvedCount + a.pendingCount)).slice(0, 5);
+  const sourceCounts = /* @__PURE__ */ new Map([
+    ["modal", 0],
+    ["footer", 0],
+    ["account", 0],
+    ["article", 0]
+  ]);
+  for (const sub of params.subscribers) {
+    if (sub.status === "unsubscribed") continue;
+    const src = VALID_NEWSLETTER_SOURCES.has(sub.source) ? sub.source : "footer";
+    sourceCounts.set(src, (sourceCounts.get(src) || 0) + 1);
+  }
+  const newsletterBySource = Array.from(sourceCounts.entries()).map(([source, count]) => ({
+    source,
+    count
+  }));
+  const topicCounts = /* @__PURE__ */ new Map();
+  for (const cats of params.preferredCategoryLists) {
+    for (const rawTopic of cats) {
+      const cleanTopic = sanitizePlainText(rawTopic, 48);
+      if (!cleanTopic) continue;
+      topicCounts.set(cleanTopic, (topicCounts.get(cleanTopic) || 0) + 1);
+    }
+  }
+  const topReaderTopics = Array.from(topicCounts.entries()).map(([topic, readerCount]) => ({ topic, readerCount })).sort((a, b) => b.readerCount - a.readerCount).slice(0, 6);
+  return {
+    commentApprovalRatePct,
+    decidedCommentsCount,
+    topDiscussedArticles,
+    newsletterBySource,
+    topReaderTopics
+  };
+}
 function setReaderSessionHint(active) {
   if (typeof window === "undefined") return;
   try {
@@ -2214,6 +2256,52 @@ function validateDigitalProductBytes(input) {
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+function normalizeContainmentPath(targetPath) {
+  const resolved = path.resolve(targetPath);
+  const trimmed = resolved.replace(/[\\/]+$/, "");
+  return process.platform === "win32" ? trimmed.toLowerCase() : trimmed;
+}
+function isProtectedPathInsideBase(targetPath, baseDir) {
+  const normTarget = normalizeContainmentPath(targetPath);
+  const normBase = normalizeContainmentPath(baseDir);
+  if (!normTarget || !normBase) {
+    return false;
+  }
+  return normTarget.startsWith(normBase + path.sep);
+}
+function assertSafeProtectedDirectory(dirPath, label = "protected directory") {
+  const resolved = path.resolve(dirPath);
+  let stat;
+  try {
+    stat = fs.lstatSync(resolved);
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`Security refusal: symbolic link or invalid directory detected at ${label}.`);
+  }
+  const realDir = fs.realpathSync(resolved);
+  const realStat = fs.lstatSync(realDir);
+  if (realStat.isSymbolicLink() || !realStat.isDirectory()) {
+    throw new Error(`Security refusal: symbolic link resolved at ${label}.`);
+  }
+  const parentDir = path.dirname(resolved);
+  const baseLower = path.basename(resolved).toLowerCase();
+  if (baseLower === "files" || baseLower === "manifest" || baseLower === "cache") {
+    const parentStat = fs.lstatSync(parentDir);
+    if (parentStat.isSymbolicLink()) {
+      throw new Error(`Security refusal: symbolic link ancestor detected at ${label}.`);
+    }
+  }
+  const realParentDir = fs.realpathSync(parentDir);
+  if (normalizeContainmentPath(path.dirname(realDir)) !== normalizeContainmentPath(realParentDir)) {
+    throw new Error(`Security refusal: symbolic link ancestor detected at ${label}.`);
+  }
+  return realDir;
+}
 function assertNoSymlinkPath(targetPath, label = "path") {
   try {
     const stat = fs.lstatSync(targetPath);
@@ -2227,6 +2315,7 @@ function assertNoSymlinkPath(targetPath, label = "path") {
   }
 }
 function safeUnlinkProtectedFile(targetPath, allowedParentDir) {
+  const realParent = assertSafeProtectedDirectory(allowedParentDir, path.basename(allowedParentDir) || "protected directory");
   let stat;
   try {
     stat = fs.lstatSync(targetPath);
@@ -2242,18 +2331,22 @@ function safeUnlinkProtectedFile(targetPath, allowedParentDir) {
   if (!stat.isFile()) {
     throw new Error(`Refusing to delete non-file target "${path.basename(targetPath)}".`);
   }
-  const realParent = fs.realpathSync(allowedParentDir);
+  if (!realParent) {
+    throw new Error("Security refusal: allowed protected directory does not exist.");
+  }
   const realTarget = fs.realpathSync(targetPath);
-  if (!realTarget.startsWith(realParent + path.sep)) {
+  if (!isProtectedPathInsideBase(realTarget, realParent)) {
     throw new Error("Security refusal: target file resolves outside allowed protected directory.");
   }
   fs.unlinkSync(realTarget);
   return { deleted: true, missing: false };
 }
 function atomicWriteFileSync(targetPath, data) {
+  assertSafeProtectedDirectory(path.dirname(targetPath), path.basename(path.dirname(targetPath)) || "directory");
   assertNoSymlinkPath(targetPath, path.basename(targetPath));
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
+  assertSafeProtectedDirectory(dir, path.basename(dir) || "directory");
   const tmpPath = `${targetPath}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
   try {
     fs.writeFileSync(tmpPath, data);
@@ -2267,6 +2360,7 @@ function atomicWriteFileSync(targetPath, data) {
   }
 }
 function readProtectedManifestSafe(manifestPath, productId) {
+  assertSafeProtectedDirectory(path.dirname(manifestPath), "manifest directory");
   let stat;
   try {
     stat = fs.lstatSync(manifestPath);
@@ -2303,8 +2397,12 @@ function commitProtectedProductUpload(params) {
     isPrimary,
     manifestWriter = atomicWriteFileSync
   } = params;
+  assertSafeProtectedDirectory(filesDir, "protected files directory");
+  assertSafeProtectedDirectory(manifestDir, "protected manifest directory");
   fs.mkdirSync(filesDir, { recursive: true });
   fs.mkdirSync(manifestDir, { recursive: true });
+  assertSafeProtectedDirectory(filesDir, "protected files directory");
+  assertSafeProtectedDirectory(manifestDir, "protected manifest directory");
   const manifestPath = path.join(manifestDir, `${productId}.json`);
   const existingManifest = readProtectedManifestSafe(manifestPath, productId);
   const newBinaryPath = path.join(filesDir, path.basename(storageKey));
@@ -2348,6 +2446,8 @@ function commitProtectedProductUpload(params) {
 }
 function deleteProtectedProductEntries(params) {
   const { filesDir, manifestDir, productId, fileId, deleteAll } = params;
+  assertSafeProtectedDirectory(manifestDir, "protected manifest directory");
+  assertSafeProtectedDirectory(filesDir, "protected files directory");
   const manifestPath = path.join(manifestDir, `${productId}.json`);
   let stat;
   try {
@@ -2400,7 +2500,8 @@ function deleteProtectedProductEntries(params) {
 }
 
 // server.ts
-var __dirname = path2.dirname(fileURLToPath(import.meta.url));
+var __filename = fileURLToPath(import.meta.url);
+var __dirname = path2.dirname(__filename);
 var PUBLIC_MEDIA_DIR = path2.resolve(__dirname, "public", "uploads", "media");
 var DIST_MEDIA_DIR = path2.resolve(__dirname, "dist", "uploads", "media");
 var PROTECTED_PRODUCTS_DIR = path2.resolve(__dirname, "public", "protected-products");
@@ -2420,6 +2521,7 @@ var ALLOWED_MEDIA_MIME_TO_EXT = {
 var EXT_TO_MIME = {
   ".jpg": { mimeType: "image/jpeg", mediaType: "image" },
   ".jpeg": { mimeType: "image/jpeg", mediaType: "image" },
+  ".jfif": { mimeType: "image/jpeg", mediaType: "image" },
   ".png": { mimeType: "image/png", mediaType: "image" },
   ".webp": { mimeType: "image/webp", mediaType: "image" },
   ".avif": { mimeType: "image/avif", mediaType: "image" },
@@ -2429,6 +2531,108 @@ var EXT_TO_MIME = {
   ".mov": { mimeType: "video/quicktime", mediaType: "video" },
   ".ogv": { mimeType: "video/ogg", mediaType: "video" }
 };
+function hasCompoundDangerousMediaExt(fileName) {
+  return /\.(?:php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|msi|dll|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs|ts|ini|htpasswd|htaccess)\./i.test(
+    fileName
+  );
+}
+function hasActiveMediaContentMarkers(buffer) {
+  const latin = buffer.toString("latin1");
+  return /(?:<\?php|<\?=|<script\b|<iframe\b|<svg(?:\s|>)|<!DOCTYPE\s+html|<html\b)/i.test(latin);
+}
+function validateMediaBufferMagic(buffer, mimeType) {
+  if (buffer.length === 0) return "Empty upload payload.";
+  if (hasActiveMediaContentMarkers(buffer)) {
+    return "Rejected payload containing active script or markup markers.";
+  }
+  switch (mimeType) {
+    case "image/jpeg":
+      if (buffer.length < 4 || buffer[0] !== 255 || buffer[1] !== 216 || buffer[2] !== 255 || buffer[3] < 192) {
+        return "File content does not match JPEG signature.";
+      }
+      return null;
+    case "image/png":
+      if (buffer.length < 16 || !buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || buffer.subarray(12, 16).toString("ascii") !== "IHDR") {
+        return "File content does not match PNG+IHDR signature.";
+      }
+      return null;
+    case "image/gif": {
+      const hdr = buffer.subarray(0, 6).toString("ascii");
+      if (buffer.length < 13 || hdr !== "GIF87a" && hdr !== "GIF89a") {
+        return "File content does not match GIF signature.";
+      }
+      return null;
+    }
+    case "image/webp":
+      if (buffer.length < 16 || buffer.subarray(0, 4).toString("ascii") !== "RIFF" || buffer.subarray(8, 12).toString("ascii") !== "WEBP" || !["VP8 ", "VP8L", "VP8X"].includes(buffer.subarray(12, 16).toString("ascii"))) {
+        return "File content does not match WebP RIFF/WEBP signature.";
+      }
+      return null;
+    case "image/avif": {
+      if (buffer.length < 16 || buffer.subarray(4, 8).toString("ascii") !== "ftyp") {
+        return "File content does not match AVIF container signature.";
+      }
+      const ftypSize = buffer.readUInt32BE(0);
+      if (ftypSize < 16 || ftypSize > 512) {
+        return "AVIF ftyp box size is invalid.";
+      }
+      const majorBrand = buffer.subarray(8, 12).toString("ascii");
+      const compatibleBrands = [];
+      const brandLimit = Math.min(ftypSize, buffer.length);
+      for (let off = 16; off + 4 <= brandLimit; off += 4) {
+        compatibleBrands.push(buffer.subarray(off, off + 4).toString("ascii"));
+      }
+      const hasAvifBrand = majorBrand === "avif" || majorBrand === "avis" || compatibleBrands.includes("avif") || compatibleBrands.includes("avis");
+      if (!hasAvifBrand || !["avif", "avis", "mif1", "msf1"].includes(majorBrand)) {
+        return "File content does not match AVIF ftyp brand signature.";
+      }
+      if (buffer.length >= ftypSize + 8) {
+        const nextBox = buffer.subarray(ftypSize + 4, ftypSize + 8).toString("ascii");
+        if (!["meta", "mdat", "moov", "free", "skip", "uuid", "iprp", "pitm"].includes(nextBox)) {
+          return "AVIF payload does not contain a valid ISO BMFF box after ftyp.";
+        }
+      }
+      return null;
+    }
+    case "video/mp4": {
+      const brand = buffer.subarray(8, 12).toString("ascii");
+      if (buffer.length < 12 || buffer.subarray(4, 8).toString("ascii") !== "ftyp" || brand === "qt  ") {
+        return "File content does not match MP4 ftyp signature.";
+      }
+      return null;
+    }
+    case "video/quicktime": {
+      if (buffer.length < 8) return "File content is too small for MOV.";
+      const boxType = buffer.subarray(4, 8).toString("ascii");
+      if (!["ftyp", "moov", "wide", "mdat", "free", "skip", "pnot"].includes(boxType)) {
+        return "File content does not match QuickTime MOV signature.";
+      }
+      return null;
+    }
+    case "video/webm": {
+      if (buffer.length < 16 || !buffer.subarray(0, 4).equals(Buffer.from([26, 69, 223, 163]))) {
+        return "File content does not match WebM EBML signature.";
+      }
+      const headerSlice = buffer.subarray(0, 128).toString("latin1");
+      const docMatch = /\x42\x82([\x81-\x8F])([^\x00]{4,15})/.exec(headerSlice);
+      if (!docMatch) {
+        return "EBML container is missing a valid DocType element.";
+      }
+      const docLen = docMatch[1].charCodeAt(0) & 127;
+      if (docMatch[2].slice(0, docLen).toLowerCase() !== "webm") {
+        return "EBML DocType is not webm.";
+      }
+      return null;
+    }
+    case "video/ogg":
+      if (buffer.length < 5 || !buffer.subarray(0, 5).equals(Buffer.from([79, 103, 103, 83, 0]))) {
+        return "File content does not match OGG/OGV signature.";
+      }
+      return null;
+    default:
+      return `Unsupported media MIME type: ${mimeType}`;
+  }
+}
 var AUTHORIZED_ADMIN_EMAILS = /* @__PURE__ */ new Set([
   "ashfaqtayyab318@gmail.com",
   "admin@eirvan.com",
@@ -2448,42 +2652,448 @@ function getAdminFirebaseConfig() {
     return null;
   }
 }
-async function isEmailInFirestoreAdminWhitelist(projectId, databaseId, emailLower, idToken) {
-  try {
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/adminEmails/${encodeURIComponent(emailLower)}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${idToken}` }
-    });
-    if (!res.ok) return false;
-    const docData = await res.json();
-    const storedEmail = docData?.fields?.email?.stringValue?.trim().toLowerCase();
-    return storedEmail === emailLower;
-  } catch {
-    return false;
+async function resolveStaffAccessFromFirestore(projectId, databaseId, uid, emailLower, adminClaim, idToken) {
+  if (emailLower === "ashfaqtayyab318@gmail.com") {
+    return { canonicalRole: "super_admin", canPublish: true, canManageMedia: true, canUploadMedia: true };
   }
+  const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents`;
+  const headers = { Authorization: `Bearer ${idToken}`, Accept: "application/json" };
+  const [userRes, emailRes] = await Promise.all([
+    fetch(`${base}/adminUsers/${encodeURIComponent(uid)}`, { headers }).catch(() => null),
+    fetch(`${base}/adminEmails/${encodeURIComponent(emailLower)}`, { headers }).catch(() => null)
+  ]);
+  if (!userRes || userRes.status !== 200 && userRes.status !== 404) {
+    return null;
+  }
+  if (!emailRes || emailRes.status !== 200 && emailRes.status !== 404) {
+    return null;
+  }
+  let userFields = null;
+  if (userRes.status === 200) {
+    const docData = await userRes.json().catch(() => null);
+    if (!docData?.fields || typeof docData.fields !== "object") {
+      return null;
+    }
+    userFields = docData.fields;
+  }
+  if (userFields) {
+    const uBoundUid = String(userFields.uid?.stringValue || "").trim();
+    const uEmail = String(userFields.email?.stringValue || "").trim().toLowerCase();
+    const uStatus = String(userFields.status?.stringValue || "").trim().toLowerCase();
+    if (uBoundUid && uBoundUid !== uid) return null;
+    if (uEmail && uEmail !== emailLower) return null;
+    if (uStatus !== "active") return null;
+  }
+  let emailFields = null;
+  if (emailRes.status === 200) {
+    const docData = await emailRes.json().catch(() => null);
+    if (!docData?.fields || typeof docData.fields !== "object") {
+      return null;
+    }
+    emailFields = docData.fields;
+  }
+  if (emailFields) {
+    const storedEmail = String(emailFields.email?.stringValue || "").trim().toLowerCase();
+    const boundUid = String(emailFields.uid?.stringValue || "").trim();
+    const eStatus = String(emailFields.status?.stringValue || "invited").trim().toLowerCase() || "invited";
+    if (!storedEmail || storedEmail !== emailLower) return null;
+    if (boundUid && boundUid !== uid) return null;
+    if (eStatus !== "invited" && eStatus !== "active") return null;
+  }
+  if (userFields) {
+    const uRole = String(userFields.role?.stringValue || "").trim().toLowerCase();
+    if (uRole !== "super_admin" && uRole !== "admin" && uRole !== "admin_editor" && uRole !== "editor") {
+      return null;
+    }
+    const canManageMedia = uRole !== "editor" ? true : Boolean(userFields.canManageMedia?.booleanValue);
+    const canUploadMedia = canManageMedia || uRole === "editor" && Boolean(userFields.canUploadMedia?.booleanValue);
+    return {
+      canonicalRole: uRole,
+      canPublish: uRole !== "editor" ? true : Boolean(userFields.canPublish?.booleanValue),
+      canManageMedia,
+      canUploadMedia
+    };
+  }
+  if (emailFields) {
+    const eRole = String(emailFields.role?.stringValue || "").trim().toLowerCase();
+    if (eRole !== "admin" && eRole !== "admin_editor" && eRole !== "editor") {
+      return null;
+    }
+    const canManageMedia = eRole !== "editor" ? true : Boolean(emailFields.canManageMedia?.booleanValue);
+    const canUploadMedia = canManageMedia || eRole === "editor" && Boolean(emailFields.canUploadMedia?.booleanValue);
+    return {
+      canonicalRole: eRole,
+      canPublish: eRole === "editor" ? Boolean(emailFields.canPublish?.booleanValue) : true,
+      canManageMedia,
+      canUploadMedia
+    };
+  }
+  if (adminClaim || AUTHORIZED_ADMIN_EMAILS.has(emailLower)) {
+    return { canonicalRole: "admin", canPublish: true, canManageMedia: true, canUploadMedia: true };
+  }
+  const legacyRes = await fetch(`${base}/admins/${encodeURIComponent(uid)}`, { headers }).catch(() => null);
+  if (!legacyRes || legacyRes.status !== 200 && legacyRes.status !== 404) {
+    return null;
+  }
+  if (legacyRes.status === 200) {
+    const docData = await legacyRes.json().catch(() => null);
+    if (!docData?.fields || typeof docData.fields !== "object") return null;
+    const storedEmail = String(docData.fields.email?.stringValue || "").trim().toLowerCase();
+    const legacyRole = String(docData.fields.role?.stringValue || "admin").trim().toLowerCase();
+    const legacyStatus = String(docData.fields.status?.stringValue || "").trim().toLowerCase();
+    if (legacyStatus && legacyStatus !== "active") return null;
+    if (storedEmail === emailLower) {
+      const canonical = legacyRole === "editor" ? "editor" : legacyRole === "admin_editor" ? "admin_editor" : "admin";
+      const canManageMedia = canonical !== "editor" ? true : Boolean(docData.fields.canManageMedia?.booleanValue);
+      const canUploadMedia = canManageMedia || canonical === "editor" && Boolean(docData.fields.canUploadMedia?.booleanValue);
+      return {
+        canonicalRole: canonical,
+        canPublish: canonical !== "editor" ? true : Boolean(docData.fields.canPublish?.booleanValue),
+        canManageMedia,
+        canUploadMedia
+      };
+    }
+  }
+  return null;
 }
-async function verifyAdminBearerToken(req) {
+async function verifyStaffBearerToken(req, allowedRoles = ["super_admin", "admin"], deps = {}) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
   const token = authHeader.slice("Bearer ".length).trim();
   if (!token) return null;
-  const fbConfig = getAdminFirebaseConfig();
+  const fbConfig = (deps.getConfig || getAdminFirebaseConfig)();
   if (!fbConfig) return null;
-  const adminApp = getAdminApps().length > 0 ? getAdminApp() : initializeAdminApp({ projectId: fbConfig.projectId });
-  const decoded = await getAdminAuth(adminApp).verifyIdToken(token);
+  const decoded = deps.verifyIdToken ? await deps.verifyIdToken(token, fbConfig.projectId) : await (() => {
+    const adminApp = getAdminApps().length > 0 ? getAdminApp() : initializeAdminApp({ projectId: fbConfig.projectId });
+    return getAdminAuth(adminApp).verifyIdToken(token);
+  })();
   if (!decoded || !decoded.email || decoded.email_verified !== true) return null;
   const emailLower = decoded.email.trim().toLowerCase();
-  const isStaticOrClaimAdmin = decoded.admin === true || AUTHORIZED_ADMIN_EMAILS.has(emailLower);
-  if (!isStaticOrClaimAdmin) {
-    const isDynamicAdmin = await isEmailInFirestoreAdminWhitelist(
-      fbConfig.projectId,
-      fbConfig.databaseId,
-      emailLower,
-      token
-    );
-    if (!isDynamicAdmin) return null;
+  const access = await resolveStaffAccessFromFirestore(
+    fbConfig.projectId,
+    fbConfig.databaseId,
+    decoded.uid,
+    emailLower,
+    decoded.admin === true,
+    token
+  );
+  if (!access || !allowedRoles.includes(access.canonicalRole)) {
+    return null;
   }
-  return { uid: decoded.uid, email: decoded.email };
+  return {
+    uid: decoded.uid,
+    email: decoded.email,
+    canonicalRole: access.canonicalRole,
+    canPublish: access.canPublish,
+    canManageMedia: access.canManageMedia,
+    canUploadMedia: access.canUploadMedia
+  };
+}
+async function verifyAdminBearerToken(req, deps = {}) {
+  return verifyStaffBearerToken(req, ["super_admin", "admin"], deps);
+}
+function normalizeContainmentPath2(p) {
+  const normalized = path2.resolve(p);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+function isRealPathInsideBase(realTarget, realBase) {
+  const baseNorm = normalizeContainmentPath2(realBase);
+  const targetNorm = normalizeContainmentPath2(realTarget);
+  const baseWithSep = baseNorm.endsWith(path2.sep) ? baseNorm : `${baseNorm}${path2.sep}`;
+  return targetNorm.startsWith(baseWithSep);
+}
+function lstatSafe(targetPath) {
+  try {
+    return fs2.lstatSync(targetPath);
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+}
+function hasSymlinkedUploadsAncestor(mediaDir) {
+  const resolved = path2.resolve(mediaDir);
+  if (path2.basename(resolved).toLowerCase() === "media") {
+    const parentUploads = path2.dirname(resolved);
+    if (path2.basename(parentUploads).toLowerCase() === "uploads") {
+      const parentStat = lstatSafe(parentUploads);
+      if (parentStat?.isSymbolicLink()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+function resolveSafeMediaBaseDir(mediaDir, options = {}) {
+  const resolved = path2.resolve(mediaDir);
+  if (hasSymlinkedUploadsAncestor(resolved)) {
+    return null;
+  }
+  const existingStat = lstatSafe(resolved);
+  if (existingStat) {
+    if (existingStat.isSymbolicLink() || !existingStat.isDirectory()) {
+      return null;
+    }
+  } else {
+    if (!options.createIfMissing) {
+      return null;
+    }
+    fs2.mkdirSync(resolved, { recursive: true });
+    if (hasSymlinkedUploadsAncestor(resolved)) {
+      return null;
+    }
+  }
+  const realDir = fs2.realpathSync(resolved);
+  const realStat = lstatSafe(realDir);
+  if (!realStat || realStat.isSymbolicLink() || !realStat.isDirectory()) {
+    return null;
+  }
+  const parentDir = path2.dirname(resolved);
+  const realParentDir = fs2.realpathSync(parentDir);
+  if (normalizeContainmentPath2(path2.dirname(realDir)) !== normalizeContainmentPath2(realParentDir)) {
+    return null;
+  }
+  return realDir;
+}
+function createUploadsSecurityMiddleware(baseUploadsOrMediaDir) {
+  return (req, res, next) => {
+    const rawReqPath = String(req.path || "");
+    let reqPath = rawReqPath;
+    try {
+      reqPath = decodeURIComponent(rawReqPath);
+    } catch {
+      return res.status(403).json({ error: "Malformed media request path." });
+    }
+    if (reqPath.includes("\0") || /\/\./.test(reqPath) || /\/\./.test(rawReqPath) || reqPath.includes("..") || reqPath.includes("\\") || /\.(?:php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|msi|dll|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs|ts|ini|htpasswd|htaccess)(?:\.|$)/i.test(
+      reqPath
+    )) {
+      return res.status(403).json({
+        error: "Execution or direct access to active scripts or hidden files in /uploads is forbidden."
+      });
+    }
+    const safeBase = resolveSafeMediaBaseDir(baseUploadsOrMediaDir);
+    if (!safeBase) {
+      const stat = lstatSafe(baseUploadsOrMediaDir);
+      if (stat?.isSymbolicLink() || hasSymlinkedUploadsAncestor(baseUploadsOrMediaDir)) {
+        return res.status(403).json({ error: "Symlinked media storage access is forbidden." });
+      }
+      return next();
+    }
+    const segments = reqPath.replace(/^\/+/, "").split("/").filter(Boolean);
+    let cursor = safeBase;
+    for (const seg of segments) {
+      cursor = path2.join(cursor, seg);
+      const segStat = lstatSafe(cursor);
+      if (!segStat) {
+        return next();
+      }
+      if (segStat.isSymbolicLink()) {
+        return res.status(403).json({ error: "Symbolic link access in /uploads is forbidden." });
+      }
+    }
+    try {
+      const realTarget = fs2.realpathSync(cursor);
+      if (segments.length > 0 && !isRealPathInsideBase(realTarget, safeBase)) {
+        return res.status(403).json({ error: "Media request escaped storage containment boundary." });
+      }
+    } catch {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+    return next();
+  };
+}
+function registerMediaRoutes(app, deps = {}) {
+  const publicMediaDir = deps.publicMediaDir || PUBLIC_MEDIA_DIR;
+  const distMediaDir = deps.distMediaDir || DIST_MEDIA_DIR;
+  const distRootDir = path2.resolve(distMediaDir, "..", "..");
+  app.post(
+    "/api/media/upload",
+    express.raw({ type: () => true, limit: "55mb" }),
+    async (req, res) => {
+      try {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        const caller = await verifyStaffBearerToken(
+          req,
+          ["super_admin", "admin", "admin_editor", "editor"],
+          deps
+        ).catch(() => null);
+        if (!caller || caller.canonicalRole === "editor" && !caller.canManageMedia && !caller.canUploadMedia) {
+          return res.status(403).json({ error: "Explicit media permission (canManageMedia or canUploadMedia) is required for editor accounts." });
+        }
+        const mimeType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+        const rule = ALLOWED_MEDIA_MIME_TO_EXT[mimeType];
+        if (!rule) {
+          return res.status(400).json({ error: `Unsupported media MIME type: ${mimeType || "unknown"}` });
+        }
+        const rawHeaderName = String(req.headers["x-media-filename"] || "media");
+        let decodedName = "media";
+        try {
+          decodedName = decodeURIComponent(rawHeaderName);
+        } catch {
+          decodedName = rawHeaderName;
+        }
+        if (decodedName.includes("\0")) {
+          return res.status(400).json({ error: "Invalid null byte in media filename." });
+        }
+        const cleanOriginal = path2.basename(decodedName.replace(/\\/g, "/")).trim();
+        if (!cleanOriginal || cleanOriginal.startsWith(".") || hasCompoundDangerousMediaExt(cleanOriginal)) {
+          return res.status(400).json({ error: "Invalid or dangerous media filename rejected." });
+        }
+        const declaredExt = path2.extname(cleanOriginal).toLowerCase();
+        let outputExt = rule.ext;
+        if (declaredExt) {
+          const extRule = EXT_TO_MIME[declaredExt];
+          if (!extRule || extRule.mimeType !== mimeType) {
+            return res.status(400).json({ error: `Filename extension (${declaredExt}) does not match Content-Type (${mimeType}).` });
+          }
+          outputExt = declaredExt;
+        }
+        const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (buffer.length === 0) {
+          return res.status(400).json({ error: "Empty upload payload." });
+        }
+        if (buffer.length > rule.maxBytes) {
+          return res.status(413).json({
+            error: `File exceeds ${Math.round(rule.maxBytes / (1024 * 1024))} MB limit.`
+          });
+        }
+        const magicErr = validateMediaBufferMagic(buffer, mimeType);
+        if (magicErr) {
+          return res.status(400).json({ error: magicErr });
+        }
+        const rawBaseName = path2.basename(cleanOriginal, path2.extname(cleanOriginal));
+        const safeSlug = rawBaseName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "media";
+        const uniqueSuffix = `${Date.now()}-${crypto2.randomBytes(8).toString("hex")}`;
+        const fileName = `${safeSlug}-${uniqueSuffix}${outputExt}`;
+        const mediaId = `media-${uniqueSuffix}`;
+        const safePublicDir = resolveSafeMediaBaseDir(publicMediaDir, { createIfMissing: true });
+        if (!safePublicDir) {
+          return res.status(500).json({ error: "Invalid media storage symlink configuration." });
+        }
+        const publicTarget = path2.join(safePublicDir, fileName);
+        if (!isRealPathInsideBase(path2.resolve(publicTarget), safePublicDir)) {
+          return res.status(400).json({ error: "Invalid media destination containment path." });
+        }
+        fs2.writeFileSync(publicTarget, buffer, { flag: "wx", mode: 420 });
+        if (!deps.publicMediaDir && fs2.existsSync(distRootDir)) {
+          const safeDistDir = resolveSafeMediaBaseDir(distMediaDir, { createIfMissing: true });
+          if (safeDistDir) {
+            const distTarget = path2.join(safeDistDir, fileName);
+            if (isRealPathInsideBase(path2.resolve(distTarget), safeDistDir)) {
+              fs2.writeFileSync(distTarget, buffer, { flag: "wx", mode: 420 });
+            }
+          }
+        }
+        return res.status(201).json({
+          id: mediaId,
+          name: cleanOriginal.slice(0, 200) || fileName,
+          url: `/uploads/media/${fileName}`,
+          mediaType: rule.mediaType,
+          mimeType,
+          sizeBytes: buffer.length
+        });
+      } catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to store uploaded media." });
+      }
+    }
+  );
+  app.get("/api/media/list", async (req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      const caller = await verifyStaffBearerToken(
+        req,
+        ["super_admin", "admin", "admin_editor", "editor"],
+        deps
+      ).catch(() => null);
+      if (!caller || caller.canonicalRole === "editor" && !caller.canManageMedia) {
+        return res.status(403).json({ error: "Explicit media management permission (canManageMedia) is required for editor accounts to list media." });
+      }
+      if (hasSymlinkedUploadsAncestor(publicMediaDir)) {
+        return res.status(500).json({ error: "Invalid media storage symlink configuration." });
+      }
+      const dirStat = lstatSafe(publicMediaDir);
+      if (!dirStat) {
+        return res.json({ files: [] });
+      }
+      const safePublicDir = resolveSafeMediaBaseDir(publicMediaDir);
+      if (!safePublicDir) {
+        return res.status(500).json({ error: "Invalid media storage symlink configuration." });
+      }
+      const files = fs2.readdirSync(safePublicDir).map((fileName) => {
+        if (fileName.startsWith(".") || hasCompoundDangerousMediaExt(fileName)) return null;
+        const ext = path2.extname(fileName).toLowerCase();
+        const info = EXT_TO_MIME[ext];
+        if (!info) return null;
+        const fullPath = path2.join(safePublicDir, fileName);
+        const lstat = lstatSafe(fullPath);
+        if (!lstat || lstat.isSymbolicLink() || !lstat.isFile()) return null;
+        const realFile = fs2.realpathSync(fullPath);
+        if (!isRealPathInsideBase(realFile, safePublicDir)) return null;
+        const stem = path2.basename(fileName, ext).replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 100);
+        return {
+          id: `disk-${stem}`,
+          name: fileName,
+          url: `/uploads/media/${fileName}`,
+          mediaType: info.mediaType,
+          mimeType: info.mimeType,
+          sizeBytes: lstat.size,
+          createdAt: lstat.mtime.toISOString()
+        };
+      }).filter(Boolean);
+      return res.json({ files });
+    } catch (err) {
+      return res.status(500).json({ error: err?.message || "Failed to list media files." });
+    }
+  });
+  app.delete("/api/media/:filename", async (req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      const caller = await verifyAdminBearerToken(req, deps).catch(() => null);
+      if (!caller) {
+        return res.status(403).json({ error: "Verified full administrator authentication required to delete media." });
+      }
+      const fileName = String(req.params.filename || "").trim();
+      if (!fileName || fileName.length > 200 || fileName.startsWith(".") || fileName.includes("/") || fileName.includes("\\") || fileName.includes("..") || fileName.includes("%") || hasCompoundDangerousMediaExt(fileName) || !/^[^.\x00-\x1F\x7F/\\][^/\x00-\x1F\x7F\\]*\.(?:jpg|jpeg|jfif|png|webp|avif|gif|mp4|webm|mov|ogv)$/i.test(fileName)) {
+        return res.status(400).json({ error: "Invalid media filename." });
+      }
+      const dirsToCheck = deps.publicMediaDir ? [publicMediaDir] : [publicMediaDir, distMediaDir];
+      for (const baseDir of dirsToCheck) {
+        if (hasSymlinkedUploadsAncestor(baseDir)) {
+          return res.status(500).json({ error: "Invalid media storage symlink configuration." });
+        }
+        const dirStat = lstatSafe(baseDir);
+        if (!dirStat) continue;
+        const safeBaseDir = resolveSafeMediaBaseDir(baseDir);
+        if (!safeBaseDir) {
+          return res.status(500).json({ error: "Invalid media storage symlink configuration." });
+        }
+        const target = path2.join(safeBaseDir, fileName);
+        const lstat = lstatSafe(target);
+        if (!lstat) continue;
+        if (lstat.isSymbolicLink()) {
+          return res.status(400).json({ error: "Refusing to delete symlinked media target." });
+        }
+        if (!lstat.isFile()) {
+          return res.status(400).json({ error: "Refusing to delete non-file media target." });
+        }
+        const realTarget = fs2.realpathSync(target);
+        if (!isRealPathInsideBase(realTarget, safeBaseDir)) {
+          return res.status(400).json({ error: "Resolved media path escaped storage containment boundary." });
+        }
+        fs2.unlinkSync(realTarget);
+      }
+      return res.json({ deleted: true });
+    } catch (err) {
+      return res.status(500).json({ error: err?.message || "Failed to delete media file." });
+    }
+  });
 }
 function getFullAdminFirebaseConfig() {
   try {
@@ -2647,117 +3257,33 @@ async function createServer() {
   app.use("/protected-products", (_req, res) => {
     return res.status(403).json({ error: "Direct access to protected digital product files is forbidden." });
   });
-  app.post(
-    "/api/media/upload",
-    express.raw({ type: () => true, limit: "55mb" }),
-    async (req, res) => {
-      try {
-        const caller = await verifyAdminBearerToken(req).catch(() => null);
-        if (!caller) {
-          return res.status(403).json({ error: "Verified administrator authentication required." });
-        }
-        const mimeType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
-        const rule = ALLOWED_MEDIA_MIME_TO_EXT[mimeType];
-        if (!rule) {
-          return res.status(400).json({ error: `Unsupported media MIME type: ${mimeType || "unknown"}` });
-        }
-        const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-        if (buffer.length === 0) {
-          return res.status(400).json({ error: "Empty upload payload." });
-        }
-        if (buffer.length > rule.maxBytes) {
-          return res.status(413).json({
-            error: `File exceeds ${Math.round(rule.maxBytes / (1024 * 1024))} MB limit.`
-          });
-        }
-        const rawHeaderName = String(req.headers["x-media-filename"] || "media");
-        let decodedName = "media";
-        try {
-          decodedName = decodeURIComponent(rawHeaderName);
-        } catch {
-          decodedName = rawHeaderName;
-        }
-        const rawBaseName = path2.basename(decodedName, path2.extname(decodedName));
-        const safeSlug = rawBaseName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "media";
-        const uniqueSuffix = `${Date.now()}-${crypto2.randomBytes(3).toString("hex")}`;
-        const fileName = `${safeSlug}-${uniqueSuffix}${rule.ext}`;
-        const mediaId = `media-${uniqueSuffix}`;
-        fs2.mkdirSync(PUBLIC_MEDIA_DIR, { recursive: true });
-        fs2.writeFileSync(path2.join(PUBLIC_MEDIA_DIR, fileName), buffer);
-        if (fs2.existsSync(path2.resolve(__dirname, "dist"))) {
-          fs2.mkdirSync(DIST_MEDIA_DIR, { recursive: true });
-          fs2.writeFileSync(path2.join(DIST_MEDIA_DIR, fileName), buffer);
-        }
-        return res.status(201).json({
-          id: mediaId,
-          name: path2.basename(decodedName).slice(0, 200) || fileName,
-          url: `/uploads/media/${fileName}`,
-          mediaType: rule.mediaType,
-          mimeType,
-          sizeBytes: buffer.length
-        });
-      } catch (err) {
-        return res.status(500).json({ error: err?.message || "Failed to store uploaded media." });
-      }
-    }
-  );
-  app.get("/api/media/list", async (req, res) => {
-    try {
-      const caller = await verifyAdminBearerToken(req).catch(() => null);
-      if (!caller) {
-        return res.status(403).json({ error: "Verified administrator authentication required." });
-      }
-      if (!fs2.existsSync(PUBLIC_MEDIA_DIR)) {
-        return res.json({ files: [] });
-      }
-      const files = fs2.readdirSync(PUBLIC_MEDIA_DIR).map((fileName) => {
-        const ext = path2.extname(fileName).toLowerCase();
-        const info = EXT_TO_MIME[ext];
-        if (!info) return null;
-        const stat = fs2.statSync(path2.join(PUBLIC_MEDIA_DIR, fileName));
-        if (!stat.isFile()) return null;
-        const stem = path2.basename(fileName, ext).replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 100);
-        return {
-          id: `disk-${stem}`,
-          name: fileName,
-          url: `/uploads/media/${fileName}`,
-          mediaType: info.mediaType,
-          mimeType: info.mimeType,
-          sizeBytes: stat.size,
-          createdAt: stat.mtime.toISOString()
-        };
-      }).filter(Boolean);
-      return res.json({ files });
-    } catch (err) {
-      return res.status(500).json({ error: err?.message || "Failed to list media files." });
-    }
+  app.use("/api/firebase-public-config.json", (_req, res) => {
+    return res.status(403).json({ error: "Direct access to server Firebase configuration is forbidden." });
   });
-  app.delete("/api/media/:filename", async (req, res) => {
-    try {
-      const caller = await verifyAdminBearerToken(req).catch(() => null);
-      if (!caller) {
-        return res.status(403).json({ error: "Verified administrator authentication required." });
-      }
-      const fileName = String(req.params.filename || "").trim();
-      if (!/^[a-z0-9][a-z0-9._-]{1,160}\.(jpg|jpeg|png|webp|avif|gif|mp4|webm|mov|ogv)$/i.test(fileName)) {
-        return res.status(400).json({ error: "Invalid media filename." });
-      }
-      for (const baseDir of [PUBLIC_MEDIA_DIR, DIST_MEDIA_DIR]) {
-        const target = path2.join(baseDir, fileName);
-        if (fs2.existsSync(target) && fs2.statSync(target).isFile()) {
-          fs2.unlinkSync(target);
-        }
-      }
-      return res.json({ deleted: true });
-    } catch (err) {
-      return res.status(500).json({ error: err?.message || "Failed to delete media file." });
+  app.use("/uploads", (req, res, next) => {
+    const reqPath = String(req.path || "");
+    if (reqPath.startsWith("/media/")) {
+      return createUploadsSecurityMiddleware(PUBLIC_MEDIA_DIR)(
+        Object.assign(Object.create(req), { path: reqPath.slice("/media".length) }),
+        res,
+        next
+      );
     }
+    if (/\/\./.test(reqPath) || reqPath.includes("..") || reqPath.includes("\\") || /\.(?:php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs)(?:\.|$)/i.test(
+      reqPath
+    )) {
+      return res.status(403).json({ error: "Execution or direct access to active scripts or hidden files in /uploads is forbidden." });
+    }
+    return next();
   });
+  registerMediaRoutes(app);
   app.post(
     "/api/products/upload",
     express.raw({ type: () => true, limit: "55mb" }),
     async (req, res) => {
       try {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
         const caller = await verifyAdminBearerToken(req).catch(() => null);
         if (!caller) {
           return res.status(403).json({ error: "Verified administrator authentication required." });
@@ -2929,16 +3455,31 @@ async function createServer() {
       if (!mf?.storageKey) {
         return res.status(404).json({ error: "Protected binary missing from manifest." });
       }
-      const candidatePath = path2.join(PROTECTED_FILES_DIR, path2.basename(String(mf.storageKey)));
-      if (!fs2.existsSync(candidatePath)) {
+      const safeFilesDir = (() => {
+        const stat = lstatSafe(PROTECTED_FILES_DIR);
+        if (!stat) return null;
+        if (stat.isSymbolicLink() || !stat.isDirectory()) return void 0;
+        return fs2.realpathSync(PROTECTED_FILES_DIR);
+      })();
+      if (safeFilesDir === void 0) {
+        return res.status(403).json({ error: "Symbolic link access rejected for protected storage directory." });
+      }
+      if (!safeFilesDir) {
+        return res.status(404).json({ error: "Protected storage directory missing." });
+      }
+      const candidatePath = path2.join(safeFilesDir, path2.basename(String(mf.storageKey)));
+      const candidateStat = lstatSafe(candidatePath);
+      if (!candidateStat) {
         return res.status(404).json({ error: "Protected file binary missing from storage volume." });
       }
-      if (fs2.lstatSync(candidatePath).isSymbolicLink()) {
+      if (candidateStat.isSymbolicLink()) {
         return res.status(403).json({ error: "Symbolic link access rejected for protected storage." });
       }
+      if (!candidateStat.isFile()) {
+        return res.status(403).json({ error: "Non-file target rejected for protected storage." });
+      }
       const diskPath = fs2.realpathSync(candidatePath);
-      const realFilesDir = fs2.realpathSync(PROTECTED_FILES_DIR);
-      if (!diskPath.startsWith(realFilesDir + path2.sep)) {
+      if (!isRealPathInsideBase(diskPath, safeFilesDir)) {
         return res.status(403).json({ error: "Protected file resolves outside storage volume." });
       }
       if (!callerAdmin && product.status === "published") {
@@ -2972,6 +3513,8 @@ async function createServer() {
   app.use(express.json());
   app.post("/api/products/file-delete", async (req, res) => {
     try {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
       const caller = await verifyAdminBearerToken(req).catch(() => null);
       if (!caller) {
         return res.status(403).json({ error: "Verified administrator authentication required." });
@@ -3780,4 +4323,20 @@ ${text}`;
     console.log(`Server running at http://0.0.0.0:${port}`);
   });
 }
-createServer();
+var isDirectExecution = (() => {
+  try {
+    return Boolean(
+      process.argv[1] && fs2.realpathSync(process.argv[1]) === fs2.realpathSync(__filename)
+    );
+  } catch {
+    return false;
+  }
+})();
+if (isDirectExecution) {
+  createServer();
+}
+export {
+  createUploadsSecurityMiddleware,
+  registerMediaRoutes,
+  resolveStaffAccessFromFirestore
+};

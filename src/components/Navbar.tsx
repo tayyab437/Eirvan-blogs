@@ -35,6 +35,7 @@ interface NavbarProps {
   isAboutView?: boolean;
   onOpenAbout?: () => void;
   categories?: CategoryHubConfig[];
+  categoryArticleCounts?: Record<string, number>;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -57,7 +58,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenTools,
   isAboutView,
   onOpenAbout,
-  categories
+  categories,
+  categoryArticleCounts
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
@@ -77,9 +79,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   }, []);
 
   const activeCategories = categories && categories.length > 0 ? categories : CATEGORY_HUBS;
+  const hasCategorizedArticles = categoryArticleCounts
+    ? Object.values(categoryArticleCounts).some(count => count > 0)
+    : false;
+  const visibleCategories = hasCategorizedArticles
+    ? activeCategories.filter(hub => (categoryArticleCounts?.[hub.slug] ?? 0) > 0)
+    : activeCategories;
 
   const navItems = [
-    ...activeCategories.map(hub => ({
+    ...visibleCategories.map(hub => ({
       label: hub.shortLabel,
       value: hub.name,
       url: `/category/${hub.slug}`
@@ -89,7 +97,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { label: 'About', value: 'about', url: '/about' }
   ];
 
-  const activeCategoryName = currentCategory === 'all' ? 'all' : getCategoryHubByName(currentCategory).name;
+  const activeCategoryName = currentCategory === 'all' ? 'all' : getCategoryHubByName(currentCategory, activeCategories).name;
 
   const handleNavClick = (item: typeof navItems[0]) => {
     setIsMobileMenuOpen(false);
@@ -217,18 +225,16 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="truncate">{readerDisplayName || 'Account'}</span>
             </Link>
 
-            <Link
-              href={isAdminView ? '/' : '/admin'}
-              onClick={onOpenAdmin}
-              className={`hidden md:inline-flex px-3 py-2 text-xs font-medium rounded-lg border transition-colors items-center gap-1.5 whitespace-nowrap min-h-[40px] ${
-                isAdminView
-                  ? 'bg-stone-900 text-white border-stone-900'
-                  : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-blue-900" aria-hidden="true" />
-              <span>{isAdminView ? 'Reader' : 'Studio'}</span>
-            </Link>
+            {isAdminView && (
+              <Link
+                href="/"
+                onClick={onOpenAdmin}
+                className="hidden md:inline-flex px-3 py-2 text-xs font-medium rounded-lg border transition-colors items-center gap-1.5 whitespace-nowrap min-h-[40px] bg-stone-900 text-white border-stone-900"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-white" aria-hidden="true" />
+                <span>Reader</span>
+              </Link>
+            )}
 
             <button
               type="button"
@@ -340,17 +346,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <span>{readerDisplayName || 'Account'}</span>
                 </Link>
 
-                <Link
-                  href={isAdminView ? '/' : '/admin'}
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    onOpenAdmin();
-                  }}
-                  className="px-3.5 py-2 bg-stone-100 text-stone-900 font-medium rounded-lg border border-stone-200 flex items-center gap-1.5 min-h-[40px]"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-blue-900" aria-hidden="true" />
-                  <span>{isAdminView ? 'Reader View' : 'Publisher Studio'}</span>
-                </Link>
+                {isAdminView && (
+                  <Link
+                    href="/"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      onOpenAdmin();
+                    }}
+                    className="px-3.5 py-2 bg-stone-100 text-stone-900 font-medium rounded-lg border border-stone-200 flex items-center gap-1.5 min-h-[40px]"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-blue-900" aria-hidden="true" />
+                    <span>Reader View</span>
+                  </Link>
+                )}
               </div>
             </div>
           </div>

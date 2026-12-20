@@ -7,25 +7,25 @@ export const DEFAULT_CATEGORY_HUBS: CategoryHubConfig[] = [
     name: 'Technology',
     shortLabel: 'Technology',
     order: 0,
-    kicker: 'Deep Computing · Silicon · Photonics',
-    headline: 'Hardware Physics & Frontier Computing',
+    kicker: 'Web Infrastructure · Software · Computing',
+    headline: 'Practical Software, Hosting & Systems Guides',
     description:
-      'Investigative technical briefings examining neuromorphic architectures, co-packaged optical interconnects, wafer lithography, and sub-milliwatt edge intelligence.',
-    metaTitle: 'Technology Research & Hardware Architecture Analysis',
+      'Evidence-based comparisons, web hosting evaluations, cloud infrastructure explainers, and practical software selection frameworks.',
+    metaTitle: 'Technology Guides: Hosting, Cloud Infrastructure & Software',
     metaDescription:
-      'In-depth analysis of neuromorphic silicon, co-packaged photonics, datacenter power architectures, and reproducible hardware benchmarks.',
-    pillarTopic: 'Post-von Neumann Hardware & Optical Computing',
-    clusters: ['Neuromorphic Silicon', 'Silicon Photonics', 'Edge Inference'],
+      'Practical technology guides on choosing web hosting, evaluating cloud and server architecture, security trade-offs, and software infrastructure.',
+    pillarTopic: 'Practical Web Infrastructure & Computing Systems',
+    clusters: ['Web Hosting & Cloud', 'Performance & Security', 'Applied AI & Software'],
     faqs: [
       {
-        question: 'What defines EIRVAN Technology coverage?',
+        question: 'What does the EIRVAN Technology desk publish?',
         answer:
-          'We focus on foundry-level physics, architecture trade-offs, energy per operation, and production validation timelines rather than consumer launch press releases.'
+          'We publish practical buying frameworks, infrastructure comparisons, performance evaluations, and technical explainers focused on reliability, cost, and real-world trade-offs.'
       },
       {
-        question: 'How are semiconductor performance claims verified?',
+        question: 'How are software and hosting claims verified?',
         answer:
-          'Every dispatch cross-references primary peer-reviewed conference papers (ISSCC, IEDM), IEEE proceedings, and published thermal or interconnect benchmarks.'
+          'Guides cross-reference published provider documentation, SLA terms, independent performance standards, and transparent cost modeling.'
       }
     ]
   },
@@ -35,25 +35,25 @@ export const DEFAULT_CATEGORY_HUBS: CategoryHubConfig[] = [
     name: 'Business',
     shortLabel: 'Business',
     order: 1,
-    kicker: 'Quantitative Markets · Capital · Microstructure',
-    headline: 'Capital Allocation & Market Infrastructure',
+    kicker: 'Operations · Digital Strategy · Economics',
+    headline: 'Practical Operations, Strategy & Market Explainers',
     description:
-      'Analytical coverage of algorithmic execution, off-exchange crossing networks, FPGA order matching, institutional liquidity, and sovereign capital allocation.',
-    metaTitle: 'Business Strategy, Quantitative Markets & Liquidity Analysis',
+      'Analytical explainers and decision guides covering digital business operations, SaaS unit economics, online payments, and financial literacy.',
+    metaTitle: 'Business Guides, Strategy Frameworks & Market Explainers',
     metaDescription:
-      'Research on algorithmic market microstructure, institutional dark pools, cross-venue liquidity execution, and sovereign balance-sheet strategy.',
-    pillarTopic: 'Market Microstructure & Institutional Capital',
-    clusters: ['Algorithmic Execution', 'Dark Pool Liquidity', 'Sovereign Allocation'],
+      'Practical guides and analytical explainers on digital business models, pricing strategy, operations, and financial infrastructure.',
+    pillarTopic: 'Business Operations & Digital Economics',
+    clusters: ['Digital Strategy', 'Operations & Pricing', 'Market Infrastructure'],
     faqs: [
       {
-        question: 'Does EIRVAN Business publish investment recommendations?',
+        question: 'Does EIRVAN Business publish individualized investment advice?',
         answer:
-          'No. All quantitative markets and institutional capital analyses are published strictly for educational and structural understanding, never as individualized financial advice.'
+          'No. Business and economics guides are informational and analytical only and do not constitute licensed financial or legal advice.'
       },
       {
-        question: 'What primary sources underpin EIRVAN financial reporting?',
+        question: 'What topics are prioritized in Business coverage?',
         answer:
-          'Analyses draw upon exchange microstructure disclosures, FINRA ATS transparency reports, SEC filings, and peer-reviewed econometrics literature.'
+          'Decision frameworks, total cost of ownership analyses, merchant infrastructure, and evidence-backed operational explainers.'
       }
     ]
   },
@@ -63,25 +63,25 @@ export const DEFAULT_CATEGORY_HUBS: CategoryHubConfig[] = [
     name: 'Lifestyle',
     shortLabel: 'Lifestyle',
     order: 2,
-    kicker: 'Longevity Science · Preventive Medicine · Biology',
-    headline: 'Preventive Health & Biological Longevity',
+    kicker: 'Wellbeing · Daily Habits · Evidence',
+    headline: 'Mindfulness, Daily Habits & Evidence-Based Wellbeing',
     description:
-      'Evidence-led reporting on human clinical trials, mitochondrial coenzymes, epigenetic methylation, and sleep-circadian alignment grounded in registered trials.',
-    metaTitle: 'Lifestyle, Preventive Biology & Longevity Clinical Trials',
+      'Practical, research-informed explainers on mindfulness, spirituality, sleep habits, mental wellbeing, and intentional daily routines grounded in cited studies.',
+    metaTitle: 'Lifestyle Guides: Mindfulness, Wellbeing & Daily Habits',
     metaDescription:
-      'Evidence-based analyses of NAD+ human clinical trials, epigenetic methylation research, vascular health markers, and preventive longevity protocols.',
-    pillarTopic: 'Translational Longevity & Preventive Physiology',
-    clusters: ['Clinical Trial Syntheses', 'Epigenetic Reprogramming', 'Vascular Health'],
+      'Evidence-informed lifestyle guides examining mindfulness practices, mental wellbeing research, sustainable habits, and practical daily routines.',
+    pillarTopic: 'Evidence-Informed Wellbeing & Intentional Living',
+    clusters: ['Mindfulness & Reflection', 'Wellbeing Research', 'Daily Routines'],
     faqs: [
       {
-        question: 'How does EIRVAN evaluate longevity and health studies?',
+        question: 'How does EIRVAN approach health and wellbeing topics?',
         answer:
-          'We explicitly separate early rodent or in-vitro hypotheses from randomized, double-blind, placebo-controlled human trials and registered clinical endpoints.'
+          'We summarize peer-reviewed public health, psychology, and clinical findings clearly, note limitations, and direct readers to qualified professionals for medical questions.'
       },
       {
-        question: 'Are articles in Lifestyle intended as medical guidance?',
+        question: 'Are Lifestyle articles medical advice?',
         answer:
-          'No. Every health and biotechnology synthesis includes explicit non-medical-advice disclosures encouraging consultation with qualified physicians.'
+          'No. Educational wellbeing guides summarize general evidence and never substitute for professional medical or psychological care.'
       }
     ]
   },
@@ -91,25 +91,25 @@ export const DEFAULT_CATEGORY_HUBS: CategoryHubConfig[] = [
     name: 'Education',
     shortLabel: 'Education',
     order: 3,
-    kicker: 'Cognitive Science · Deep Work · Learning Systems',
-    headline: 'Cognitive Ergonomics & Deliberate Mastery',
+    kicker: 'Exams · Accreditation · Study Tools',
+    headline: 'Exam Scoring Tools, Study Guides & Online Learning',
     description:
-      'Research-backed methodologies on attention conservation, ultradian sprint architecture, mesolimbic motivation calibration, and technical skill acquisition.',
-    metaTitle: 'Education, Cognitive Neuroscience & Deep Work Playbooks',
+      'Practical guides, official score calculators, accreditation checklists, and funding pathways for IELTS test-takers and online learners.',
+    metaTitle: 'Education Guides, IELTS Calculators & Accredited Online Learning',
     metaDescription:
-      'Practical guides grounded in cognitive neuroscience covering 90-minute ultradian cycles, attention residue elimination, and deep work ergonomics.',
-    pillarTopic: 'Applied Cognitive Neuroscience & Learning Architecture',
-    clusters: ['Ultradian Cycles', 'Attention Residue', 'Motivation Calibration'],
+      'Practical education guides and interactive tools covering IELTS band score calculation, UK online course accreditation, funding options, and study planning.',
+    pillarTopic: 'Exam Tools, Accredited Learning & Study Systems',
+    clusters: ['IELTS Scoring & Prep', 'UK Online Courses', 'Study Planning'],
     faqs: [
       {
-        question: 'What topics belong in EIRVAN Education?',
+        question: 'What tools and guides are in EIRVAN Education?',
         answer:
-          'Deep work protocols, cognitive psychology research, deliberate skill acquisition frameworks, and environmental ergonomics for technical learners.'
+          'Official-style score estimation tools, country requirement breakdowns, course accreditation checklists, and structured study guides.'
       },
       {
-        question: 'How long are EIRVAN methodology guides?',
+        question: 'How are exam requirements and course rules checked?',
         answer:
-          'Each guide is structured with clear step-by-step protocols, scientific study citations, and actionable rest-recovery ratios rather than productivity platitudes.'
+          'Education dispatches reference official testing body rubrics, government accreditation registries, and published institutional admissions pages.'
       }
     ]
   },
@@ -119,25 +119,25 @@ export const DEFAULT_CATEGORY_HUBS: CategoryHubConfig[] = [
     name: 'News',
     shortLabel: 'News',
     order: 4,
-    kicker: 'Briefings · Standards · Regulatory Dispatches',
-    headline: 'Policy, Foundry & Infrastructure Dispatches',
+    kicker: 'Policy · Platforms · Industry Updates',
+    headline: 'Technology, Education & Standards Updates',
     description:
-      'Timely news reporting on global semiconductor capacity expansions, market settlement reforms, AI safety governance, and scientific institutional milestones.',
-    metaTitle: 'News Dispatches: Semiconductors, Policy & Market Infrastructure',
+      'Timely analytical briefings on technology platform changes, testing and accreditation policy updates, regulatory developments, and digital standards.',
+    metaTitle: 'News Briefings: Technology, Education Policy & Digital Standards',
     metaDescription:
-      'Verified reporting on semiconductor manufacturing expansions, global market T+1 settlement architecture, and regulatory milestones.',
-    pillarTopic: 'Global Infrastructure, Standards & Regulatory Shifts',
-    clusters: ['Foundry Policy', 'Settlement Reform', 'Standards Updates'],
+      'Clear analytical reporting on technology platform shifts, education standards, regulatory developments, and primary institutional announcements.',
+    pillarTopic: 'Platform Policy, Standards & Regulatory Updates',
+    clusters: ['Tech & Platform Shifts', 'Education & Policy', 'Industry Standards'],
     faqs: [
       {
-        question: 'How is News distinguished from long-form analysis on EIRVAN?',
+        question: 'How is News structured on EIRVAN?',
         answer:
-          'News dispatches report time-sensitive policy, industry capacity, and regulatory shifts with NewsArticle structured data and primary agency or corporate filings.'
+          'News briefings focus on verifiable institutional announcements, policy shifts, and primary documents rather than speculative rumor.'
       },
       {
-        question: 'How does EIRVAN handle updates or corrections to breaking news?',
+        question: 'How are factual updates or corrections handled?',
         answer:
-          'Every factual update is stamped with an updated publication date and logged transparently under our Corrections Policy.'
+          'Updates are dated transparently inside the article and governed by our published Corrections Policy.'
       }
     ]
   }
@@ -304,8 +304,9 @@ export function getActiveCategoryHubs(): CategoryHubConfig[] {
 
 export function normalizeCategoryName(input?: string): string {
   const fallback = CATEGORY_HUBS[0]?.name || 'Technology';
-  if (!input) return fallback;
-  const key = input.trim().toLowerCase();
+  if (!input || !input.trim()) return fallback;
+  const trimmed = input.trim();
+  const key = trimmed.toLowerCase();
   const direct = CATEGORY_HUBS.find(
     c =>
       c.name.toLowerCase() === key ||
@@ -317,30 +318,64 @@ export function normalizeCategoryName(input?: string): string {
   const alias = LEGACY_CATEGORY_ALIASES[key];
   if (alias) {
     const aliasHub = CATEGORY_HUBS.find(c => c.name.toLowerCase() === alias.toLowerCase());
-    if (aliasHub) return aliasHub.name;
+    return aliasHub ? aliasHub.name : alias;
   }
-  return fallback;
+  return trimmed.slice(0, 100);
 }
 
-export function getCategoryHubBySlug(slug?: string): CategoryHubConfig | undefined {
+export function findCategoryHubBySlugInList(
+  slug?: string,
+  hubs: CategoryHubConfig[] = CATEGORY_HUBS
+): CategoryHubConfig | undefined {
   if (!slug) return undefined;
   const clean = slug.trim().toLowerCase();
-  const direct = CATEGORY_HUBS.find(
+  const direct = hubs.find(
     c => c.slug.toLowerCase() === clean || c.name.toLowerCase() === clean
   );
   if (direct) return direct;
 
   const mappedName = LEGACY_CATEGORY_ALIASES[clean];
   if (mappedName) {
-    return CATEGORY_HUBS.find(c => c.name.toLowerCase() === mappedName.toLowerCase());
+    return hubs.find(c => c.name.toLowerCase() === mappedName.toLowerCase());
   }
   return undefined;
 }
 
-export function getCategoryHubByName(name?: string): CategoryHubConfig {
-  const normalized = normalizeCategoryName(name);
+export function getCategoryHubBySlug(slug?: string): CategoryHubConfig | undefined {
+  return findCategoryHubBySlugInList(slug, CATEGORY_HUBS);
+}
+
+export function findCategoryHubForArticle(
+  name?: string,
+  hubs: CategoryHubConfig[] = CATEGORY_HUBS
+): CategoryHubConfig | undefined {
+  if (!name || !name.trim()) return undefined;
+  const clean = name.trim().toLowerCase();
+  const slugified = slugifyCategorySlug(name);
+  const direct = hubs.find(
+    c =>
+      c.name.toLowerCase() === clean ||
+      c.slug.toLowerCase() === clean ||
+      c.slug.toLowerCase() === slugified ||
+      c.shortLabel.toLowerCase() === clean
+  );
+  if (direct) return direct;
+
+  const mappedName = LEGACY_CATEGORY_ALIASES[clean] || LEGACY_CATEGORY_ALIASES[slugified];
+  if (mappedName) {
+    return hubs.find(c => c.name.toLowerCase() === mappedName.toLowerCase());
+  }
+  return undefined;
+}
+
+export function getCategoryHubByName(
+  name?: string,
+  hubs: CategoryHubConfig[] = CATEGORY_HUBS
+): CategoryHubConfig {
   return (
-    CATEGORY_HUBS.find(c => c.name.toLowerCase() === normalized.toLowerCase()) ||
+    findCategoryHubForArticle(name, hubs) ||
+    hubs[0] ||
     CATEGORY_HUBS[0]
   );
 }
+

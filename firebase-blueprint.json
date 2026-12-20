@@ -153,15 +153,64 @@
       "type": "object",
       "properties": {
         "email": { "type": "string", "minLength": 5, "maxLength": 254 },
-        "role": { "type": "string", "enum": ["admin", "editor"] },
+        "uid": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["admin", "admin_editor", "editor"] },
+        "status": { "type": "string", "enum": ["invited", "active", "revoked"] },
+        "canPublish": { "type": "boolean" },
+        "canManageMedia": { "type": "boolean" },
+        "canUploadMedia": { "type": "boolean" },
         "name": { "type": "string", "maxLength": 120 },
         "note": { "type": "string", "maxLength": 200 },
         "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "addedByEmail": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "activatedAt": { "type": "string", "maxLength": 64 },
+        "revokedAt": { "type": "string", "maxLength": 64 },
+        "revokedByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
         "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
       },
       "required": ["email", "role", "addedByUid", "addedByEmail", "createdAt", "updatedAt"]
+    },
+    "AdminUserAccess": {
+      "title": "AdminUserAccess",
+      "description": "UID-bound staff authorization record enforcing role hierarchy and immediate revocation",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "admin_editor", "editor"] },
+        "status": { "type": "string", "enum": ["invited", "active", "revoked"] },
+        "canPublish": { "type": "boolean" },
+        "canManageMedia": { "type": "boolean" },
+        "canUploadMedia": { "type": "boolean" },
+        "name": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 200 },
+        "addedByUid": { "type": "string", "maxLength": 128 },
+        "addedByEmail": { "type": "string", "maxLength": 254 },
+        "activatedAt": { "type": "string", "maxLength": 64 },
+        "revokedAt": { "type": "string", "maxLength": 64 },
+        "revokedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["uid", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "EditorialReviewer": {
+      "title": "EditorialReviewer",
+      "description": "Publicly invisible, staff-readable editorial reviewer capability record keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "admin_editor", "editor"] },
+        "status": { "type": "string", "enum": ["invited", "active", "revoked"] },
+        "canPublish": { "type": "boolean" },
+        "canManageMedia": { "type": "boolean" },
+        "canUploadMedia": { "type": "boolean" },
+        "name": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["uid", "email", "role", "status", "canPublish", "updatedAt"]
     },
     "ArticlePrivateNote": {
       "title": "ArticlePrivateNote",
@@ -937,6 +986,14 @@
     "/adminEmails/{adminEmail}": {
       "schema": "AdminEmailAccess",
       "description": "Email-keyed administrator access whitelist managed via Admin Panel by Super Admin"
+    },
+    "/adminUsers/{uid}": {
+      "schema": "AdminUserAccess",
+      "description": "UID-bound staff authorization record enforcing role hierarchy and immediate revocation"
+    },
+    "/editorialReviewers/{uid}": {
+      "schema": "EditorialReviewer",
+      "description": "Staff-readable UID-keyed editorial reviewer capability directory for cross-reviewer approval verification"
     },
     "/media/{mediaId}": {
       "schema": "MediaAsset",

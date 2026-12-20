@@ -514,6 +514,94 @@ export function computePersonalizedRecommendations(params: {
   };
 }
 
+export interface CommunityEngagementAnalytics {
+  commentApprovalRatePct: number;
+  decidedCommentsCount: number;
+  topDiscussedArticles: Array<{
+    articleId: string;
+    articleTitle: string;
+    approvedCount: number;
+    pendingCount: number;
+  }>;
+  newsletterBySource: Array<{
+    source: NewsletterSource;
+    count: number;
+  }>;
+  topReaderTopics: Array<{
+    topic: string;
+    readerCount: number;
+  }>;
+}
+
+export function computeCommunityAnalytics(params: {
+  comments: ArticleComment[];
+  subscribers: NewsletterSubscriber[];
+  preferredCategoryLists: string[][];
+}): CommunityEngagementAnalytics {
+  const approvedCount = params.comments.filter(c => c.status === 'approved').length;
+  const rejectedCount = params.comments.filter(c => c.status === 'rejected').length;
+  const decidedCommentsCount = approvedCount + rejectedCount;
+  const commentApprovalRatePct =
+    decidedCommentsCount > 0 ? Math.round((approvedCount / decidedCommentsCount) * 100) : 0;
+
+  const articleBuckets = new Map<
+    string,
+    { articleId: string; articleTitle: string; approvedCount: number; pendingCount: number }
+  >();
+  for (const c of params.comments) {
+    const entry = articleBuckets.get(c.articleId) || {
+      articleId: c.articleId,
+      articleTitle: c.articleTitle || c.articleSlug || c.articleId,
+      approvedCount: 0,
+      pendingCount: 0
+    };
+    if (c.status === 'approved') entry.approvedCount += 1;
+    if (c.status === 'pending') entry.pendingCount += 1;
+    articleBuckets.set(c.articleId, entry);
+  }
+  const topDiscussedArticles = Array.from(articleBuckets.values())
+    .filter(a => a.approvedCount + a.pendingCount > 0)
+    .sort((a, b) => b.approvedCount + b.pendingCount - (a.approvedCount + a.pendingCount))
+    .slice(0, 5);
+
+  const sourceCounts = new Map<NewsletterSource, number>([
+    ['modal', 0],
+    ['footer', 0],
+    ['account', 0],
+    ['article', 0]
+  ]);
+  for (const sub of params.subscribers) {
+    if (sub.status === 'unsubscribed') continue;
+    const src = VALID_NEWSLETTER_SOURCES.has(sub.source) ? sub.source : 'footer';
+    sourceCounts.set(src, (sourceCounts.get(src) || 0) + 1);
+  }
+  const newsletterBySource = Array.from(sourceCounts.entries()).map(([source, count]) => ({
+    source,
+    count
+  }));
+
+  const topicCounts = new Map<string, number>();
+  for (const cats of params.preferredCategoryLists) {
+    for (const rawTopic of cats) {
+      const cleanTopic = sanitizePlainText(rawTopic, 48);
+      if (!cleanTopic) continue;
+      topicCounts.set(cleanTopic, (topicCounts.get(cleanTopic) || 0) + 1);
+    }
+  }
+  const topReaderTopics = Array.from(topicCounts.entries())
+    .map(([topic, readerCount]) => ({ topic, readerCount }))
+    .sort((a, b) => b.readerCount - a.readerCount)
+    .slice(0, 6);
+
+  return {
+    commentApprovalRatePct,
+    decidedCommentsCount,
+    topDiscussedArticles,
+    newsletterBySource,
+    topReaderTopics
+  };
+}
+
 export const READER_SESSION_HINT_KEY = 'eirvan_reader_hint_v1';
 
 export function setReaderSessionHint(active: boolean): void {
@@ -537,4 +625,5 @@ export function hasReaderSessionHint(): boolean {
     return false;
   }
 }
+
 

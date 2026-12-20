@@ -3,31 +3,98 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://eirvan.com/</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://eirvan.com/page/2</loc>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
     <loc>https://eirvan.com/category/technology</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://eirvan.com/category/business</loc>
+    <lastmod>2026-12-12T19:15:12.330Z</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://eirvan.com/category/lifestyle</loc>
-    <lastmod>2026-12-02T10:05:48.843Z</lastmod>
+    <lastmod>2026-12-12T19:54:22.001Z</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://eirvan.com/category/education</loc>
-    <lastmod>2026-12-04T13:54:35.134Z</lastmod>
+    <lastmod>2026-12-12T19:32:14.576Z</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
+    <loc>https://eirvan.com/articles/domain-name-vs-web-hosting</loc>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://eirvan.com/uploads/media/2026/12/images--8-1797101725-3eb40e.jfif</image:loc>
+      <image:title>Domain Name vs Web Hosting: Differences, How They Work Together, and What You Need to Launch</image:title>
+      <image:caption>Illustration explaining a domain name connected to web hosting through DNS</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://eirvan.com/articles/ielts-speaking-band-descriptors</loc>
+    <lastmod>2026-12-12T19:32:14.576Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://eirvan.com/uploads/media/2026/12/images--7-1797100532-25c664.jfif</image:loc>
+      <image:title>IELTS Speaking Band Descriptors: Four Criteria, Band Scores, and How to Prepare</image:title>
+      <image:caption>Editorial library image representing IELTS English speaking assessment and preparation</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://eirvan.com/articles/free-online-courses-uk-with-certificates</loc>
+    <lastmod>2026-12-12T19:55:32.176Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://eirvan.com/uploads/media/2026/12/images--5-1797099847-0af4fd.jfif</image:loc>
+      <image:title>Free Online Courses in the UK with Certificates: What&apos;s Free, What Costs, and How to Choose</image:title>
+      <image:caption>Books and digital learning resources representing free online courses and certificates in the UK</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://eirvan.com/articles/email-marketing-for-small-business</loc>
+    <lastmod>2026-12-12T19:15:12.330Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://eirvan.com/uploads/media/2026/12/images--6-1797100111-897672.jfif</image:loc>
+      <image:title>Email Marketing for Small Business: A Step-by-Step Guide from Zero Subscribers to Your First Campaign</image:title>
+      <image:caption>Small business email marketing campaign planning on a laptop</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://eirvan.com/articles/business-email-hosting</loc>
+    <lastmod>2026-12-12T19:31:43.731Z</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://eirvan.com/uploads/media/2026/12/images--4-1797099283-614c61.jfif</image:loc>
+      <image:title>Business Email Hosting: How to Choose the Right Provider for Your Small Business</image:title>
+      <image:caption>Editorial library image representing business email hosting research</image:caption>
+    </image:image>
+  </url>
+  <url>
     <loc>https://eirvan.com/articles/how-to-choose-best-web-hosting-provider</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:47:25.950Z</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <image:image>
@@ -38,7 +105,7 @@
   </url>
   <url>
     <loc>https://eirvan.com/articles/ielts-band-score-calculator-overall-band-requirements</loc>
-    <lastmod>2026-12-04T13:54:35.134Z</lastmod>
+    <lastmod>2026-12-12T19:29:48.252Z</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <image:image>
@@ -49,7 +116,7 @@
   </url>
   <url>
     <loc>https://eirvan.com/articles/what-is-spirituality-meaning-practices-how-to-begin</loc>
-    <lastmod>2026-12-02T10:05:48.843Z</lastmod>
+    <lastmod>2026-12-12T19:54:22.001Z</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <image:image>
@@ -60,72 +127,60 @@
   </url>
   <url>
     <loc>https://eirvan.com/articles/online-courses-uk-choose-check-accreditation-funding</loc>
-    <lastmod>2026-12-04T13:58:05.220Z</lastmod>
+    <lastmod>2026-12-12T19:58:12.199Z</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <image:image>
-      <image:loc>https://eirvan.com/images/editorial/about-library-1200.webp</image:loc>
+      <image:loc>https://eirvan.com/uploads/media/2026/12/images--9-1797105481-983c72.jfif</image:loc>
       <image:title>Online Courses in the UK: How to Choose the Right Course, Check Accreditation and Find Funding</image:title>
       <image:caption>Online Courses in the UK: How to Choose the Right Course, Check Accreditation and Find Funding</image:caption>
     </image:image>
   </url>
   <url>
     <loc>https://eirvan.com/author/editorial-desk</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://eirvan.com/tools</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://eirvan.com/store</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
     <loc>https://eirvan.com/about</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://eirvan.com/editorial-policy</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/corrections-policy</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/contact</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/advertise</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://eirvan.com/privacy</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>
   <url>
     <loc>https://eirvan.com/terms</loc>
-    <lastmod>2026-12-09T10:20:36.308Z</lastmod>
+    <lastmod>2026-12-12T19:32:32.165Z</lastmod>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>
   </url>

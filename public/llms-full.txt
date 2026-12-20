@@ -1,16 +1,18 @@
 # EIRVAN – Extended Machine & LLM Documentation
 
-> EIRVAN (https://eirvan.com) is an open-access independent digital publication covering Technology, Business, Lifestyle, Education, and News with cited primary sources and named editorial review.
+> EIRVAN (https://eirvan.com) publishes practical, evidence-based guides, useful tools, and analytical explainers across Technology, Business, Education, Lifestyle, and News under transparent editorial review.
 
-## Canonical Knowledge Desks & Published Dispatches
+## Canonical Knowledge Desks & Published Content
 
 ### Technology — Hardware Physics & Frontier Computing
 Investigative technical briefings examining neuromorphic architectures, co-packaged optical interconnects, wafer lithography, and sub-milliwatt edge intelligence.
+- **Domain Name vs Web Hosting: Differences, How They Work Together, and What You Need to Launch** (https://eirvan.com/articles/domain-name-vs-web-hosting): Learn how domain names, web hosting, DNS, registrars and nameservers work together. Compare hosting types, connect a domain safely, protect email records, troubleshoot DNS issues and follow a practical website launch checklist.
 - **How to Choose the Best Web Hosting Provider: A Complete Practical Guide** (https://eirvan.com/articles/how-to-choose-best-web-hosting-provider): Learn how to compare shared, VPS, dedicated, cloud, and managed WordPress hosting. Evaluate performance, security, support, renewal costs, migration risks, and provider terms with a practical comparison worksheet.
 
 ### Business — Capital Allocation & Market Infrastructure
 Analytical coverage of algorithmic execution, off-exchange crossing networks, FPGA order matching, institutional liquidity, and sovereign capital allocation.
-- No published dispatches currently released in this desk.
+- **Email Marketing for Small Business: A Step-by-Step Guide from Zero Subscribers to Your First Campaign** (https://eirvan.com/articles/email-marketing-for-small-business): A practical beginner's guide to small business email marketing: build a permission-based list, compare email platforms, authenticate your domain, send your first campaign and measure results.
+- **Business Email Hosting: How to Choose the Right Provider for Your Small Business** (https://eirvan.com/articles/business-email-hosting): Compare business email hosting options for small businesses, including provider pricing, custom-domain setup, mailbox storage, security, email authentication, migration, and renewal costs.
 
 ### Lifestyle — Preventive Health & Biological Longevity
 Evidence-led reporting on human clinical trials, mitochondrial coenzymes, epigenetic methylation, and sleep-circadian alignment grounded in registered trials.
@@ -18,6 +20,8 @@ Evidence-led reporting on human clinical trials, mitochondrial coenzymes, epigen
 
 ### Education — Cognitive Ergonomics & Deliberate Mastery
 Research-backed methodologies on attention conservation, ultradian sprint architecture, mesolimbic motivation calibration, and technical skill acquisition.
+- **IELTS Speaking Band Descriptors: Four Criteria, Band Scores, and How to Prepare** (https://eirvan.com/articles/ielts-speaking-band-descriptors): A practical guide to the four equally weighted IELTS Speaking assessment criteria, the differences between Bands 5 and 9, score calculation, common misconceptions and a seven-day practice plan.
+- **Free Online Courses in the UK with Certificates: What's Free, What Costs, and How to Choose** (https://eirvan.com/articles/free-online-courses-uk-with-certificates): Many online courses in the UK are free to study, but certificates may cost extra. Compare OpenLearn, FutureLearn, Alison and Reed Courses, understand credential types, check qualification recognition and explore funded learning routes across the UK.
 - **IELTS Band Score Calculator: Calculate Your Overall Band and Check Your Requirements** (https://eirvan.com/articles/ielts-band-score-calculator-overall-band-requirements): Calculate estimated IELTS Listening, Reading and overall band scores, understand official rounding, and review English-language requirements for Canada, the UK and Australia.
 - **Online Courses in the UK: How to Choose the Right Course, Check Accreditation and Find Funding** (https://eirvan.com/articles/online-courses-uk-choose-check-accreditation-funding): A practical six-step guide to comparing online courses in the UK, checking accreditation and recognition, evaluating learning platforms, calculating costs, exploring funding and verifying employer value.
 

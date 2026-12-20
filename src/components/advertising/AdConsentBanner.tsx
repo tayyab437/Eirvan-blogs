@@ -16,6 +16,7 @@ interface AdConsentBannerProps {
   consent: AdConsentPreferences;
   routeType: string;
   isLoginModalOpen?: boolean;
+  hasFormOverlayOpen?: boolean;
   onConsentChange: (next: AdConsentPreferences) => void;
 }
 
@@ -24,6 +25,7 @@ export const AdConsentBanner: React.FC<AdConsentBannerProps> = ({
   consent,
   routeType,
   isLoginModalOpen = false,
+  hasFormOverlayOpen = false,
   onConsentChange
 }) => {
   const [mounted, setMounted] = useState(false);
@@ -33,7 +35,7 @@ export const AdConsentBanner: React.FC<AdConsentBannerProps> = ({
   }, []);
 
   if (!mounted) return null;
-  if (BLOCKED_AD_ROUTE_TYPES.has(routeType) || isLoginModalOpen) return null;
+  if (BLOCKED_AD_ROUTE_TYPES.has(routeType) || isLoginModalOpen || hasFormOverlayOpen) return null;
   if (!settings.enabled || !settings.requireConsent) return null;
   if (consent.status !== 'unset') return null;
 

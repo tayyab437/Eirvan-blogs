@@ -78,6 +78,26 @@ function eirvanSanitizeSlug(string $raw): string
     return $trimmed;
 }
 
+function eirvanProductNormalizeContainmentPath(string $path): string
+{
+    $normalized = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path);
+    $normalized = rtrim($normalized, DIRECTORY_SEPARATOR);
+    if (PHP_OS_FAMILY === 'Windows') {
+        $normalized = strtolower($normalized);
+    }
+    return $normalized;
+}
+
+function eirvanProductIsPathStrictlyInsideBase(string $realPath, string $realBaseDir): bool
+{
+    $normTarget = eirvanProductNormalizeContainmentPath($realPath);
+    $normBase = eirvanProductNormalizeContainmentPath($realBaseDir);
+    if ($normBase === '' || $normTarget === '') {
+        return false;
+    }
+    return str_starts_with($normTarget, $normBase . DIRECTORY_SEPARATOR);
+}
+
 function eirvanGetProtectedBaseDir(): string
 {
     $base = dirname(__DIR__, 2) . '/protected-products';
@@ -472,11 +492,19 @@ function eirvanDeleteProtectedDiskFile(string $storageKey): bool
     if (!preg_match('/^[a-zA-Z0-9._\-]{8,200}$/', $cleanKey)) {
         return false;
     }
-    $filesDir = realpath(eirvanGetProtectedBaseDir() . '/files');
-    if ($filesDir === false || is_link($filesDir)) {
+    $baseDir = eirvanGetProtectedBaseDir();
+    $rawFilesDir = $baseDir . '/files';
+    clearstatcache(true, $baseDir);
+    clearstatcache(true, $rawFilesDir);
+    if (is_link($baseDir) || is_link($rawFilesDir)) {
+        return false;
+    }
+    $filesDir = realpath($rawFilesDir);
+    if ($filesDir === false || is_link($filesDir) || !is_dir($filesDir)) {
         return false;
     }
     $target = $filesDir . DIRECTORY_SEPARATOR . $cleanKey;
+    clearstatcache(true, $target);
     if (is_link($target)) {
         return false;
     }
@@ -484,7 +512,7 @@ function eirvanDeleteProtectedDiskFile(string $storageKey): bool
         return true;
     }
     $realTarget = realpath($target);
-    if ($realTarget === false || strpos($realTarget, $filesDir . DIRECTORY_SEPARATOR) !== 0 || !is_file($realTarget)) {
+    if ($realTarget === false || !eirvanProductIsPathStrictlyInsideBase($realTarget, $filesDir) || !is_file($realTarget)) {
         return false;
     }
     return @unlink($realTarget);

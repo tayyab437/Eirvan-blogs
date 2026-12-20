@@ -189,9 +189,12 @@ export const AuthorProfilePage: React.FC<AuthorProfilePageProps> = ({
           </div>
         ) : (
           <div className="p-10 text-center bg-white rounded-2xl border border-stone-200 space-y-2">
-            <h3 className="text-base font-serif font-bold text-stone-900">No published dispatches in archive yet</h3>
-            <p className="text-xs text-stone-500">
-              Check back soon for upcoming publications from {author.name}.
+            <h3 className="text-base font-serif font-bold text-stone-900">No published articles currently carry this individual byline</h3>
+            <p className="text-xs text-stone-600 max-w-md mx-auto">
+              Current published guides and tools are maintained collectively by the{' '}
+              <Link href="/author/editorial-desk" className="text-blue-900 font-semibold hover:underline">
+                EIRVAN Editorial Desk
+              </Link>.
             </p>
           </div>
         )}

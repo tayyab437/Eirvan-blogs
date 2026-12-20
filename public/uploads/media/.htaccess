@@ -1,0 +1,57 @@
+# ==============================================================================
+# EIRVAN.COM — Uploads Media Directory Script-Execution Protection
+# Keeps public article images & videos HTTP 200 and search-crawlable (Google Images)
+# while disabling PHP/CGI execution and denying scripts, HTML, SVG, and dotfiles.
+# Compatible with IONOS Shared Hosting (Apache 2.4 + PHP-FPM / FastCGI / mod_php).
+# Avoids `Options -ExecCGI` so restricted AllowOverride vhosts do not emit HTTP 500.
+# ==============================================================================
+
+<IfModule mod_autoindex.c>
+  IndexIgnore *
+</IfModule>
+
+<IfModule mod_php.c>
+  php_flag engine off
+</IfModule>
+<IfModule mod_php8.c>
+  php_flag engine off
+</IfModule>
+
+<IfModule mod_mime.c>
+  RemoveHandler .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .pht .phps .cgi .pl .py .rb .sh .bash
+  RemoveType .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .pht .phps .cgi .pl .py .rb .sh .bash
+</IfModule>
+
+<FilesMatch "\.(?i:php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs|ini|htpasswd|htaccess)(?:\.|$)">
+  <IfModule mod_mime.c>
+    SetHandler none
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_authz_core.c>
+  # Deny directory listings and non-media files by default
+  Require all denied
+  # Allow all legitimate media filenames (including spaces, parentheses, underscores, hyphens, and UTF-8)
+  <FilesMatch "^[^.].*\.(?i:jpe?g|jfif|png|webp|avif|gif|bmp|ico|mp4|m4v|webm|mov|ogv|ogg)$">
+    Require all granted
+  </FilesMatch>
+  # Always block dotfiles even if ending in a media suffix
+  <FilesMatch "^\.">
+    Require all denied
+  </FilesMatch>
+  # Always block dangerous or compound script/executable/active extensions (e.g. payload.php.jpg)
+  <FilesMatch "\.(?i:php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|msi|dll|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs|ts|ini|htpasswd|htaccess)(?:\.|$)">
+    Require all denied
+  </FilesMatch>
+</IfModule>
+
+<IfModule !mod_authz_core.c>
+  <FilesMatch "^\.">
+    Order allow,deny
+    Deny from all
+  </FilesMatch>
+  <FilesMatch "\.(?i:php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|msi|dll|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs|ts|ini|htpasswd|htaccess)(?:\.|$)">
+    Order allow,deny
+    Deny from all
+  </FilesMatch>
+</IfModule>

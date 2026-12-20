@@ -18,6 +18,7 @@ interface AdNetworkLoaderProps {
   routeType: string;
   pathname: string;
   isLoginModalOpen?: boolean;
+  hasFormOverlayOpen?: boolean;
   article?: Article | null;
   categoryArticlesCount?: number;
   onScriptError?: (reason: string) => void;
@@ -36,6 +37,7 @@ export const AdNetworkLoader: React.FC<AdNetworkLoaderProps> = ({
   routeType,
   pathname,
   isLoginModalOpen = false,
+  hasFormOverlayOpen = false,
   article = null,
   categoryArticlesCount,
   onScriptError
@@ -49,6 +51,7 @@ export const AdNetworkLoader: React.FC<AdNetworkLoaderProps> = ({
     routeType,
     pathname,
     isLoginModalOpen,
+    hasFormOverlayOpen,
     article,
     categoryArticlesCount,
     isCrawler

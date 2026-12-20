@@ -32,8 +32,14 @@ import {
   isPublicPublishedDigitalProduct,
   updateRouteSEO
 } from './utils/seo';
+import { extractPublicToolsDirectoryEntries } from './utils/interactiveTools';
 import { initOptionalAnalytics, trackRoutePageView } from './utils/analytics';
-import { CATEGORY_HUBS, getCategoryHubByName, getCategoryHubBySlug } from './data/categories';
+import {
+  CATEGORY_HUBS,
+  findCategoryHubBySlugInList,
+  findCategoryHubForArticle,
+  setActiveCategoryHubs
+} from './data/categories';
 import type { DigitalProduct } from './types/products';
 import type { PublicAffiliateCatalogBundle } from './types/affiliate';
 import type { PublicSponsorshipBundle } from './types/sponsorship';
@@ -251,6 +257,21 @@ export default function App(props: AppProps) {
 
   const useSsrInitialCatalog = Boolean(ssrArticles) || hasReactSsrRoot();
 
+  const [categories, setCategories] = useState<CategoryHubConfig[]>(() =>
+    ssrCategories && ssrCategories.length > 0
+      ? setActiveCategoryHubs(ssrCategories)
+      : useSsrInitialCatalog
+        ? getEmbeddedPublicCategories()
+        : StorageService.getCategories()
+  );
+  const [categoriesSeededInFirestore, setCategoriesSeededInFirestore] = useState<boolean>(false);
+  const [categoriesSettled, setCategoriesSettled] = useState<boolean>(
+    () =>
+      Boolean(ssrCategories && ssrCategories.length > 0) ||
+      (useSsrInitialCatalog &&
+        typeof document !== 'undefined' &&
+        Boolean(document.getElementById('__EIRVAN_PUBLIC_CATEGORIES__')))
+  );
   const [articles, setArticles] = useState<Article[]>(() =>
     ssrArticles
       ? ssrArticles.map(normalizeArticleRecord)
@@ -265,14 +286,6 @@ export default function App(props: AppProps) {
   const [adMetricsLoadStatus, setAdMetricsLoadStatus] = useState<AdMetricsLoadStatus>('loading');
   const [analytics, setAnalytics] = useState<VisitorAnalytics>(() => StorageService.getAnalytics());
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>(() => StorageService.getMedia());
-  const [categories, setCategories] = useState<CategoryHubConfig[]>(() =>
-    ssrCategories && ssrCategories.length > 0
-      ? ssrCategories
-      : useSsrInitialCatalog
-        ? getEmbeddedPublicCategories()
-        : StorageService.getCategories()
-  );
-  const [categoriesSeededInFirestore, setCategoriesSeededInFirestore] = useState<boolean>(false);
   const [authors, setAuthors] = useState<AuthorProfile[]>(() =>
     ssrAuthors && ssrAuthors.length > 0
       ? ssrAuthors
@@ -340,6 +353,25 @@ export default function App(props: AppProps) {
       );
   }, [articles, readerSession, cloudBookmarkIds]);
 
+  const categoryArticleCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const hub of categories) {
+      counts[hub.slug] = 0;
+    }
+    for (const art of publishedArticles) {
+      const matched = findCategoryHubForArticle(art.category, categories);
+      if (matched) {
+        counts[matched.slug] = (counts[matched.slug] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [categories, publishedArticles]);
+
+  const publishedToolsCount = useMemo(
+    () => extractPublicToolsDirectoryEntries(publishedArticles).length,
+    [publishedArticles]
+  );
+
   // Match active article strictly among published articles (including previousSlugs for seamless SPA resolution)
   const activeArticle = useMemo(() => {
     if (route.routeType !== 'article' || !route.param) return null;
@@ -365,7 +397,7 @@ export default function App(props: AppProps) {
 
   const activeCategoryHub = useMemo(() => {
     if (route.routeType !== 'category' || !route.param) return null;
-    return getCategoryHubBySlug(route.param) || null;
+    return findCategoryHubBySlugInList(route.param, categories) || null;
   }, [route.routeType, route.param, categories]);
 
   const initialEmbeddedProducts = useMemo(
@@ -393,6 +425,14 @@ export default function App(props: AppProps) {
   const trackedAdPageviewRef = useRef<string | null>(null);
   const [storeSectionFilter, setStoreSectionFilter] = useState<'all' | 'digital' | 'affiliate' | 'sponsored'>('all');
   const [articleViewReady, setArticleViewReady] = useState<boolean>(() => Boolean(getLoadedArticleView()));
+
+  const publishedStoreItemCount = useMemo(() => {
+    const digitalCount = loadedProducts.filter(p => isPublicPublishedDigitalProduct(p)).length;
+    const affiliateStoreCount = affiliateData
+      ? affiliateData.products.filter(p => p.status === 'published' && p.showInStore).length
+      : 0;
+    return digitalCount + affiliateStoreCount;
+  }, [loadedProducts, affiliateData]);
 
   useEffect(() => {
     if (route.routeType === 'article' && !getLoadedArticleView()) {
@@ -688,11 +728,9 @@ export default function App(props: AppProps) {
     }
   };
 
-  // Background Firestore REST article sync (zero WebChannel streams, zero firebase/firestore SDK on public pages)
+  // Immediate Firestore REST catalog sync for visitors (zero 4s timer / idle delay; crawlers settle immediately on SSR)
   useEffect(() => {
     let isMounted = true;
-    let idleHandle: number | null = null;
-    let timerHandle: ReturnType<typeof setTimeout> | null = null;
     appArticleViewSync.beginInitialFetch();
 
     const runSync = async () => {
@@ -752,6 +790,7 @@ export default function App(props: AppProps) {
         // Resilient offline/static fallback already hydrated from local catalog
       } finally {
         if (isMounted) {
+          setCategoriesSettled(true);
           setInitialArticlesSettled(true);
         }
       }
@@ -762,35 +801,23 @@ export default function App(props: AppProps) {
       (route.routeType !== 'article' || activeArticle !== null);
 
     if (hasHydratedForRoute && typeof window !== 'undefined') {
-      // Already hydrated from static SSR embedded catalog: settle immediately without blocking crawlers or LCP
+      // Static SSR embedded catalog is ready immediately; visitors still sync Firestore REST without artificial timer delay
       setInitialArticlesSettled(true);
-      import('./services/firestore-rest').then(({ isAutomatedCrawler }) => {
-        if (!isMounted || isAutomatedCrawler()) return;
-        // Defer optional background freshness check for real visitors
-        timerHandle = setTimeout(() => {
-          const ric = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
-          if (typeof ric?.requestIdleCallback === 'function') {
-            idleHandle = ric.requestIdleCallback(() => {
-              void runSync();
-            }, { timeout: 3000 });
-          } else {
-            void runSync();
-          }
-        }, 4000);
-      }).catch(() => {});
+      setCategoriesSettled(true);
+      import('./services/firestore-rest')
+        .then(({ isAutomatedCrawler }) => {
+          if (!isMounted || isAutomatedCrawler()) return;
+          void runSync();
+        })
+        .catch(() => {
+          if (isMounted) void runSync();
+        });
     } else {
       void runSync();
     }
 
     return () => {
       isMounted = false;
-      if (idleHandle !== null && typeof window !== 'undefined') {
-        const ric = (window as Window & { cancelIdleCallback?: (id: number) => void });
-        ric.cancelIdleCallback?.(idleHandle);
-      }
-      if (timerHandle !== null) {
-        clearTimeout(timerHandle);
-      }
     };
   }, []);
 
@@ -974,35 +1001,51 @@ export default function App(props: AppProps) {
     const unsubs: (() => void)[] = [];
     let isActive = true;
 
-    import('./services/firebase-sync').then(async ({ FirebaseSyncService }) => {
+    Promise.all([
+      import('./services/firebase-sync'),
+      import('./services/auth-service')
+    ]).then(async ([{ FirebaseSyncService }, { canAccessAnalytics, canAccessMonetization, canManageMedia }]) => {
       if (!isActive) return;
+
+      const allowAnalytics = canAccessAnalytics(adminUser);
+      const allowMonetization = canAccessMonetization(adminUser);
+      const allowMediaList = canManageMedia(adminUser);
+      const noop = () => {};
 
       const [unsubArt, unsubAna, unsubAds, unsubAdMetrics, unsubMedia, unsubCategories, unsubAuthors] = await Promise.all([
         FirebaseSyncService.subscribeArticles(freshArticles => {
           setArticles(freshArticles);
           StorageService.saveArticles(freshArticles);
         }),
-        FirebaseSyncService.subscribeAnalytics(freshAnalytics => {
-          setAnalytics(freshAnalytics);
-          StorageService.saveAnalytics(freshAnalytics);
-        }),
-        FirebaseSyncService.subscribeAdSlots(freshAdSlots => {
-          setAdSlots(freshAdSlots);
-          StorageService.saveAdSlots(freshAdSlots);
-        }),
-        FirebaseSyncService.subscribeAdMetrics(
-          freshMetrics => {
-            setAdMetrics(freshMetrics);
-            StorageService.saveAdMetricsFromFirestore(freshMetrics);
-          },
-          status => {
-            setAdMetricsLoadStatus(status);
-          }
-        ),
-        FirebaseSyncService.subscribeMedia(freshMedia => {
-          setMediaAssets(freshMedia);
-          StorageService.saveMedia(freshMedia);
-        }),
+        allowAnalytics
+          ? FirebaseSyncService.subscribeAnalytics(freshAnalytics => {
+              setAnalytics(freshAnalytics);
+              StorageService.saveAnalytics(freshAnalytics);
+            })
+          : Promise.resolve(noop),
+        allowMonetization
+          ? FirebaseSyncService.subscribeAdSlots(freshAdSlots => {
+              setAdSlots(freshAdSlots);
+              StorageService.saveAdSlots(freshAdSlots);
+            })
+          : Promise.resolve(noop),
+        allowMonetization
+          ? FirebaseSyncService.subscribeAdMetrics(
+              freshMetrics => {
+                setAdMetrics(freshMetrics);
+                StorageService.saveAdMetricsFromFirestore(freshMetrics);
+              },
+              status => {
+                setAdMetricsLoadStatus(status);
+              }
+            )
+          : Promise.resolve(noop),
+        allowMediaList
+          ? FirebaseSyncService.subscribeMedia(freshMedia => {
+              setMediaAssets(freshMedia);
+              StorageService.saveMedia(freshMedia);
+            })
+          : Promise.resolve(noop),
         FirebaseSyncService.subscribeCategories((freshCategories, meta) => {
           const saved = StorageService.saveCategories(freshCategories);
           setCategories(saved);
@@ -1033,7 +1076,14 @@ export default function App(props: AppProps) {
       isActive = false;
       unsubs.forEach(unsub => unsub());
     };
-  }, [isAdminView]);
+  }, [
+    isAdminView,
+    adminUser?.uid,
+    adminUser?.canonicalRole,
+    adminUser?.canManageMedia,
+    adminUser?.accessStatus,
+    adminUser?.emailVerified
+  ]);
 
   const refreshData = () => {
     if (!adminUser) {
@@ -1055,15 +1105,17 @@ export default function App(props: AppProps) {
   const activeCategoryArticles = useMemo(() => {
     if (!activeCategoryHub) return [];
     return publishedArticles.filter(
-      a => getCategoryHubByName(a.category).slug === activeCategoryHub.slug
+      a => findCategoryHubForArticle(a.category, categories)?.slug === activeCategoryHub.slug
     );
-  }, [activeCategoryHub, publishedArticles]);
+  }, [activeCategoryHub, categories, publishedArticles]);
   const totalCategoryPages = Math.max(1, Math.ceil(activeCategoryArticles.length / HOME_PAGE_SIZE));
 
   const isAwaitingColdArticleResolution =
     route.routeType === 'article' &&
     !activeArticle &&
     (!initialArticlesSettled || (Boolean(route.param) && checkedDynamicSlug !== route.param));
+  const isAwaitingColdCategoryResolution =
+    route.routeType === 'category' && !activeCategoryHub && !categoriesSettled;
   const isAwaitingColdCatalogResolution =
     !initialArticlesSettled &&
     publishedArticles.length === 0 &&
@@ -1073,7 +1125,7 @@ export default function App(props: AppProps) {
       route.routeType === 'tools' ||
       route.routeType === 'article');
 
-  // Unmatched article or unknown route resolves safely to 404 metadata (only after initial catalog check settles)
+  // Unmatched article, unknown category, or out-of-range pagination resolves safely to 404 metadata after catalog check settles
   const effectiveRoute = useMemo(() => {
     if (route.routeType === 'article' && !activeArticle) {
       return isAwaitingColdArticleResolution
@@ -1081,7 +1133,25 @@ export default function App(props: AppProps) {
         : { ...route, routeType: 'not-found' as const };
     }
     if (route.routeType === 'category' && !activeCategoryHub) {
-      return { ...route, routeType: 'not-found' as const };
+      return isAwaitingColdCategoryResolution
+        ? route
+        : { ...route, routeType: 'not-found' as const };
+    }
+    if (route.routeType === 'category' && activeCategoryHub && initialArticlesSettled) {
+      const catPage = route.page || 1;
+      const outOfRange =
+        catPage < 1 ||
+        (activeCategoryArticles.length === 0 && catPage > 1) ||
+        (activeCategoryArticles.length > 0 && catPage > totalCategoryPages);
+      if (outOfRange) {
+        return { ...route, routeType: 'not-found' as const };
+      }
+    }
+    if (route.routeType === 'home' && initialArticlesSettled && publishedArticles.length > 0) {
+      const homePage = route.page || 1;
+      if (homePage < 1 || homePage > totalHomePages) {
+        return { ...route, routeType: 'not-found' as const };
+      }
     }
     if (route.routeType === 'product' && !activeProduct) {
       return !productsSettled
@@ -1094,7 +1164,22 @@ export default function App(props: AppProps) {
         : { ...route, routeType: 'not-found' as const };
     }
     return route;
-  }, [route, activeArticle, activeCategoryHub, activeProduct, activeAffiliateProduct, isAwaitingColdArticleResolution, productsSettled, affiliateSettled]);
+  }, [
+    route,
+    activeArticle,
+    activeCategoryHub,
+    activeCategoryArticles.length,
+    totalCategoryPages,
+    publishedArticles.length,
+    totalHomePages,
+    activeProduct,
+    activeAffiliateProduct,
+    isAwaitingColdArticleResolution,
+    isAwaitingColdCategoryResolution,
+    initialArticlesSettled,
+    productsSettled,
+    affiliateSettled
+  ]);
 
   const activeAuthorArticleCount = useMemo(() => {
     if (!activeAuthor) return 0;
@@ -1105,9 +1190,17 @@ export default function App(props: AppProps) {
 
   // Unified route <head> SEO update (never downgrade static indexability while awaiting or on failed cold Firestore fetch)
   useEffect(() => {
-    if (isAwaitingColdArticleResolution || isAwaitingColdCatalogResolution) return;
+    if (isAwaitingColdArticleResolution || isAwaitingColdCategoryResolution || isAwaitingColdCatalogResolution) return;
     if (route.routeType === 'product' && !activeProduct && !productsSettled) return;
     if (route.routeType === 'affiliate-product' && !activeAffiliateProduct && !affiliateSettled) return;
+    if (
+      effectiveRoute.routeType === 'products' &&
+      initialHeadAllowedIndexRef.current &&
+      (!productsSettled || !affiliateSettled) &&
+      publishedStoreItemCount === 0
+    ) {
+      return;
+    }
     if (
       initialHeadAllowedIndexRef.current &&
       !initialArticlesFetchSucceeded &&
@@ -1127,11 +1220,15 @@ export default function App(props: AppProps) {
       author: activeAuthor,
       product: activeProduct,
       affiliateProduct: activeAffiliateProduct,
+      categories,
       totalPages:
         effectiveRoute.routeType === 'category' ? totalCategoryPages : totalHomePages,
       homeArticleCount: preserveHomeIndex ? 1 : publishedArticles.length,
       categoryArticleCount: activeCategoryArticles.length,
-      authorArticleCount: activeAuthorArticleCount
+      authorArticleCount: activeAuthorArticleCount,
+      toolCount: publishedToolsCount,
+      storeItemCount: publishedStoreItemCount,
+      productCount: loadedProducts.filter(p => isPublicPublishedDigitalProduct(p)).length
     });
   }, [
     effectiveRoute,
@@ -1140,6 +1237,7 @@ export default function App(props: AppProps) {
     activeAuthor,
     activeProduct,
     activeAffiliateProduct,
+    categories,
     productsSettled,
     affiliateSettled,
     totalHomePages,
@@ -1147,7 +1245,11 @@ export default function App(props: AppProps) {
     publishedArticles.length,
     activeCategoryArticles.length,
     activeAuthorArticleCount,
+    publishedToolsCount,
+    publishedStoreItemCount,
+    loadedProducts,
     isAwaitingColdArticleResolution,
+    isAwaitingColdCategoryResolution,
     isAwaitingColdCatalogResolution,
     initialArticlesFetchSucceeded
   ]);
@@ -1387,7 +1489,8 @@ export default function App(props: AppProps) {
       article: activeArticle,
       categoryArticlesCount:
         effectiveRoute.routeType === 'category' ? activeCategoryArticles.length : undefined,
-      isLoginModalOpen
+      isLoginModalOpen,
+      hasFormOverlayOpen: isSubscribeOpen
     });
   }, [
     advertisingData,
@@ -1398,7 +1501,8 @@ export default function App(props: AppProps) {
     activeCategoryHub?.name,
     activeArticle,
     activeCategoryArticles.length,
-    isLoginModalOpen
+    isLoginModalOpen,
+    isSubscribeOpen
   ]);
 
   const homepageDisplayAd = useMemo(() => {
@@ -1412,9 +1516,10 @@ export default function App(props: AppProps) {
       routeType: 'home',
       pathname: effectiveRoute.pathname,
       deviceCategory,
-      isLoginModalOpen
+      isLoginModalOpen,
+      hasFormOverlayOpen: isSubscribeOpen
     });
-  }, [advertisingData, adConsent, effectiveRoute.routeType, effectiveRoute.pathname, deviceCategory, isLoginModalOpen]);
+  }, [advertisingData, adConsent, effectiveRoute.routeType, effectiveRoute.pathname, deviceCategory, isLoginModalOpen, isSubscribeOpen]);
 
   const storeDisplayAd = useMemo(() => {
     if (!advertisingData || !isProductsCatalogView) return null;
@@ -1427,9 +1532,10 @@ export default function App(props: AppProps) {
       routeType: 'products',
       pathname: effectiveRoute.pathname,
       deviceCategory,
-      isLoginModalOpen
+      isLoginModalOpen,
+      hasFormOverlayOpen: isSubscribeOpen
     });
-  }, [advertisingData, adConsent, isProductsCatalogView, effectiveRoute.pathname, deviceCategory, isLoginModalOpen]);
+  }, [advertisingData, adConsent, isProductsCatalogView, effectiveRoute.pathname, deviceCategory, isLoginModalOpen, isSubscribeOpen]);
 
   const footerDisplayAd = useMemo(() => {
     if (!advertisingData) return null;
@@ -1446,7 +1552,8 @@ export default function App(props: AppProps) {
       article: activeArticle,
       categoryArticlesCount:
         effectiveRoute.routeType === 'category' ? activeCategoryArticles.length : undefined,
-      isLoginModalOpen
+      isLoginModalOpen,
+      hasFormOverlayOpen: isSubscribeOpen
     });
   }, [
     advertisingData,
@@ -1457,7 +1564,8 @@ export default function App(props: AppProps) {
     activeCategoryHub?.name,
     activeArticle,
     activeCategoryArticles.length,
-    isLoginModalOpen
+    isLoginModalOpen,
+    isSubscribeOpen
   ]);
 
   useEffect(() => {
@@ -1470,6 +1578,7 @@ export default function App(props: AppProps) {
       routeType: effectiveRoute.routeType,
       pathname: effectiveRoute.pathname,
       isLoginModalOpen,
+      hasFormOverlayOpen: isSubscribeOpen,
       article: activeArticle,
       categoryArticlesCount:
         effectiveRoute.routeType === 'category' ? activeCategoryArticles.length : undefined
@@ -1501,6 +1610,7 @@ export default function App(props: AppProps) {
     effectiveRoute.pathname,
     route.visitSeq,
     isLoginModalOpen,
+    isSubscribeOpen,
     activeArticle,
     activeCategoryArticles.length,
     deviceCategory,
@@ -1517,6 +1627,7 @@ export default function App(props: AppProps) {
           routeType={effectiveRoute.routeType}
           pathname={effectiveRoute.pathname}
           isLoginModalOpen={isLoginModalOpen}
+          hasFormOverlayOpen={isSubscribeOpen}
           article={activeArticle}
           categoryArticlesCount={
             effectiveRoute.routeType === 'category' ? activeCategoryArticles.length : undefined
@@ -1547,6 +1658,7 @@ export default function App(props: AppProps) {
           isAboutView={route.routeType === 'about'}
           onOpenAbout={() => navigate('/about')}
           categories={categories}
+          categoryArticleCounts={categoryArticleCounts}
         />
 
         <main className="flex-1">
@@ -1631,10 +1743,12 @@ export default function App(props: AppProps) {
                 </button>
               </div>
             )
-          ) : isAwaitingColdArticleResolution ? (
+          ) : isAwaitingColdArticleResolution || isAwaitingColdCategoryResolution ? (
             <div className="max-w-3xl mx-auto my-20 p-10 text-center space-y-3">
               <div className="w-8 h-8 rounded-full border-2 border-blue-900 border-t-transparent animate-spin mx-auto" />
-              <p className="text-xs font-mono text-stone-500">Loading dispatch...</p>
+              <p className="text-xs font-mono text-stone-500">
+                {isAwaitingColdCategoryResolution ? 'Loading editorial desk...' : 'Loading dispatch...'}
+              </p>
             </div>
           ) : effectiveRoute.routeType === 'not-found' ? (
             <Suspense fallback={null}>
@@ -1981,10 +2095,10 @@ export default function App(props: AppProps) {
                     <h1 className="text-3xl sm:text-5xl font-serif font-bold text-stone-900 tracking-tight leading-tight">
                       {currentHomePage > 1
                         ? `EIRVAN Archive — Page ${currentHomePage}`
-                        : 'Independent Reporting & Primary-Source Analysis'}
+                        : 'Practical Guides, Interactive Tools & Analytical Explainers'}
                     </h1>
                     <p className="text-sm sm:text-base text-stone-600 leading-relaxed">
-                      Thorough, cite-checked briefings across Technology, Business, Lifestyle, Education, and News—authored with verifiable primary sources.
+                      Evidence-based guides, useful calculators, and clear explainers across Technology, Business, Education, Lifestyle, and News.
                     </p>
                   </div>
 
@@ -2002,20 +2116,20 @@ export default function App(props: AppProps) {
                     >
                       {publishedArticles.length > 0 ? `All (${publishedArticles.length})` : 'All Desks'}
                     </Link>
-                    {categories.map(hub => {
-                      const count = publishedArticles.filter(
-                        a => getCategoryHubByName(a.category).slug === hub.slug
-                      ).length;
-                      return (
-                        <Link
-                          key={hub.slug}
-                          href={`/category/${hub.slug}`}
-                          className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-stone-700 border border-stone-200 hover:border-blue-900 hover:text-blue-900 transition-colors min-h-[40px] flex items-center"
-                        >
-                          {publishedArticles.length > 0 ? `${hub.name} (${count})` : hub.name}
-                        </Link>
-                      );
-                    })}
+                    {categories
+                      .filter(hub => publishedArticles.length === 0 || (categoryArticleCounts[hub.slug] ?? 0) > 0)
+                      .map(hub => {
+                        const count = categoryArticleCounts[hub.slug] ?? 0;
+                        return (
+                          <Link
+                            key={hub.slug}
+                            href={`/category/${hub.slug}`}
+                            className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-stone-700 border border-stone-200 hover:border-blue-900 hover:text-blue-900 transition-colors min-h-[40px] flex items-center"
+                          >
+                            {publishedArticles.length > 0 ? `${hub.name} (${count})` : hub.name}
+                          </Link>
+                        );
+                      })}
                   </nav>
                 </header>
 
@@ -2088,9 +2202,9 @@ export default function App(props: AppProps) {
                   </section>
                 )}
 
-                {/* SECTION 4: CATEGORY SPOTLIGHT GRIDS ACROSS ALL 5 DESKS (Page 1) */}
+                {/* SECTION 4: CATEGORY SPOTLIGHT GRIDS ACROSS POPULATED DESKS (Page 1) */}
                 {currentHomePage === 1 && (
-                  <section aria-label="Coverage by Editorial Desk" className="space-y-12">
+                  <section aria-label="Coverage by Editorial Desk" className="space-y-8">
                     <div className="border-b border-stone-200 pb-3">
                       <span className="text-xs font-mono uppercase tracking-widest text-stone-500 block">
                         Editorial Desks
@@ -2100,61 +2214,100 @@ export default function App(props: AppProps) {
                       </h2>
                     </div>
 
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                      {categories.map(hub => {
-                        const catArts = publishedArticles
-                          .filter(a => getCategoryHubByName(a.category).slug === hub.slug)
-                          .slice(0, 2);
-                        return (
-                          <div
-                            key={hub.slug}
-                            className="bg-white border border-stone-200 rounded-2xl p-6 space-y-5 flex flex-col justify-between"
-                          >
-                            <div className="space-y-4">
-                              <div className="flex items-center justify-between border-b border-stone-100 pb-3">
-                                <div>
-                                  <span className="text-[11px] font-mono uppercase tracking-wider text-stone-500 block">
-                                    {hub.kicker}
-                                  </span>
-                                  <h3 className="text-xl font-serif font-bold text-stone-900 mt-0.5">
-                                    {hub.name}
-                                  </h3>
-                                </div>
-                                <Link
-                                  href={`/category/${hub.slug}`}
-                                  className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                    {(() => {
+                      const activeDesks = categories.filter(
+                        hub => publishedArticles.length === 0 || (categoryArticleCounts[hub.slug] ?? 0) > 0
+                      );
+                      const developingDesks = publishedArticles.length > 0
+                        ? categories.filter(hub => (categoryArticleCounts[hub.slug] ?? 0) === 0)
+                        : [];
+
+                      return (
+                        <div className="space-y-8">
+                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                            {activeDesks.map(hub => {
+                              const catArts = publishedArticles
+                                .filter(a => findCategoryHubForArticle(a.category, categories)?.slug === hub.slug)
+                                .slice(0, 2);
+                              return (
+                                <div
+                                  key={hub.slug}
+                                  className="bg-white border border-stone-200 rounded-2xl p-6 space-y-5 flex flex-col justify-between"
                                 >
-                                  <span>View All</span>
-                                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                                </Link>
-                              </div>
+                                  <div className="space-y-4">
+                                    <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+                                      <div>
+                                        <span className="text-[11px] font-mono uppercase tracking-wider text-stone-500 block">
+                                          {hub.kicker}
+                                        </span>
+                                        <h3 className="text-xl font-serif font-bold text-stone-900 mt-0.5">
+                                          {hub.name}
+                                        </h3>
+                                      </div>
+                                      <Link
+                                        href={`/category/${hub.slug}`}
+                                        className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                                      >
+                                        <span>View All</span>
+                                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                      </Link>
+                                    </div>
 
-                              <p className="text-xs text-stone-600 leading-relaxed">
-                                {hub.description}
-                              </p>
+                                    <p className="text-xs text-stone-600 leading-relaxed">
+                                      {hub.description}
+                                    </p>
 
-                              {catArts.length > 0 ? (
-                                <div className="divide-y divide-stone-100">
-                                  {catArts.map(art => (
-                                    <ArticleCard
-                                      key={art.id}
-                                      article={art}
-                                      variant="compact"
-                                      onSelect={handleSelectArticle}
-                                      onToggleBookmark={handleToggleBookmark}
-                                    />
-                                  ))}
+                                    {catArts.length > 0 ? (
+                                      <div className="divide-y divide-stone-100">
+                                        {catArts.map(art => (
+                                          <ArticleCard
+                                            key={art.id}
+                                            article={art}
+                                            variant="compact"
+                                            onSelect={handleSelectArticle}
+                                            onToggleBookmark={handleToggleBookmark}
+                                          />
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <p className="text-[11px] font-mono text-stone-500 pt-2 border-t border-stone-100">
+                                        No published articles in this desk yet.
+                                      </p>
+                                    )}
+                                  </div>
                                 </div>
-                              ) : (
-                                <p className="text-[11px] font-mono text-stone-500 pt-2 border-t border-stone-100">
-                                  No approved dispatches released in this desk yet.
-                                </p>
-                              )}
-                            </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
-                    </div>
+
+                          {developingDesks.length > 0 && (
+                            <div className="bg-white border border-stone-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                              <div className="space-y-1">
+                                <span className="text-[11px] font-mono uppercase tracking-wider text-stone-500 block">
+                                  Additional Publication Desks
+                                </span>
+                                <p className="text-xs text-stone-600">
+                                  Additional coverage in{' '}
+                                  {developingDesks.map(d => d.name).join(' and ')}{' '}
+                                  will appear here as articles complete editorial review.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {developingDesks.map(hub => (
+                                  <Link
+                                    key={hub.slug}
+                                    href={`/category/${hub.slug}`}
+                                    className="px-3 py-1.5 rounded-lg border border-stone-200 text-xs font-semibold text-stone-700 hover:border-blue-900 hover:text-blue-900 transition-colors"
+                                  >
+                                    {hub.name} Desk
+                                  </Link>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </section>
                 )}
 
@@ -2480,6 +2633,7 @@ export default function App(props: AppProps) {
             consent={adConsent}
             routeType={effectiveRoute.routeType}
             isLoginModalOpen={isLoginModalOpen}
+            hasFormOverlayOpen={isSubscribeOpen}
             onConsentChange={setAdConsent}
           />
         )}

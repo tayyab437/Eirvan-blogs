@@ -35,6 +35,13 @@ service cloud.firestore {
         && request.auth.token.email is string;
     }
 
+    function isEmailPathSafe(emailLower) {
+      return emailLower is string
+        && emailLower.size() >= 5
+        && emailLower.size() <= 254
+        && !(emailLower.matches('.*[/].*'));
+    }
+
     function isSuperAdmin() {
       return isEmailVerified()
         && hasTokenEmail()
@@ -60,43 +67,323 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'email',
+          'uid',
           'role',
+          'status',
+          'canPublish',
+          'canManageMedia',
+          'canUploadMedia',
           'name',
           'note',
           'addedByUid',
           'addedByEmail',
+          'activatedAt',
+          'revokedAt',
+          'revokedByUid',
           'createdAt',
           'updatedAt'
         ])
         && data.email is string && data.email == adminEmail && isValidAdminEmailId(data.email)
-        && data.role in ['admin', 'editor']
+        && (!('uid' in data) || (data.uid is string && data.uid.size() <= 128))
+        && data.role in ['admin', 'admin_editor', 'editor']
+        && (!('status' in data) || data.status in ['invited', 'active', 'revoked'])
+        && (!('canPublish' in data) || data.canPublish is bool)
+        && (!('canManageMedia' in data) || data.canManageMedia is bool)
+        && (!('canUploadMedia' in data) || data.canUploadMedia is bool)
         && (!('name' in data) || (data.name is string && data.name.size() <= 120))
         && (!('note' in data) || (data.note is string && data.note.size() <= 200))
         && data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128
         && data.addedByEmail is string && data.addedByEmail.size() >= 5 && data.addedByEmail.size() <= 254
+        && (!('activatedAt' in data) || (data.activatedAt is string && data.activatedAt.size() <= 64))
+        && (!('revokedAt' in data) || (data.revokedAt is string && data.revokedAt.size() <= 64))
+        && (!('revokedByUid' in data) || (data.revokedByUid is string && data.revokedByUid.size() <= 128))
         && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
         && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
     }
 
-    function isAdminByEmail(emailLower) {
-      return emailLower in ['ashfaqtayyab318@gmail.com', 'admin@eirvan.com', 'admin@chroniclepulse.com']
+    function isValidAdminUserDoc(data, uid) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'role',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'role',
+          'status',
+          'canPublish',
+          'canManageMedia',
+          'canUploadMedia',
+          'name',
+          'note',
+          'addedByUid',
+          'addedByEmail',
+          'activatedAt',
+          'revokedAt',
+          'revokedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == uid && isValidId(data.uid)
+        && data.email is string && isValidAdminEmailId(data.email.lower())
+        && data.role in ['super_admin', 'admin', 'admin_editor', 'editor']
+        && data.status in ['invited', 'active', 'revoked']
+        && (!('canPublish' in data) || data.canPublish is bool)
+        && (!('canManageMedia' in data) || data.canManageMedia is bool)
+        && (!('canUploadMedia' in data) || data.canUploadMedia is bool)
+        && (!('name' in data) || (data.name is string && data.name.size() <= 120))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && (!('addedByUid' in data) || (data.addedByUid is string && data.addedByUid.size() <= 128))
+        && (!('addedByEmail' in data) || (data.addedByEmail is string && data.addedByEmail.size() <= 254))
+        && (!('activatedAt' in data) || (data.activatedAt is string && data.activatedAt.size() <= 64))
+        && (!('revokedAt' in data) || (data.revokedAt is string && data.revokedAt.size() <= 64))
+        && (!('revokedByUid' in data) || (data.revokedByUid is string && data.revokedByUid.size() <= 128))
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidEditorialReviewerDoc(data, uid) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'role',
+          'status',
+          'canPublish',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'role',
+          'status',
+          'canPublish',
+          'canManageMedia',
+          'canUploadMedia',
+          'name',
+          'updatedAt'
+        ])
+        && data.uid == uid && isValidId(data.uid)
+        && data.email is string && isValidAdminEmailId(data.email.lower())
+        && data.role in ['super_admin', 'admin', 'admin_editor', 'editor']
+        && data.status in ['invited', 'active', 'revoked']
+        && data.canPublish is bool
+        && (!('canManageMedia' in data) || data.canManageMedia is bool)
+        && (!('canUploadMedia' in data) || data.canUploadMedia is bool)
+        && (!('name' in data) || (data.name is string && data.name.size() <= 120))
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    function isStaffExplicitlyRevoked(uid, emailLower) {
+      return (
+        exists(/databases/$(database)/documents/adminUsers/$(uid))
+        && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('status', 'active') != 'active'
+      ) || (
+        isEmailPathSafe(emailLower)
+        && exists(/databases/$(database)/documents/adminEmails/$(emailLower))
+        && !(get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('status', 'invited') in ['invited', 'active'])
+      );
+    }
+
+    function hasStaffUidMismatch(uid, emailLower) {
+      return (
+        exists(/databases/$(database)/documents/adminUsers/$(uid))
+        && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('email', '').lower() != emailLower
+      ) || (
+        isEmailPathSafe(emailLower)
+        && exists(/databases/$(database)/documents/adminEmails/$(emailLower))
+        && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('uid', uid) != ''
+        && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('uid', uid) != uid
+      );
+    }
+
+    function isNonSuperFullAdmin(uid, emailLower) {
+      return ('admin' in request.auth.token && request.auth.token.admin == true)
+        || (emailLower in ['admin@eirvan.com', 'admin@chroniclepulse.com'])
         || (
-          emailLower.size() >= 5
-          && !(emailLower.matches('.*[/].*'))
-          && exists(/databases/$(database)/documents/adminEmails/$(emailLower))
-          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('email', '').lower() == emailLower
+          exists(/databases/$(database)/documents/adminUsers/$(uid))
+          && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('status', '') == 'active'
+          && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('role', '') in ['super_admin', 'admin']
         )
         || (
-          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('email', '').lower() == emailLower
+          isEmailPathSafe(emailLower)
+          && exists(/databases/$(database)/documents/adminEmails/$(emailLower))
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('email', '').lower() == emailLower
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('status', 'invited') in ['invited', 'active']
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('role', '') == 'admin'
+        )
+        || (
+          exists(/databases/$(database)/documents/admins/$(uid))
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('email', '').lower() == emailLower
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('role', 'admin') == 'admin'
         );
     }
 
-    function isAdmin() {
-      return isEmailVerified() && (
-        ('admin' in request.auth.token && request.auth.token.admin == true) ||
-        (('email' in request.auth.token) && request.auth.token.email is string && isAdminByEmail(request.auth.token.email.lower()))
+    function isEditorStaff(uid, emailLower) {
+      return (
+          exists(/databases/$(database)/documents/adminUsers/$(uid))
+          && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('status', '') == 'active'
+          && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('role', '') in ['admin_editor', 'editor']
+        )
+        || (
+          isEmailPathSafe(emailLower)
+          && exists(/databases/$(database)/documents/adminEmails/$(emailLower))
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('email', '').lower() == emailLower
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('status', 'invited') in ['invited', 'active']
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('role', '') in ['admin_editor', 'editor']
+        )
+        || (
+          exists(/databases/$(database)/documents/admins/$(uid))
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('email', '').lower() == emailLower
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('role', '') in ['admin_editor', 'editor']
+        );
+    }
+
+    function canEditorPublish(uid, emailLower) {
+      return (
+          exists(/databases/$(database)/documents/adminUsers/$(uid))
+          && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('status', '') == 'active'
+          && (
+            get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('role', '') == 'admin_editor' ||
+            get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('canPublish', false) == true
+          )
+        )
+        || (
+          isEmailPathSafe(emailLower)
+          && exists(/databases/$(database)/documents/adminEmails/$(emailLower))
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('status', 'invited') in ['invited', 'active']
+          && (
+            get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('role', '') == 'admin_editor' ||
+            get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('canPublish', false) == true
+          )
+        )
+        || (
+          exists(/databases/$(database)/documents/admins/$(uid))
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('email', '').lower() == emailLower
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('role', '') == 'admin_editor'
+        );
+    }
+
+    function isActiveFullAdmin() {
+      return isSuperAdmin() || (
+        isEmailVerified()
+        && hasTokenEmail()
+        && !isStaffExplicitlyRevoked(request.auth.uid, request.auth.token.email.lower())
+        && !hasStaffUidMismatch(request.auth.uid, request.auth.token.email.lower())
+        && isNonSuperFullAdmin(request.auth.uid, request.auth.token.email.lower())
       );
+    }
+
+    function canEditorManageMedia(uid, emailLower) {
+      return (
+          exists(/databases/$(database)/documents/adminUsers/$(uid))
+          && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('status', '') == 'active'
+          && (
+            get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('role', '') == 'admin_editor' ||
+            (
+              get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('role', '') == 'editor' &&
+              get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('canManageMedia', false) == true
+            )
+          )
+        )
+        || (
+          isEmailPathSafe(emailLower)
+          && exists(/databases/$(database)/documents/adminEmails/$(emailLower))
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('status', 'invited') in ['invited', 'active']
+          && (
+            get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('role', '') == 'admin_editor' ||
+            (
+              get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('role', '') == 'editor' &&
+              get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('canManageMedia', false) == true
+            )
+          )
+        )
+        || (
+          exists(/databases/$(database)/documents/admins/$(uid))
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('email', '').lower() == emailLower
+          && (
+            get(/databases/$(database)/documents/admins/$(uid)).data.get('role', '') == 'admin_editor' ||
+            (
+              get(/databases/$(database)/documents/admins/$(uid)).data.get('role', '') == 'editor' &&
+              get(/databases/$(database)/documents/admins/$(uid)).data.get('canManageMedia', false) == true
+            )
+          )
+        );
+    }
+
+    function canEditorUploadMedia(uid, emailLower) {
+      return canEditorManageMedia(uid, emailLower)
+        || (
+          exists(/databases/$(database)/documents/adminUsers/$(uid))
+          && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('status', '') == 'active'
+          && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('role', '') == 'editor'
+          && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('canUploadMedia', false) == true
+        )
+        || (
+          isEmailPathSafe(emailLower)
+          && exists(/databases/$(database)/documents/adminEmails/$(emailLower))
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('status', 'invited') in ['invited', 'active']
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('role', '') == 'editor'
+          && get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('canUploadMedia', false) == true
+        )
+        || (
+          exists(/databases/$(database)/documents/admins/$(uid))
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('email', '').lower() == emailLower
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('role', '') == 'editor'
+          && get(/databases/$(database)/documents/admins/$(uid)).data.get('canUploadMedia', false) == true
+        );
+    }
+
+    function isActiveMediaStaff() {
+      return isActiveFullAdmin() || (
+        isEmailVerified()
+        && hasTokenEmail()
+        && !isStaffExplicitlyRevoked(request.auth.uid, request.auth.token.email.lower())
+        && !hasStaffUidMismatch(request.auth.uid, request.auth.token.email.lower())
+        && canEditorManageMedia(request.auth.uid, request.auth.token.email.lower())
+      );
+    }
+
+    function isActiveMediaUploadStaff() {
+      return isActiveFullAdmin() || (
+        isEmailVerified()
+        && hasTokenEmail()
+        && !isStaffExplicitlyRevoked(request.auth.uid, request.auth.token.email.lower())
+        && !hasStaffUidMismatch(request.auth.uid, request.auth.token.email.lower())
+        && canEditorUploadMedia(request.auth.uid, request.auth.token.email.lower())
+      );
+    }
+
+    function isActiveStaff() {
+      return isSuperAdmin() || (
+        isEmailVerified()
+        && hasTokenEmail()
+        && !isStaffExplicitlyRevoked(request.auth.uid, request.auth.token.email.lower())
+        && !hasStaffUidMismatch(request.auth.uid, request.auth.token.email.lower())
+        && (
+          isNonSuperFullAdmin(request.auth.uid, request.auth.token.email.lower()) ||
+          isEditorStaff(request.auth.uid, request.auth.token.email.lower())
+        )
+      );
+    }
+
+    function canStaffPublish() {
+      return isActiveFullAdmin() || (
+        isEmailVerified()
+        && hasTokenEmail()
+        && !isStaffExplicitlyRevoked(request.auth.uid, request.auth.token.email.lower())
+        && !hasStaffUidMismatch(request.auth.uid, request.auth.token.email.lower())
+        && isEditorStaff(request.auth.uid, request.auth.token.email.lower())
+        && canEditorPublish(request.auth.uid, request.auth.token.email.lower())
+      );
+    }
+
+    // Backwards-compatible alias for full administrators (super_admin + admin; excludes editors)
+    function isAdmin() {
+      return isActiveFullAdmin();
     }
 
     // Detects unmigrated legacy / unapproved fields on an existing /adSlots document
@@ -307,10 +594,10 @@ service cloud.firestore {
         ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 100 && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
-        && data.shortLabel is string && data.shortLabel.size() >= 1 && data.shortLabel.size() <= 60
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100 && data.name.matches('.*\\S.*')
+        && data.shortLabel is string && data.shortLabel.size() >= 1 && data.shortLabel.size() <= 60 && data.shortLabel.matches('.*\\S.*')
         && data.kicker is string && data.kicker.size() <= 200
-        && data.headline is string && data.headline.size() >= 1 && data.headline.size() <= 300
+        && data.headline is string && data.headline.size() >= 1 && data.headline.size() <= 300 && data.headline.matches('.*\\S.*')
         && data.description is string && data.description.size() <= 1000
         && data.metaTitle is string && data.metaTitle.size() <= 300
         && data.metaDescription is string && data.metaDescription.size() <= 1000
@@ -358,9 +645,9 @@ service cloud.firestore {
         ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 100 && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-        && data.role is string && data.role.size() >= 1 && data.role.size() <= 160
-        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120 && data.name.matches('.*\\S.*')
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 160 && data.role.matches('.*\\S.*')
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120 && data.department.matches('.*\\S.*')
         && (!('institution' in data) || (data.institution is string && data.institution.size() <= 160))
         && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 1000
         && data.bio is string && data.bio.size() <= 3000
@@ -2027,18 +2314,43 @@ service cloud.firestore {
       return isEmailVerified()
         && approval.reviewerEmail is string
         && uid is string
+        && !isStaffExplicitlyRevoked(uid, emailLower)
         && (
-          (uid == request.auth.uid && request.auth.token.admin == true) ||
           emailLower in ['ashfaqtayyab318@gmail.com', 'admin@eirvan.com', 'admin@chroniclepulse.com'] ||
+          (uid == request.auth.uid && 'admin' in request.auth.token && request.auth.token.admin == true) ||
           (
-            emailLower.size() >= 5 &&
-            !(emailLower.matches('.*[/].*')) &&
+            exists(/databases/$(database)/documents/editorialReviewers/$(uid)) &&
+            get(/databases/$(database)/documents/editorialReviewers/$(uid)).data.get('email', '').lower() == emailLower &&
+            get(/databases/$(database)/documents/editorialReviewers/$(uid)).data.get('status', 'active') == 'active' &&
+            (
+              get(/databases/$(database)/documents/editorialReviewers/$(uid)).data.get('role', '') in ['super_admin', 'admin', 'admin_editor'] ||
+              get(/databases/$(database)/documents/editorialReviewers/$(uid)).data.get('canPublish', false) == true
+            )
+          ) ||
+          (
+            exists(/databases/$(database)/documents/adminUsers/$(uid)) &&
+            get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('email', '').lower() == emailLower &&
+            get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('status', 'active') == 'active' &&
+            (
+              get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('role', '') in ['super_admin', 'admin', 'admin_editor'] ||
+              get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('canPublish', false) == true
+            )
+          ) ||
+          (
+            isEmailPathSafe(emailLower) &&
             exists(/databases/$(database)/documents/adminEmails/$(emailLower)) &&
-            get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('email', '').lower() == emailLower
+            get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('email', '').lower() == emailLower &&
+            get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('status', 'invited') in ['invited', 'active'] &&
+            get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('uid', uid) in ['', uid] &&
+            (
+              get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('role', 'admin') in ['admin', 'admin_editor'] ||
+              get(/databases/$(database)/documents/adminEmails/$(emailLower)).data.get('canPublish', false) == true
+            )
           ) ||
           (
             exists(/databases/$(database)/documents/admins/$(uid)) &&
-            get(/databases/$(database)/documents/admins/$(uid)).data.get('email', '').lower() == emailLower
+            get(/databases/$(database)/documents/admins/$(uid)).data.get('email', '').lower() == emailLower &&
+            get(/databases/$(database)/documents/admins/$(uid)).data.get('role', 'admin') in ['admin', 'admin_editor']
           )
         );
     }
@@ -2108,67 +2420,91 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views']);
     }
 
-    function isValidAdminArticleUpdate() {
+    function isValidStaffArticleUpdate() {
       let data = request.resource.data;
       let oldData = resource.data;
       let changedKeys = data.diff(oldData).affectedKeys();
-      return isAdmin()
+      return isActiveStaff()
         && !('editorialNotes' in data)
+        && (
+          isActiveFullAdmin() ||
+          !changedKeys.hasAny(['affiliateSections', 'sponsorship', 'advertising'])
+        )
         && (!('tools' in changedKeys) || isValidArticleTools(data))
         && (!('affiliateSections' in changedKeys) || isValidArticleAffiliateSections(data))
         && (!('sponsorship' in changedKeys) || isValidArticleSponsorship(data))
         && (!('advertising' in changedKeys) || isValidArticleAdvertising(data))
         && (
-          !(data.status in ['approved', 'scheduled', 'published']) ||
           (
-            hasValidEditorialApprovalBase(data) &&
+            !(oldData.status in ['approved', 'scheduled', 'published']) &&
+            !(data.status in ['approved', 'scheduled', 'published'])
+          ) ||
+          (
+            canStaffPublish() &&
             (
+              !(data.status in ['approved', 'scheduled', 'published']) ||
               (
-                approvalSignerMatchesCaller(data) &&
+                hasValidEditorialApprovalBase(data) &&
                 (
-                  !('reviewedRevisionHash' in oldData) ||
-                  data.reviewedRevisionHash != oldData.reviewedRevisionHash ||
-                  data.reviewedAt != oldData.reviewedAt
+                  (
+                    approvalSignerMatchesCaller(data) &&
+                    (
+                      !('reviewedRevisionHash' in oldData) ||
+                      data.reviewedRevisionHash != oldData.reviewedRevisionHash ||
+                      data.reviewedAt != oldData.reviewedAt
+                    )
+                  ) ||
+                  (
+                    !hasSubstantiveArticleChanges(changedKeys) &&
+                    'approval' in oldData &&
+                    data.approval == oldData.approval &&
+                    isAuthorizedReviewerForApproval(data.approval)
+                  )
                 )
-              ) ||
-              (
-                !hasSubstantiveArticleChanges(changedKeys) &&
-                'approval' in oldData &&
-                data.approval == oldData.approval &&
-                isAuthorizedReviewerForApproval(data.approval)
               )
             )
           )
         );
     }
 
-    // Article Collection: Unauthenticated readers may query/read published articles only; drafts/review/scheduled/archived remain Admin-only.
+    // Article Collection: Unauthenticated readers may query/read published articles only; drafts/review/scheduled/archived remain Staff-only.
     match /articles/{articleId} {
-      allow get, list: if (resource.data.status == 'published') || isAdmin();
-      allow create: if isAdmin()
+      allow get, list: if (resource.data.status == 'published') || isActiveStaff();
+      allow create: if isActiveStaff()
         && isValidId(articleId)
         && !('editorialNotes' in request.resource.data)
+        && (
+          isActiveFullAdmin() ||
+          (
+            !('affiliateSections' in request.resource.data) &&
+            !('sponsorship' in request.resource.data) &&
+            !('advertising' in request.resource.data)
+          )
+        )
         && isValidArticleTools(request.resource.data)
         && isValidArticleAffiliateSections(request.resource.data)
         && isValidArticleSponsorship(request.resource.data)
         && isValidArticleAdvertising(request.resource.data)
         && (
           !(request.resource.data.status in ['approved', 'scheduled', 'published']) ||
-          (hasValidEditorialApprovalBase(request.resource.data) && approvalSignerMatchesCaller(request.resource.data))
+          (canStaffPublish() && hasValidEditorialApprovalBase(request.resource.data) && approvalSignerMatchesCaller(request.resource.data))
         );
       allow update: if isValidId(articleId) && (
-        isValidAdminArticleUpdate() ||
+        isValidStaffArticleUpdate() ||
         isValidPublicArticleViewIncrement()
       );
-      allow delete: if isAdmin() && isValidId(articleId);
+      allow delete: if isValidId(articleId) && (
+        isActiveFullAdmin() ||
+        (isActiveStaff() && !(resource.data.status in ['approved', 'scheduled', 'published']))
+      );
     }
 
-    // Private Editorial Notes & Internal Review Memos: Admin Only Read & Write.
+    // Private Editorial Notes & Internal Review Memos: Active Staff Read & Write.
     match /articlePrivate/{articleId} {
-      allow get: if isAdmin() && isValidId(articleId);
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() && isValidId(articleId) && isValidArticlePrivateNote(incoming(), articleId);
-      allow delete: if isAdmin() && isValidId(articleId);
+      allow get: if isActiveStaff() && isValidId(articleId);
+      allow list: if isActiveStaff();
+      allow create, update: if isActiveStaff() && isValidId(articleId) && isValidArticlePrivateNote(incoming(), articleId);
+      allow delete: if isActiveStaff() && isValidId(articleId);
     }
 
     // Ad Inventory Configuration (Public Creative Data):
@@ -2218,18 +2554,18 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(docId);
     }
 
-    // Media Library Metadata (Images & Videos): Admin Only Read & Write.
+    // Media Library Metadata (Images & Videos): Full Media Staff Read/List/Update; Upload Staff Create; Full Admin Delete.
     match /media/{mediaId} {
-      allow get: if isAdmin() && isValidId(mediaId);
-      allow list: if isAdmin();
-      allow create: if isAdmin()
+      allow get: if isActiveMediaStaff() && isValidId(mediaId);
+      allow list: if isActiveMediaStaff();
+      allow create: if isActiveMediaUploadStaff()
         && isValidId(mediaId)
         && isValidMediaAsset(incoming())
         && incoming().id == mediaId
         && incoming().uploadedByUid == request.auth.uid
         && hasTokenEmail()
         && incoming().uploadedByEmail.lower() == request.auth.token.email.lower();
-      allow update: if isAdmin()
+      allow update: if isActiveMediaStaff()
         && isValidId(mediaId)
         && isValidMediaAsset(incoming())
         && incoming().id == existing().id
@@ -2241,18 +2577,18 @@ service cloud.firestore {
         && incoming().mimeType == existing().mimeType
         && incoming().sizeBytes == existing().sizeBytes
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'alt']);
-      allow delete: if isAdmin() && isValidId(mediaId);
+      allow delete: if isActiveFullAdmin() && isValidId(mediaId);
     }
 
-    // Editorial Category Hubs & Topic Clusters: Public Read, Admin-Only Write.
+    // Editorial Category Hubs & Topic Clusters: Public Read, Active Staff Write.
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId);
       allow list: if true;
-      allow create: if isAdmin()
+      allow create: if isActiveStaff()
         && isValidId(categoryId)
         && isValidCategoryHub(incoming())
         && incoming().id == categoryId;
-      allow update: if isAdmin()
+      allow update: if isActiveStaff()
         && isValidId(categoryId)
         && isValidCategoryHub(incoming())
         && incoming().id == existing().id
@@ -2271,18 +2607,18 @@ service cloud.firestore {
           'order',
           'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidId(categoryId);
+      allow delete: if isActiveFullAdmin() && isValidId(categoryId);
     }
 
-    // Editorial Masthead Authors: Public Read, Admin-Only Write.
+    // Editorial Masthead Authors: Public Read, Active Staff Write.
     match /authors/{authorId} {
       allow get: if isValidId(authorId);
       allow list: if true;
-      allow create: if isAdmin()
+      allow create: if isActiveStaff()
         && isValidId(authorId)
         && isValidAuthorProfile(incoming())
         && incoming().id == authorId;
-      allow update: if isAdmin()
+      allow update: if isActiveStaff()
         && isValidId(authorId)
         && isValidAuthorProfile(incoming())
         && incoming().id == existing().id
@@ -2304,7 +2640,7 @@ service cloud.firestore {
           'order',
           'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidId(authorId);
+      allow delete: if isActiveFullAdmin() && isValidId(authorId);
     }
 
     // Digital Products Public Catalog: Published docs readable publicly; drafts Admin-only.
@@ -2627,14 +2963,14 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Admin Whitelist: Read restricted to verified Admins. Client writes strictly prohibited.
+    // Admin Whitelist: Read restricted to active Staff. Client writes strictly prohibited.
     match /admins/{adminId} {
-      allow read: if isAdmin();
+      allow read: if isActiveStaff();
       allow write: if false;
     }
 
     // Email-Based Admin Access Roster: Super Admin manages list/create/update/delete;
-    // verified signed-in users may read ONLY their own matching email entry during sign-in verification.
+    // verified signed-in users may read ONLY their own matching email entry and perform one-time UID self-binding on first login.
     match /adminEmails/{adminEmail} {
       allow get: if isSuperAdmin() || (
         isEmailVerified()
@@ -2649,18 +2985,145 @@ service cloud.firestore {
         && isValidAdminEmailDoc(incoming(), adminEmail)
         && incoming().addedByUid == request.auth.uid
         && incoming().addedByEmail.lower() == request.auth.token.email.lower();
-      allow update: if isSuperAdmin()
-        && isValidAdminEmailId(adminEmail)
+      allow update: if isValidAdminEmailId(adminEmail)
         && adminEmail != 'ashfaqtayyab318@gmail.com'
         && isValidAdminEmailDoc(incoming(), adminEmail)
         && incoming().email == existing().email
         && incoming().addedByUid == existing().addedByUid
         && incoming().addedByEmail == existing().addedByEmail
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'name', 'note', 'updatedAt']);
+        && (
+          (
+            isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role',
+              'status',
+              'canPublish',
+              'canManageMedia',
+              'canUploadMedia',
+              'name',
+              'note',
+              'revokedAt',
+              'revokedByUid',
+              'updatedAt'
+            ])
+          ) || (
+            isEmailVerified()
+            && hasTokenEmail()
+            && adminEmail == request.auth.token.email.lower()
+            && existing().get('status', 'invited') == 'invited'
+            && (!('uid' in existing()) || existing().uid == '' || existing().uid == request.auth.uid)
+            && incoming().uid == request.auth.uid
+            && incoming().status == 'active'
+            && incoming().role == existing().role
+            && incoming().get('canPublish', false) == existing().get('canPublish', false)
+            && incoming().get('canManageMedia', false) == existing().get('canManageMedia', false)
+            && incoming().get('canUploadMedia', false) == existing().get('canUploadMedia', false)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'status', 'activatedAt', 'updatedAt'])
+          )
+        );
       allow delete: if isSuperAdmin()
         && isValidAdminEmailId(adminEmail)
         && adminEmail != 'ashfaqtayyab318@gmail.com';
+    }
+
+    // UID-Bound Staff Access Directory (/adminUsers/{uid}): Super Admin full access; verified owner read & safe self-activation.
+    match /adminUsers/{uid} {
+      allow get: if isValidId(uid) && (isSuperAdmin() || (isEmailVerified() && request.auth.uid == uid));
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(uid)
+        && isValidAdminUserDoc(incoming(), uid)
+        && (
+          isSuperAdmin() || (
+            isEmailVerified()
+            && hasTokenEmail()
+            && request.auth.uid == uid
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().status == 'active'
+            && (
+              (
+                request.auth.token.email.lower() == 'ashfaqtayyab318@gmail.com'
+                && incoming().role == 'super_admin'
+                && incoming().get('canPublish', true) == true
+              ) || (
+                isEmailPathSafe(request.auth.token.email.lower())
+                && exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower()))
+                && get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.get('status', 'invited') != 'revoked'
+                && get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.get('uid', uid) in ['', uid]
+                && incoming().role == get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.role
+                && incoming().get('canPublish', false) == get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.get('canPublish', false)
+                && incoming().get('canManageMedia', false) == get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.get('canManageMedia', false)
+                && incoming().get('canUploadMedia', false) == get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.get('canUploadMedia', false)
+              )
+            )
+          )
+        );
+      allow update: if isValidId(uid)
+        && isValidAdminUserDoc(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isSuperAdmin() || (
+            isEmailVerified()
+            && hasTokenEmail()
+            && request.auth.uid == uid
+            && existing().get('status', 'invited') != 'revoked'
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().get('canPublish', false) == existing().get('canPublish', false)
+            && incoming().get('canManageMedia', false) == existing().get('canManageMedia', false)
+            && incoming().get('canUploadMedia', false) == existing().get('canUploadMedia', false)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activatedAt', 'name', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin()
+        && isValidId(uid)
+        && (!('email' in existing()) || existing().email.lower() != 'ashfaqtayyab318@gmail.com');
+    }
+
+    // Staff-Readable Editorial Reviewer Capability Directory (/editorialReviewers/{uid})
+    match /editorialReviewers/{uid} {
+      allow get, list: if isActiveStaff();
+      allow create, update: if isValidId(uid)
+        && isValidEditorialReviewerDoc(incoming(), uid)
+        && (
+          isSuperAdmin() || (
+            isActiveStaff()
+            && request.auth.uid == uid
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().status == 'active'
+            && (
+              (request.auth.token.email.lower() == 'ashfaqtayyab318@gmail.com' && incoming().role == 'super_admin' && incoming().canPublish == true) ||
+              (isActiveFullAdmin() && incoming().role == 'admin' && incoming().canPublish == true) ||
+              (
+                isEditorStaff(uid, request.auth.token.email.lower()) && (
+                  (
+                    incoming().role == 'admin_editor'
+                    && incoming().canPublish == true
+                    && (
+                      (exists(/databases/$(database)/documents/adminUsers/$(uid)) && get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('role', '') == 'admin_editor') ||
+                      (isEmailPathSafe(request.auth.token.email.lower()) && exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())) && get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.get('role', '') == 'admin_editor')
+                    )
+                  ) || (
+                    incoming().role == 'editor'
+                    && incoming().canPublish == canEditorPublish(uid, request.auth.token.email.lower())
+                    && (
+                      !exists(/databases/$(database)/documents/adminUsers/$(uid)) ||
+                      get(/databases/$(database)/documents/adminUsers/$(uid)).data.get('role', '') == 'editor'
+                    )
+                    && (
+                      !isEmailPathSafe(request.auth.token.email.lower()) ||
+                      !exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())) ||
+                      get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.get('role', '') == 'editor'
+                    )
+                  )
+                )
+              )
+            )
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(uid);
     }
 
     // Phase 5 — Reader Accounts, Engagement & Community
@@ -2853,6 +3316,7 @@ service cloud.firestore {
         && incoming().consentGranted == true
         && incoming().status == 'pending'
         && incoming().verified == false
+        && (!('uid' in incoming()) || (isSignedIn() && incoming().uid == request.auth.uid))
         && 'verificationTokenHash' in incoming()
         && 'unsubscribeTokenHash' in incoming();
       allow update: if isValidSha256Hex(subscriberId)

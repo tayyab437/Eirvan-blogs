@@ -1,5 +1,6 @@
 {
   "firestore": {
+    "database": "ai-studio-chroniclepulsehi-83a4c935-1a54-4a94-a27b-02d2985db02d",
     "rules": "firestore.rules"
   },
   "hosting": {

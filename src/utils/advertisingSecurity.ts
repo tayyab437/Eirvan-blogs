@@ -515,11 +515,12 @@ export function isRouteEligibleForDisplayAds(options: {
   routeType: string;
   pathname?: string;
   isLoginModalOpen?: boolean;
+  hasFormOverlayOpen?: boolean;
   article?: Article | null;
   categoryArticlesCount?: number;
   nowMs?: number;
 }): boolean {
-  if (options.isLoginModalOpen) return false;
+  if (options.isLoginModalOpen || options.hasFormOverlayOpen) return false;
   const path = (options.pathname || '').toLowerCase();
   if (
     path.startsWith('/admin') ||
@@ -580,6 +581,7 @@ export function shouldLoadAdNetworkScript(options: {
   routeType: string;
   pathname?: string;
   isLoginModalOpen?: boolean;
+  hasFormOverlayOpen?: boolean;
   article?: Article | null;
   categoryArticlesCount?: number;
   isCrawler?: boolean;
@@ -592,6 +594,7 @@ export function shouldLoadAdNetworkScript(options: {
     routeType: options.routeType,
     pathname: options.pathname,
     isLoginModalOpen: options.isLoginModalOpen,
+    hasFormOverlayOpen: options.hasFormOverlayOpen,
     article: options.article,
     categoryArticlesCount: options.categoryArticlesCount
   });
@@ -639,6 +642,7 @@ export function resolveEligiblePlacementsForSurface(options: {
   article?: Article | null;
   categoryArticlesCount?: number;
   isLoginModalOpen?: boolean;
+  hasFormOverlayOpen?: boolean;
   alreadyRenderedIds?: Set<string>;
   nowMs?: number;
 }): {
@@ -655,6 +659,7 @@ export function resolveEligiblePlacementsForSurface(options: {
     routeType: options.routeType,
     pathname: options.pathname,
     isLoginModalOpen: options.isLoginModalOpen,
+    hasFormOverlayOpen: options.hasFormOverlayOpen,
     article: options.article,
     categoryArticlesCount: options.categoryArticlesCount,
     nowMs: options.nowMs

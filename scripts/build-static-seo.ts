@@ -21,6 +21,7 @@ import {
 import {
   CATEGORY_HUBS,
   DEFAULT_CATEGORY_HUBS,
+  findCategoryHubForArticle,
   getCategoryHubByName,
   sanitizeCategoryHub,
   setActiveCategoryHubs
@@ -41,7 +42,10 @@ import {
 } from '../src/utils/seo';
 import { generateSitemapXml } from '../src/utils/sitemap';
 import { generateRSSFeed } from '../src/utils/rss';
-import { normalizeArticleTools } from '../src/utils/interactiveTools';
+import {
+  extractPublicToolsDirectoryEntries,
+  normalizeArticleTools
+} from '../src/utils/interactiveTools';
 import {
   reconcileArticleCatalog,
   CatalogPrecedenceMode,
@@ -731,10 +735,22 @@ function renderAdBannerHtml(slot: PublicAdSlot): string {
   return '';
 }
 
-function renderSiteHeaderHtml(): string {
-  const links = CATEGORY_HUBS.map(
-    h => `<a href="/category/${h.slug}" class="py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 text-stone-600 hover:text-stone-900 border-transparent hover:border-stone-300">${escapeHtml(h.shortLabel || h.name)}</a>`
-  ).join('\n      ');
+function renderSiteHeaderHtml(
+  publishedArticles: Article[] = [],
+  categories: CategoryHubConfig[] = CATEGORY_HUBS
+): string {
+  const hasPublished = publishedArticles.length > 0;
+  const visibleCategories = hasPublished
+    ? categories.filter(hub =>
+        publishedArticles.some(a => findCategoryHubForArticle(a.category, categories)?.slug === hub.slug)
+      )
+    : categories;
+
+  const links = (visibleCategories.length > 0 ? visibleCategories : categories)
+    .map(
+      h => `<a href="/category/${h.slug}" class="py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 text-stone-600 hover:text-stone-900 border-transparent hover:border-stone-300">${escapeHtml(h.shortLabel || h.name)}</a>`
+    )
+    .join('\n      ');
 
   return `<header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200 transition-shadow duration-200">
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -754,8 +770,8 @@ function renderSiteHeaderHtml(): string {
           <span class="hidden sm:inline">Search</span>
         </a>
         <a href="/bookmarks" aria-label="Saved reading list (0)" class="p-2.5 rounded-lg border transition-colors relative flex items-center justify-center min-h-[40px] min-w-[40px] bg-white text-stone-700 border-stone-200"></a>
-        <a href="/admin" class="hidden md:inline-flex px-3 py-2 text-xs font-medium rounded-lg border transition-colors items-center gap-1.5 whitespace-nowrap min-h-[40px] bg-white text-stone-700 border-stone-200">
-          <span>Studio</span>
+        <a href="/account" aria-label="Reader account and reading lists" class="hidden md:inline-flex px-3 py-2 text-xs font-medium rounded-lg border transition-colors items-center gap-1.5 whitespace-nowrap min-h-[40px] bg-white text-stone-700 border-stone-200">
+          <span>Account</span>
         </a>
         <a href="/contact" class="hidden sm:inline-flex px-4 py-2 bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap min-h-[40px] items-center">
           Subscribe
@@ -766,8 +782,8 @@ function renderSiteHeaderHtml(): string {
 </header>`;
 }
 
-function renderSiteFooterHtml(): string {
-  const catLinks = CATEGORY_HUBS.map(
+function renderSiteFooterHtml(categories: CategoryHubConfig[] = CATEGORY_HUBS): string {
+  const catLinks = categories.map(
     h => `<li><a href="/category/${h.slug}" class="hover:text-blue-900">${escapeHtml(h.name)}</a></li>`
   ).join('\n        ');
 
@@ -800,20 +816,25 @@ function renderSiteFooterHtml(): string {
 </footer>`;
 }
 
-function renderHomepageHtml(articles: Article[], page: number, totalPages: number): string {
+function renderHomepageHtml(
+  articles: Article[],
+  page: number,
+  totalPages: number,
+  categories: CategoryHubConfig[] = CATEGORY_HUBS
+): string {
   const lead = articles.find(a => a.isFeatured) || articles[0];
   const editorsPicks = page === 1 ? articles.filter(a => a.id !== lead?.id).slice(0, 3) : [];
   const paged = articles.slice((page - 1) * HOME_PAGE_SIZE, page * HOME_PAGE_SIZE);
   const topLeaderboardAd = DEFAULT_AD_SLOTS.find(s => s.type === 'leaderboard' && s.isEnabled);
   const nativeMidAd = DEFAULT_AD_SLOTS.find(s => s.type === 'native-card' && s.isEnabled);
 
-  const categoryNavLinks = CATEGORY_HUBS.map(hub => {
-    const count = articles.filter(a => getCategoryHubByName(a.category).slug === hub.slug).length;
+  const categoryNavLinks = categories.map(hub => {
+    const count = articles.filter(a => findCategoryHubForArticle(a.category, categories)?.slug === hub.slug).length;
     return `<a href="/category/${hub.slug}" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-white text-stone-700 border border-stone-200 hover:border-blue-900 hover:text-blue-900 transition-colors min-h-[40px] flex items-center">${articles.length > 0 ? `${escapeHtml(hub.name)} (${count})` : escapeHtml(hub.name)}</a>`;
   }).join('\n      ');
 
   const leadSectionHtml = page === 1 && lead ? (() => {
-    const cat = getCategoryHubByName(lead.category);
+    const cat = getCategoryHubByName(lead.category, categories);
     const author = getAuthorByName(lead.author.name);
     const dateStr = lead.publishedAt ? new Date(lead.publishedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     return `<section aria-label="Featured Story">
@@ -896,15 +917,15 @@ function renderHomepageHtml(articles: Article[], page: number, totalPages: numbe
     </div>
   </section>` : '';
 
-  const editorialDesksHtml = page === 1 && CATEGORY_HUBS.length > 0 ? `
+  const editorialDesksHtml = page === 1 && categories.length > 0 ? `
   <section aria-label="Coverage by Editorial Desk" class="space-y-12">
     <div class="border-b border-stone-200 pb-3">
       <span class="text-xs font-mono uppercase tracking-widest text-stone-500 block">Editorial Desks</span>
       <h2 class="text-2xl font-serif font-bold text-stone-900 mt-1">Explore by Subject Area</h2>
     </div>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
-      ${CATEGORY_HUBS.map(hub => {
-        const catArts = articles.filter(a => getCategoryHubByName(a.category).slug === hub.slug).slice(0, 2);
+      ${categories.map(hub => {
+        const catArts = articles.filter(a => findCategoryHubForArticle(a.category, categories)?.slug === hub.slug).slice(0, 2);
         return `<div class="bg-white border border-stone-200 rounded-2xl p-6 space-y-5 flex flex-col justify-between">
           <div class="space-y-4">
             <div class="flex items-center justify-between border-b border-stone-100 pb-3">
@@ -979,7 +1000,7 @@ function renderHomepageHtml(articles: Article[], page: number, totalPages: numbe
   }
 
   return `<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
-${renderSiteHeaderHtml()}
+${renderSiteHeaderHtml(articles, categories)}
 <main class="flex-1">
   <div>
     ${topLeaderboardAd ? `<div class="pt-3">${renderAdBannerHtml(topLeaderboardAd)}</div>` : ''}
@@ -1013,12 +1034,16 @@ ${renderSiteHeaderHtml()}
     </div>
   </div>
 </main>
-${renderSiteFooterHtml()}
+${renderSiteFooterHtml(categories)}
 </div>`;
 }
 
-function renderArticlePageHtml(article: Article, allPublished: Article[]): string {
-  const catHub = getCategoryHubByName(article.category);
+function renderArticlePageHtml(
+  article: Article,
+  allPublished: Article[],
+  categories: CategoryHubConfig[] = CATEGORY_HUBS
+): string {
+  const catHub = getCategoryHubByName(article.category, categories);
   const author = getAuthorByName(article.author.name);
   const isApprovedPublic = isPublicPublishedArticle(article);
   const reviewer = isApprovedPublic ? article.approval || article.reviewer : undefined;
@@ -1141,8 +1166,14 @@ ${renderSiteFooterHtml()}
 </div>`;
 }
 
-function renderCategoryPageHtml(hubIndex: number, articles: Article[], page: number, totalPages: number): string {
-  const hub = CATEGORY_HUBS[hubIndex];
+function renderCategoryPageHtml(
+  hub: CategoryHubConfig,
+  articles: Article[],
+  page: number,
+  totalPages: number,
+  allPublishedArticles: Article[] = articles,
+  categories: CategoryHubConfig[] = CATEGORY_HUBS
+): string {
   const paged = articles.slice((page - 1) * HOME_PAGE_SIZE, page * HOME_PAGE_SIZE);
   const cards =
     paged.length > 0
@@ -1168,17 +1199,17 @@ function renderCategoryPageHtml(hubIndex: number, articles: Article[], page: num
 
   const paginationLinks: string[] = [];
   if (page > 1) {
-    paginationLinks.push(`<a href="${getCategoryPath(hub.name, page - 1)}">← Previous Page</a>`);
+    paginationLinks.push(`<a href="${getCategoryPath(hub.slug, page - 1)}">← Previous Page</a>`);
   }
   for (let p = 1; p <= totalPages; p++) {
-    paginationLinks.push(`<a href="${getCategoryPath(hub.name, p)}">${p}</a>`);
+    paginationLinks.push(`<a href="${getCategoryPath(hub.slug, p)}">${p}</a>`);
   }
   if (page < totalPages) {
-    paginationLinks.push(`<a href="${getCategoryPath(hub.name, page + 1)}">Next Page →</a>`);
+    paginationLinks.push(`<a href="${getCategoryPath(hub.slug, page + 1)}">Next Page →</a>`);
   }
 
   return `<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
-${renderSiteHeaderHtml()}
+${renderSiteHeaderHtml(allPublishedArticles, categories)}
 <main class="flex-1 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-10">
   <nav aria-label="Breadcrumb" class="text-xs font-mono text-stone-500">
     <a href="/">Home</a> / <span class="text-stone-900">${escapeHtml(hub.name)}</span>
@@ -1193,7 +1224,7 @@ ${renderSiteHeaderHtml()}
   </section>
   ${totalPages > 1 ? `<nav aria-label="Category pagination" class="flex items-center gap-4 text-xs font-semibold pt-4">${paginationLinks.join(' ')}</nav>` : ''}
 </main>
-${renderSiteFooterHtml()}
+${renderSiteFooterHtml(categories)}
 </div>`;
 }
 
@@ -1204,7 +1235,7 @@ function renderAuthorPageHtml(authorSlug: string, publishedArticles: Article[]):
   );
 
   return `<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
-${renderSiteHeaderHtml()}
+${renderSiteHeaderHtml(publishedArticles)}
 <main class="flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-10">
   <nav aria-label="Breadcrumb" class="text-xs font-mono text-stone-500">
     <a href="/">Home</a> / <span class="text-stone-900">${escapeHtml(author.name)}</span>
@@ -1236,53 +1267,56 @@ ${renderSiteFooterHtml()}
 </div>`;
 }
 
-function renderTrustStaticPageHtml(routeType: RouteState['routeType']): string {
+function renderTrustStaticPageHtml(
+  routeType: RouteState['routeType'],
+  publishedArticles: Article[] = []
+): string {
   const contentMap: Record<string, { title: string; lead: string; body: string }> = {
     about: {
-      title: 'About EIRVAN — Independent Digital Publication & Editorial Masthead',
-      lead: 'EIRVAN publishes primary-sourced reporting across Technology, Business, Lifestyle, Education, and News without paywalls.',
-      body: `<p>Every dispatch passes source citation checks, schema validation, and named editor review. Browse our <a href="/editorial-policy">Editorial Policy</a> and <a href="/corrections-policy">Corrections Policy</a> for complete methodology.</p>`
+      title: 'About EIRVAN — Editorial Desks, Masthead & Standards',
+      lead: 'EIRVAN publishes practical, evidence-based guides, useful tools, and analytical explainers across five desks: Technology, Business, Education, Lifestyle, and News.',
+      body: `<section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">Publishing Charter</h2><p>Staff-produced guides and calculators are maintained collectively by the <a href="/author/editorial-desk" class="text-blue-900 underline">EIRVAN Editorial Desk</a> alongside subject contributors, subject to our <a href="/editorial-policy" class="text-blue-900 underline">Editorial Policy</a> and <a href="/corrections-policy" class="text-blue-900 underline">Corrections Policy</a>.</p></section><section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">Coverage Desks &amp; Masthead</h2><p>Explore articles across <a href="/category/technology" class="text-blue-900 underline">Technology</a>, <a href="/category/business" class="text-blue-900 underline">Business</a>, <a href="/category/education" class="text-blue-900 underline">Education</a>, <a href="/category/lifestyle" class="text-blue-900 underline">Lifestyle</a>, and <a href="/category/news" class="text-blue-900 underline">News</a>. Editorial desk: <a href="mailto:editorial@eirvan.com" class="text-blue-900 underline">editorial@eirvan.com</a> · Press: <a href="mailto:press@eirvan.com" class="text-blue-900 underline">press@eirvan.com</a>.</p></section>`
     },
     'editorial-policy': {
       title: 'EIRVAN Editorial Policy & Verification Standards',
       lead: 'Primary-source attribution, independence from sponsors, and mandatory human editorial sign-off.',
-      body: `<p>EIRVAN separates empirical reporting from commentary. Any AI-assisted outline tools remain strictly disclosed as unreviewed until a named human editor completes primary source verification.</p>`
+      body: `<section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">Editorial Independence &amp; Review</h2><p>EIRVAN separates practical reporting and analytical explainers from commentary and commercial placements. AI-assisted workflow aids remain strictly flagged as drafts until an authorized human editor verifies primary references and approves publication.</p></section><section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">Disclosures &amp; Corrections</h2><p>Sponsored articles, affiliate links, and display advertising are explicitly labeled. For substantive updates, inspect our <a href="/corrections-policy" class="text-blue-900 underline">Corrections Policy</a>.</p></section>`
     },
     'corrections-policy': {
       title: 'EIRVAN Corrections & Versioning Policy',
       lead: 'Transparent errata handling and timestamped revision logs across every updated article.',
-      body: `<p>Substantive factual fixes are appended directly inside the article changelog and reflected in visible Updated timestamps. Submit errata notices to <a href="mailto:editorial@eirvan.com">editorial@eirvan.com</a>.</p>`
+      body: `<section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">Revision Transparency</h2><p>Substantive factual fixes, methodology clarifications, and updated external thresholds are appended inside the article revision log and reflected in visible Updated timestamps.</p></section><section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">Report a Factual Issue</h2><p>Submit errata notices to <a href="mailto:corrections@eirvan.com" class="text-blue-900 underline">corrections@eirvan.com</a> or <a href="mailto:editorial@eirvan.com" class="text-blue-900 underline">editorial@eirvan.com</a>.</p></section>`
     },
     contact: {
       title: 'Contact the EIRVAN Editorial & Syndication Desk',
-      lead: 'Reach newsroom editors, factual corrections, privacy requests, or sponsorship inquiries.',
-      body: `<ul><li>Editorial &amp; Corrections: <a href="mailto:editorial@eirvan.com">editorial@eirvan.com</a></li><li>Privacy Office: <a href="mailto:privacy@eirvan.com">privacy@eirvan.com</a></li><li>Legal Counsel: <a href="mailto:legal@eirvan.com">legal@eirvan.com</a></li></ul>`
+      lead: 'Reach newsroom editors, factual corrections, press inquiries, privacy requests, or commercial disclosures.',
+      body: `<ul class="space-y-2 list-disc pl-5"><li>Editorial Desk: <a href="mailto:editorial@eirvan.com" class="text-blue-900 underline">editorial@eirvan.com</a></li><li>Factual Corrections: <a href="mailto:corrections@eirvan.com" class="text-blue-900 underline">corrections@eirvan.com</a></li><li>Press &amp; Partnerships: <a href="mailto:press@eirvan.com" class="text-blue-900 underline">press@eirvan.com</a></li><li>Privacy Office: <a href="mailto:privacy@eirvan.com" class="text-blue-900 underline">privacy@eirvan.com</a></li><li>Legal Counsel: <a href="mailto:legal@eirvan.com" class="text-blue-900 underline">legal@eirvan.com</a></li></ul>`
     },
     privacy: {
-      title: 'EIRVAN Privacy Policy',
-      lead: 'Privacy by design, minimal client storage, and GDPR / CCPA rights.',
-      body: `<p>Hosted on IONOS Web Hosting Plus with Firebase Cloud Firestore CMS synchronization. Reader bookmarks stay locally inside browser localStorage.</p>`
+      title: 'EIRVAN Privacy Policy (Updated December 12, 2026)',
+      lead: 'Transparent disclosure covering optional reader accounts, reading lists, comments, newsletter requests, display advertising consent, and aggregate click telemetry.',
+      body: `<section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">1. Reader Accounts, Reading Lists &amp; Comments</h2><p>Creating a reader account is strictly optional and powered by Firebase Authentication and Cloud Firestore. Anonymous browsing uses only local browser storage (such as saved bookmarks). Signed-in readers may store profile preferences, bookmarks, custom lists, reading history, and submit moderated comments.</p></section><section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">2. Newsletter, Display Ads &amp; Partner Link Telemetry</h2><p>Newsletter sign-ups recorded via <code>/api/newsletter.php</code> require explicit consent and remain in pending status unless an external delivery provider confirms delivery. Eligible display advertising respects regional consent preferences, and aggregate affiliate or sponsorship click telemetry excludes personal identifiers.</p></section><section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">3. Deletion &amp; Privacy Rights</h2><p>Signed-in readers can submit or cancel account deletion requests from their dashboard; full credential removal requests are also handled via <a href="mailto:privacy@eirvan.com" class="text-blue-900 underline">privacy@eirvan.com</a>.</p></section>`
     },
     terms: {
       title: 'EIRVAN Terms of Service',
       lead: 'Open citation licensing, sponsorship disclosures, and non-advisory notices.',
-      body: `<p>Non-commercial academic citation with canonical attribution is welcomed. Financial and biological health reporting does not constitute individualized financial or medical advice.</p>`
+      body: `<section class="space-y-3"><h2 class="text-xl font-serif font-bold text-stone-900">Use of Guides, Calculators &amp; Content</h2><p>Non-commercial academic citation with canonical attribution is welcomed. Interactive estimators, technical hosting guides, academic/test planning tools, and wellbeing explainers are informational only and do not replace official testing authorities, legal counsel, or medical care.</p></section>`
     },
     advertise: {
       title: 'Advertise & Sponsor on EIRVAN — Brand Partnerships & Disclosure Policy',
       lead: 'High-trust sponsored articles, product placements, and promotional packages with strict editorial separation.',
-      body: `<p>EIRVAN maintains a transparent firewall between independent journalism and commercial partnerships. Every sponsored article, product placement, and promotional block carries clear disclosure labels in accordance with our <a href="/editorial-policy">Editorial Policy</a>. Submit sponsorship inquiries via our partner form on this page or review <a href="/store">EIRVAN Store</a> placements.</p>`
+      body: `<p>EIRVAN maintains a transparent firewall between independent journalism and commercial partnerships. Every sponsored article, product placement, and promotional block carries clear disclosure labels in accordance with our <a href="/editorial-policy" class="text-blue-900 underline">Editorial Policy</a>. Review <a href="/store" class="text-blue-900 underline">EIRVAN Store</a> placements or contact <a href="mailto:press@eirvan.com" class="text-blue-900 underline">press@eirvan.com</a>.</p>`
     },
     'not-found': {
       title: 'Page Not Found (HTTP 404) — EIRVAN',
       lead: 'The requested URL could not be found on eirvan.com.',
-      body: `<p>Return to the <a href="/">EIRVAN Homepage</a> or browse <a href="/category/technology">Technology</a>, <a href="/category/business">Business</a>, <a href="/category/lifestyle">Lifestyle</a>, <a href="/category/education">Education</a>, or <a href="/category/news">News</a>.</p>`
+      body: `<p>Return to the <a href="/" class="text-blue-900 underline">EIRVAN Homepage</a> or browse <a href="/category/technology" class="text-blue-900 underline">Technology</a>, <a href="/category/business" class="text-blue-900 underline">Business</a>, <a href="/category/education" class="text-blue-900 underline">Education</a>, <a href="/category/lifestyle" class="text-blue-900 underline">Lifestyle</a>, or <a href="/category/news" class="text-blue-900 underline">News</a>.</p>`
     }
   };
 
   const entry = contentMap[routeType] || contentMap.about;
   return `<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
-${renderSiteHeaderHtml()}
+${renderSiteHeaderHtml(publishedArticles)}
 <main class="flex-1 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-6">
   <h1 class="text-4xl font-serif font-bold text-stone-900">${entry.title}</h1>
   <p class="text-lg text-stone-600 leading-relaxed">${entry.lead}</p>
@@ -1304,6 +1338,9 @@ function injectHeadAndRootHtml(
     homeArticleCount?: number;
     categoryArticleCount?: number;
     authorArticleCount?: number;
+    toolCount?: number;
+    storeItemCount?: number;
+    productCount?: number;
     catalogArticles?: Article[];
     catalogCategories?: CategoryHubConfig[];
     catalogAuthors?: AuthorProfile[];
@@ -1312,7 +1349,10 @@ function injectHeadAndRootHtml(
     articlePreloadHrefs?: string[];
   } = {}
 ): string {
-  const meta = buildRouteHeadMetadata(route, options);
+  const meta = buildRouteHeadMetadata(route, {
+    ...options,
+    categories: options.catalogCategories
+  });
   const gscToken = (process.env.VITE_GSC_VERIFICATION_TOKEN || '').trim();
   const gaId = (process.env.VITE_GA_MEASUREMENT_ID || '').trim();
 
@@ -1569,6 +1609,10 @@ ErrorDocument 404 /404.html
   # Block direct web access to protected digital product files and manifests
   RewriteRule ^protected-products(/.*)?$ - [F,L]
 
+  # Block script/active-content execution or hidden files inside uploads/ while keeping public images/videos 200 & crawlable
+  RewriteRule ^uploads/.*\\.(php[0-9]*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs)(\\.|$) - [NC,F,L]
+  RewriteRule ^uploads/(.*/)?\\. - [F,L]
+
   # Allow direct access to discovery, syndication, and PHP API endpoints
   RewriteRule ^\\.well-known/ - [L]
 
@@ -1610,7 +1654,7 @@ ${previousSlugRedirects.join('\n')}
   # Serve dynamic live Tools & Digital Store SSR reflecting Firestore documents
   RewriteRule ^tools/?$ /api/tools-ssr.php [L]
   RewriteRule ^store/?$ /api/product-ssr.php [L]
-  RewriteRule ^store/affiliate/([^/]+)/?$ /index.html [L]
+  RewriteRule ^store/affiliate/([^/]+)/?$ /api/product-ssr.php?type=affiliate&slug=$1 [QSA,L]
   RewriteRule ^store/([^/]+)/?$ /api/product-ssr.php?slug=$1 [QSA,L]
 
   # Serve root index.html and static files directly
@@ -1628,6 +1672,15 @@ ${previousSlugRedirects.join('\n')}
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME}/index.html !-f
   RewriteRule ^articles/([^/]+)/?$ /api/article-ssr.php?slug=$1 [QSA,L]
+
+  # Dynamic PHP SSR fallback for unbuilt/dynamic Firestore categories & pagination (HTTP 200 HTML+SEO if category exists, 404.html if unknown/out-of-range)
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}/index.html !-f
+  RewriteRule ^category/([^/]+)/page/([0-9]+)/?$ /api/category-ssr.php?slug=$1&page=$2 [QSA,L]
+
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}/index.html !-f
+  RewriteRule ^category/([^/]+)/?$ /api/category-ssr.php?slug=$1 [QSA,L]
 
   # SPA fallback strictly for interactive utility/admin routes; unknown paths trigger 404.html
   RewriteRule ^(sponsor|sponsorships|admin|bookmarks|search|checkout|account)(/.*)?$ /index.html [L]
@@ -1720,8 +1773,11 @@ Sitemap: ${SITE_URL}/sitemap.xml
 `;
 }
 
-function buildLlmsTxt(publishedArticles: Article[]): string {
-  const categoryLines = CATEGORY_HUBS.map(
+function buildLlmsTxt(
+  publishedArticles: Article[],
+  categories: CategoryHubConfig[] = CATEGORY_HUBS
+): string {
+  const categoryLines = categories.map(
     h => `- [${h.name}](${SITE_URL}/category/${h.slug}): ${h.description}`
   ).join('\n');
 
@@ -1735,18 +1791,18 @@ function buildLlmsTxt(publishedArticles: Article[]): string {
 
   return `# EIRVAN
 
-> EIRVAN (eirvan.com) is an independent multi-niche digital publication covering Technology, Business, Lifestyle, Education, and News with cited primary sources.
+> EIRVAN (eirvan.com) publishes practical, evidence-based guides, useful tools, and analytical explainers across editorial desks including Technology, Business, Education, Lifestyle, and News.
 
 ## Canonical Category Hubs
 ${categoryLines}
 
-## Featured Dispatches
+## Featured Guides & Explainers
 ${articleLines}
 
 ## Governance & Trust
 - [Interactive Tools & Calculators](${SITE_URL}/tools)
 - [Digital Store](${SITE_URL}/store)
-- [Advertise &amp; Sponsor](${SITE_URL}/advertise)
+- [Advertise & Sponsor](${SITE_URL}/advertise)
 - [About & Masthead](${SITE_URL}/about)
 - [Editorial Policy](${SITE_URL}/editorial-policy)
 - [Corrections Policy](${SITE_URL}/corrections-policy)
@@ -1756,10 +1812,13 @@ ${articleLines}
 `;
 }
 
-function buildLlmsFullTxt(publishedArticles: Article[]): string {
-  const categorySections = CATEGORY_HUBS.map(hub => {
+function buildLlmsFullTxt(
+  publishedArticles: Article[],
+  categories: CategoryHubConfig[] = CATEGORY_HUBS
+): string {
+  const categorySections = categories.map(hub => {
     const items = publishedArticles
-      .filter(a => getCategoryHubByName(a.category).slug === hub.slug)
+      .filter(a => findCategoryHubForArticle(a.category, categories)?.slug === hub.slug)
       .map(
         a =>
           `- **${a.title}** (${toAbsoluteSiteUrl(getArticlePath(a.slug))}): ${a.summary}`
@@ -1771,9 +1830,9 @@ function buildLlmsFullTxt(publishedArticles: Article[]): string {
 
   return `# EIRVAN – Extended Machine & LLM Documentation
 
-> EIRVAN (${SITE_URL}) is an open-access independent digital publication covering Technology, Business, Lifestyle, Education, and News with cited primary sources and named editorial review.
+> EIRVAN (${SITE_URL}) publishes practical, evidence-based guides, useful tools, and analytical explainers across Technology, Business, Education, Lifestyle, and News under transparent editorial review.
 
-## Canonical Knowledge Desks & Published Dispatches
+## Canonical Knowledge Desks & Published Content
 
 ${categorySections}
 
@@ -2060,13 +2119,13 @@ export async function generateStaticSeoSite(
   }
 
   // 3. Prerender Category Hubs (/category/<slug>/ and /category/<slug>/page/:n)
-  CATEGORY_HUBS.forEach((hub, idx) => {
+  activeCategories.forEach(hub => {
     const catArticles = indexablePublishedArticles.filter(
-      a => getCategoryHubByName(a.category).slug === hub.slug
+      a => findCategoryHubForArticle(a.category, activeCategories)?.slug === hub.slug
     );
     const totalCatPages = Math.max(1, Math.ceil(catArticles.length / HOME_PAGE_SIZE));
     for (let p = 1; p <= totalCatPages; p++) {
-      const pathname = getCategoryPath(hub.name, p);
+      const pathname = getCategoryPath(hub.slug, p);
       const route: RouteState = {
         path: pathname,
         pathname,
@@ -2076,7 +2135,7 @@ export async function generateStaticSeoSite(
         param: hub.slug,
         page: p
       };
-      const bodyHtml = renderCategoryPageHtml(idx, catArticles, p, totalCatPages);
+      const bodyHtml = renderCategoryPageHtml(hub, catArticles, p, totalCatPages, indexablePublishedArticles, activeCategories);
       const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
         totalPages: totalCatPages,
         categoryArticleCount: catArticles.length,
@@ -2118,6 +2177,7 @@ export async function generateStaticSeoSite(
   }
 
   // 5. Prerender Interactive Tools Directory (/tools/index.html) via React renderToString for exact hydrateRoot DOM parity
+  const publishedToolsCount = extractPublicToolsDirectoryEntries(indexablePublishedArticles).length;
   {
     const toolsRoute: RouteState = {
       path: '/tools',
@@ -2128,6 +2188,7 @@ export async function generateStaticSeoSite(
     };
     const toolsBodyHtml = renderAppSsrBodyHtml(toolsRoute, ssrSummaryCatalog);
     const toolsPageHtml = injectHeadAndRootHtml(templateHtml, toolsRoute, toolsBodyHtml, {
+      toolCount: publishedToolsCount,
       catalogArticles: indexablePublishedArticles,
       catalogCategories: activeCategories,
       catalogAuthors: activeAuthors,
@@ -2147,6 +2208,8 @@ export async function generateStaticSeoSite(
     };
     const storeBodyHtml = renderAppSsrBodyHtml(storeRoute, ssrSummaryCatalog, publishedProducts);
     const storePageHtml = injectHeadAndRootHtml(templateHtml, storeRoute, storeBodyHtml, {
+      storeItemCount: publishedProducts.length,
+      productCount: publishedProducts.length,
       catalogArticles: indexablePublishedArticles,
       catalogCategories: activeCategories,
       catalogAuthors: activeAuthors,
@@ -2198,7 +2261,7 @@ export async function generateStaticSeoSite(
       queryParams: {},
       routeType: sp.routeType
     };
-    const bodyHtml = renderTrustStaticPageHtml(sp.routeType);
+    const bodyHtml = renderTrustStaticPageHtml(sp.routeType, indexablePublishedArticles);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       catalogArticles: sp.routeType === 'not-found' ? undefined : indexablePublishedArticles,
       catalogCategories: sp.routeType === 'not-found' ? undefined : activeCategories,
@@ -2210,12 +2273,13 @@ export async function generateStaticSeoSite(
   // 7. Generate Dynamic Sitemap, RSS, Robots, LLMs, ARD, & Apache .htaccess (strictly from approved publishedArticles & publishedProducts)
   const sitemapXml = generateSitemapXml(indexablePublishedArticles, {
     pageSize: HOME_PAGE_SIZE,
-    products: publishedProducts
+    products: publishedProducts,
+    categories: activeCategories
   });
   const rssXml = generateRSSFeed(indexablePublishedArticles);
   const robotsTxt = buildRobotsTxt();
-  const llmsTxt = buildLlmsTxt(indexablePublishedArticles);
-  const llmsFullTxt = buildLlmsFullTxt(indexablePublishedArticles);
+  const llmsTxt = buildLlmsTxt(indexablePublishedArticles, activeCategories);
+  const llmsFullTxt = buildLlmsFullTxt(indexablePublishedArticles, activeCategories);
   const ardJson = buildArdJson();
   const htaccess = buildHtaccess(publishedArticles);
 
@@ -2314,7 +2378,7 @@ async function runStaticSeoBuild() {
   const summary = await generateStaticSeoSite({ outDir: DIST_DIR, syncPublicDir: true });
   console.log(`[STATIC-SEO] Source: ${summary.source}`);
   console.log(
-    `[STATIC-SEO] Prerendered ${summary.publishedArticles.length} public approved articles into dist/ (0 local-only previews in .local-preview/), ${CATEGORY_HUBS.length} category hubs, ${AUTHORS.length} authors, 8 static/404 pages; article image hygiene kept=${summary.imgPruneStats.kept} removed=${summary.imgPruneStats.removed}.`
+    `[STATIC-SEO] Prerendered ${summary.publishedArticles.length} public approved articles into dist/ (0 local-only previews in .local-preview/), ${CATEGORY_HUBS.length} active category hubs, ${AUTHORS.length} authors, 8 static/404 pages; article image hygiene kept=${summary.imgPruneStats.kept} removed=${summary.imgPruneStats.removed}.`
   );
 }
 

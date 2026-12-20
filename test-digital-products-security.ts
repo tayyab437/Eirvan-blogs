@@ -11,6 +11,7 @@ import {
   validateDigitalProductOrderForApproval
 } from './src/utils/digitalProductSecurity.js';
 import {
+  assertSafeProtectedDirectory,
   commitProtectedProductUpload,
   deleteProtectedProductEntries,
   readProtectedManifestSafe,
@@ -324,50 +325,203 @@ async function runSecurityTests() {
     assert.equal(fs.existsSync(path.join(filesDir, v1Key)), false, 'Superseded v1 binary must be removed after commit');
     assert.ok(fs.existsSync(path.join(filesDir, v3OkKey)), 'Committed v3 binary must exist');
 
-    // Symlink deletion refusal
-    const symlinkKey = 'prod-sym-evil.pdf.dat';
-    const symlinkPath = path.join(filesDir, symlinkKey);
-    fs.symlinkSync(outsideVictimPath, symlinkPath);
+    // Traversal, symlink, dangling-link, and junctioned storage escape refusal
+    const outsideDir = path.join(tmpStorageRoot, 'outside-dir');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const outsideDirSecret = path.join(outsideDir, 'outside-dir-secret.pdf.dat');
+    fs.writeFileSync(outsideDirSecret, 'DO_NOT_ESCAPE_PROTECTED_STORAGE');
+
+    // Direct parent traversal attempt must be rejected
     assert.throws(
-      () => safeUnlinkProtectedFile(symlinkPath, filesDir),
-      /symbolic link/i,
-      'safeUnlinkProtectedFile must explicitly refuse symbolic links'
+      () => safeUnlinkProtectedFile(path.join(filesDir, '..', 'outside-secret.txt'), filesDir),
+      /outside allowed protected directory/i,
+      'safeUnlinkProtectedFile must reject direct traversal outside protected files dir'
     );
     assert.equal(fs.readFileSync(outsideVictimPath, 'utf8'), 'DO_NOT_DELETE_VIA_SYMLINK');
 
-    // Manifest deletion flow refuses symlink target in deleteAll
-    fs.writeFileSync(
-      path.join(manifestDir, 'prod-sym.json'),
-      JSON.stringify({
-        productId: 'prod-sym',
-        updatedAt: '2026-12-05T10:03:00Z',
-        files: [
-          {
-            id: 'fsym',
-            fileName: 'sym.pdf',
-            storageKey: symlinkKey,
-            sha256: 'd'.repeat(64),
-            mimeType: 'application/pdf',
-            sizeBytes: 10,
-            isSample: false,
-            isPrimary: true,
-            uploadedAt: '2026-12-05T10:03:00Z'
+    const symlinkKey = 'prod-sym-evil.pdf.dat';
+    const symlinkPath = path.join(filesDir, symlinkKey);
+    let symlinkFixtureMode: 'file-symlink' | 'junction' | null = null;
+    let symlinkUnsupportedReason: string | null = null;
+    try {
+      fs.symlinkSync(outsideVictimPath, symlinkPath);
+      symlinkFixtureMode = 'file-symlink';
+    } catch (err: any) {
+      if (process.platform === 'win32' && (err?.code === 'EPERM' || err?.code === 'EACCES')) {
+        try {
+          fs.symlinkSync(outsideDir, symlinkPath, 'junction');
+          symlinkFixtureMode = 'junction';
+        } catch (jErr: any) {
+          if (jErr?.code === 'EPERM' || jErr?.code === 'EACCES' || jErr?.code === 'ENOTSUP') {
+            symlinkUnsupportedReason = `Windows prevented both file symlink (${err.code}) and directory junction (${jErr.code})`;
+          } else {
+            throw jErr;
           }
-        ]
-      })
-    );
-    assert.throws(
-      () =>
-        deleteProtectedProductEntries({
-          filesDir,
-          manifestDir,
+        }
+      } else {
+        throw err;
+      }
+    }
+
+    if (symlinkFixtureMode) {
+      assert.equal(
+        fs.lstatSync(symlinkPath).isSymbolicLink(),
+        true,
+        'Fixture symlink/junction must exist on disk before testing refusal'
+      );
+      assert.throws(
+        () => safeUnlinkProtectedFile(symlinkPath, filesDir),
+        /symbolic link/i,
+        'safeUnlinkProtectedFile must explicitly refuse symbolic links and junctions'
+      );
+      assert.equal(fs.readFileSync(outsideVictimPath, 'utf8'), 'DO_NOT_DELETE_VIA_SYMLINK');
+      assert.equal(fs.readFileSync(outsideDirSecret, 'utf8'), 'DO_NOT_ESCAPE_PROTECTED_STORAGE');
+
+      // Manifest deletion flow refuses symlink/junction target in deleteAll
+      fs.writeFileSync(
+        path.join(manifestDir, 'prod-sym.json'),
+        JSON.stringify({
           productId: 'prod-sym',
-          deleteAll: true
-        }),
-      /symbolic link/i,
-      'deleteProtectedProductEntries must refuse deleting symlinked protected file'
-    );
-    console.log('[PASS] 6. Atomic upload rollback, safe replacement cleanup, and symlink refusal verified.');
+          updatedAt: '2026-12-05T10:03:00Z',
+          files: [
+            {
+              id: 'fsym',
+              fileName: 'sym.pdf',
+              storageKey: symlinkKey,
+              sha256: 'd'.repeat(64),
+              mimeType: 'application/pdf',
+              sizeBytes: 10,
+              isSample: false,
+              isPrimary: true,
+              uploadedAt: '2026-12-05T10:03:00Z'
+            }
+          ]
+        })
+      );
+      assert.throws(
+        () =>
+          deleteProtectedProductEntries({
+            filesDir,
+            manifestDir,
+            productId: 'prod-sym',
+            deleteAll: true
+          }),
+        /symbolic link/i,
+        'deleteProtectedProductEntries must refuse deleting symlinked/junctioned protected file'
+      );
+      assert.equal(fs.readFileSync(outsideVictimPath, 'utf8'), 'DO_NOT_DELETE_VIA_SYMLINK');
+      assert.equal(fs.readFileSync(outsideDirSecret, 'utf8'), 'DO_NOT_ESCAPE_PROTECTED_STORAGE');
+
+      // Dangling symlink / dangling junction must still be rejected as a symbolic link (not ignored as ENOENT)
+      const danglingPath = path.join(filesDir, 'prod-dangling-evil.pdf.dat');
+      if (symlinkFixtureMode === 'file-symlink') {
+        fs.symlinkSync(path.join(tmpStorageRoot, 'missing-outside-target.txt'), danglingPath);
+      } else {
+        const danglingTargetDir = path.join(tmpStorageRoot, 'dangling-target-dir');
+        fs.mkdirSync(danglingTargetDir, { recursive: true });
+        fs.symlinkSync(danglingTargetDir, danglingPath, 'junction');
+        fs.rmdirSync(danglingTargetDir);
+      }
+      assert.equal(fs.lstatSync(danglingPath).isSymbolicLink(), true, 'Dangling link fixture must exist via lstatSync');
+      assert.equal(fs.existsSync(danglingPath), false, 'Dangling link fixture target must be missing');
+      assert.throws(
+        () => safeUnlinkProtectedFile(danglingPath, filesDir),
+        /symbolic link/i,
+        'safeUnlinkProtectedFile must refuse dangling symlinks and dangling junctions'
+      );
+
+      // Symlinked / junctioned storage directories and parent ancestors must fail containment checks
+      const dirLinkType = process.platform === 'win32' ? 'junction' : 'dir';
+      const junctionFilesDir = path.join(tmpStorageRoot, 'junction-files');
+      const junctionManifestDir = path.join(tmpStorageRoot, 'junction-manifest');
+      fs.symlinkSync(outsideDir, junctionFilesDir, dirLinkType);
+      fs.symlinkSync(outsideDir, junctionManifestDir, dirLinkType);
+      fs.writeFileSync(
+        path.join(outsideDir, 'prod-junc.json'),
+        JSON.stringify({
+          productId: 'prod-junc',
+          updatedAt: '2026-12-05T10:04:00Z',
+          files: [
+            {
+              id: 'fjunc',
+              fileName: 'junc.pdf',
+              storageKey: 'outside-dir-secret.pdf.dat',
+              sha256: 'e'.repeat(64),
+              mimeType: 'application/pdf',
+              sizeBytes: 30,
+              isSample: false,
+              isPrimary: true,
+              uploadedAt: '2026-12-05T10:04:00Z'
+            }
+          ]
+        })
+      );
+
+      assert.throws(
+        () => safeUnlinkProtectedFile(path.join(junctionFilesDir, 'outside-dir-secret.pdf.dat'), junctionFilesDir),
+        /symbolic link/i,
+        'safeUnlinkProtectedFile must refuse unlinking through symlinked/junctioned files directory'
+      );
+      assert.throws(
+        () => readProtectedManifestSafe(path.join(junctionManifestDir, 'prod-junc.json'), 'prod-junc'),
+        /symbolic link/i,
+        'readProtectedManifestSafe must refuse reading through symlinked/junctioned manifest directory'
+      );
+      assert.throws(
+        () =>
+          deleteProtectedProductEntries({
+            filesDir: junctionFilesDir,
+            manifestDir,
+            productId: 'prod-sym',
+            deleteAll: true
+          }),
+        /symbolic link/i,
+        'deleteProtectedProductEntries must refuse symlinked/junctioned files directory'
+      );
+      assert.throws(
+        () =>
+          commitProtectedProductUpload({
+            filesDir: junctionFilesDir,
+            manifestDir,
+            productId: 'prod-junc-up',
+            fileId: 'fju',
+            storageKey: 'outside-dir-secret.pdf.dat',
+            fileBytes: Buffer.from('%PDF-1.7 escaped'),
+            entry: {
+              id: 'fju',
+              fileName: 'escaped.pdf',
+              storageKey: 'outside-dir-secret.pdf.dat',
+              sha256: 'f'.repeat(64),
+              mimeType: 'application/pdf',
+              sizeBytes: 16,
+              isSample: false,
+              isPrimary: true,
+              uploadedAt: '2026-12-05T10:05:00Z'
+            },
+            isPrimary: true
+          }),
+        /symbolic link/i,
+        'commitProtectedProductUpload must refuse writing into symlinked/junctioned files directory'
+      );
+
+      // Symlinked/junctioned parent directory (protected-products) must fail ancestor containment check
+      const outsideNestedBase = path.join(tmpStorageRoot, 'outside-nested-base');
+      fs.mkdirSync(path.join(outsideNestedBase, 'files'), { recursive: true });
+      const linkedProtectedRoot = path.join(tmpStorageRoot, 'linked-protected-products');
+      fs.symlinkSync(outsideNestedBase, linkedProtectedRoot, dirLinkType);
+      assert.throws(
+        () => assertSafeProtectedDirectory(path.join(linkedProtectedRoot, 'files'), 'files'),
+        /symbolic link ancestor/i,
+        'assertSafeProtectedDirectory must refuse symlinked/junctioned protected-products ancestor'
+      );
+      assert.equal(fs.readFileSync(outsideDirSecret, 'utf8'), 'DO_NOT_ESCAPE_PROTECTED_STORAGE');
+      console.log(
+        `[PASS] 6. Atomic upload rollback, safe replacement cleanup, traversal rejection, and ${symlinkFixtureMode}/junction refusal verified.`
+      );
+    } else {
+      console.log(`[SKIP] 6-symlink: ${symlinkUnsupportedReason}`);
+      console.log('[PASS] 6. Atomic upload rollback, safe replacement cleanup, and traversal containment verified.');
+    }
   } finally {
     fs.rmSync(tmpStorageRoot, { recursive: true, force: true });
   }
@@ -424,6 +578,17 @@ async function runSecurityTests() {
   assert.ok(productSecPhp.includes('eirvanWithProductLock'), 'product-security.php must enforce per-product flock locking');
   assert.ok(productSecPhp.includes('eirvanStageValidatedUploadStream'), 'product-security.php must stream uploads in chunks');
   assert.ok(productSecPhp.includes('eirvanAppendBoundedDownloadLog'), 'product-security.php must rotate bounded download logs');
+  assert.ok(
+    productSecPhp.includes('eirvanProductIsPathStrictlyInsideBase') && productSecPhp.includes('is_link($baseDir)'),
+    'product-security.php must enforce Windows-safe realpath containment and baseDir symlink checks'
+  );
+
+  const productDownloadPhp = fs.readFileSync(path.join(process.cwd(), 'public', 'api', 'product-download.php'), 'utf8');
+  assert.ok(
+    productDownloadPhp.includes('eirvanProductIsPathStrictlyInsideBase($diskPath, $filesDir)') &&
+      productDownloadPhp.includes('is_link($baseDir)'),
+    'product-download.php must enforce Windows-safe realpath containment and protected base symlink checks'
+  );
 
   const productUploadPhp = fs.readFileSync(path.join(process.cwd(), 'public', 'api', 'product-upload.php'), 'utf8');
   assert.ok(productUploadPhp.includes('UPLOAD_ERR_INI_SIZE'), 'product-upload.php must handle PHP multipart upload error codes');
@@ -433,7 +598,7 @@ async function runSecurityTests() {
   assert.ok(productDeletePhp.includes('is_link('), 'product-file-delete.php must refuse symlink deletion');
   assert.ok(productDeletePhp.includes('http_response_code(500)'), 'product-file-delete.php must surface disk delete errors instead of swallowing');
 
-  console.log('[PASS] 8. PHP hardening static checks (cert cache, flock, upload streaming, symlink guard, log rotation) verified.');
+  console.log('[PASS] 8. PHP hardening static checks (cert cache, flock, upload streaming, symlink/containment guard, log rotation) verified.');
   console.log('\nALL 8 DIGITAL PRODUCTS SECURITY CHECKS PASSED (PHP runtime execution requires IONOS/PHP binary).');
 }
 

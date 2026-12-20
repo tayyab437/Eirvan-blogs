@@ -1,4 +1,4 @@
-import { getFirebaseDB } from './firebase-config';
+import { getReaderFirebaseDB } from './firebase-config';
 import type { Article } from '../types/blog';
 import type {
   ReaderBookmark,
@@ -28,7 +28,7 @@ export async function fetchReaderBookmarks(uid: string): Promise<ReaderBookmark[
   const safeUid = sanitizeCommunityId(uid);
   if (!safeUid) return [];
   const [db, { collection, getDocs, query, where, limit }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   const snap = await getDocs(
@@ -49,7 +49,7 @@ export async function saveReaderBookmark(
     throw new Error('Invalid reader or article identifier.');
   }
   const [db, { doc, setDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   const id = makeBookmarkDocId(safeUid, safeArticleId);
@@ -78,7 +78,7 @@ export async function removeReaderBookmark(
   const safeArticleId = sanitizeCommunityId(articleId);
   if (!safeUid || !safeArticleId) return;
   const [db, { doc, deleteDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   await deleteDoc(doc(db, 'readerBookmarks', makeBookmarkDocId(safeUid, safeArticleId)));
@@ -88,7 +88,7 @@ export async function fetchReaderLists(uid: string): Promise<ReaderReadingList[]
   const safeUid = sanitizeCommunityId(uid);
   if (!safeUid) return [];
   const [db, { collection, getDocs, query, where, limit }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   const snap = await getDocs(
@@ -123,7 +123,7 @@ export async function createReaderList(
     throw new Error('Reading list title must be at least 2 characters.');
   }
   const [db, { doc, setDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   const id = `list_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -152,7 +152,7 @@ export async function updateReaderListArticles(
   const safeListId = sanitizeCommunityId(listId);
   if (!safeUid || !safeListId) return null;
   const [db, { doc, getDoc, updateDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   const ref = doc(db, 'readerLists', safeListId);
@@ -181,7 +181,7 @@ export async function deleteReaderList(listId: string): Promise<void> {
   const safeListId = sanitizeCommunityId(listId);
   if (!safeListId) return;
   const [db, { doc, deleteDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   await deleteDoc(doc(db, 'readerLists', safeListId));
@@ -193,7 +193,7 @@ export async function fetchReaderReadingHistory(
   const safeUid = sanitizeCommunityId(uid);
   if (!safeUid) return [];
   const [db, { collection, getDocs, query, where, limit }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   const snap = await getDocs(
@@ -217,7 +217,7 @@ export async function recordReaderHistoryVisit(
   if (!safeUid || !safeArticleId) return;
 
   const [db, { doc, getDoc, setDoc, updateDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
 
@@ -267,8 +267,32 @@ export async function removeReaderHistoryEntry(
   const safeArticleId = sanitizeCommunityId(articleId);
   if (!safeUid || !safeArticleId) return;
   const [db, { doc, deleteDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   await deleteDoc(doc(db, 'readerReadingHistory', makeHistoryDocId(safeUid, safeArticleId)));
 }
+
+export async function clearReaderHistory(uid: string): Promise<number> {
+  const safeUid = sanitizeCommunityId(uid);
+  if (!safeUid) return 0;
+  const [db, { collection, getDocs, limit, query, where, writeBatch }] = await Promise.all([
+    getReaderFirebaseDB(),
+    import('firebase/firestore')
+  ]);
+
+  let deletedCount = 0;
+  for (let pass = 0; pass < 10; pass++) {
+    const snap = await getDocs(
+      query(collection(db, 'readerReadingHistory'), where('uid', '==', safeUid), limit(200))
+    );
+    if (snap.empty) break;
+    const batch = writeBatch(db);
+    snap.docs.forEach(d => batch.delete(d.ref));
+    await batch.commit();
+    deletedCount += snap.size;
+    if (snap.size < 200) break;
+  }
+  return deletedCount;
+}
+

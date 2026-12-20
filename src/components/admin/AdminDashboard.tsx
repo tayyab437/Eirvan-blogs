@@ -69,6 +69,17 @@ import { AuthorProfile } from '../../types/author';
 import {
   AdminUser,
   SUPER_ADMIN_EMAILS,
+  canAccessAnalytics,
+  canAccessMonetization,
+  canAccessTechnicalSeo,
+  canDeleteArticle,
+  canDeleteCategoriesAndAuthors,
+  canDeleteMedia,
+  canManageAdmins,
+  canManageMedia,
+  canModerateCommunity,
+  canPublishArticles,
+  canUploadMedia,
   isSuperAdminEmail,
   isValidAdminEmailFormat,
   normalizeAdminEmail
@@ -79,6 +90,11 @@ import {
   invalidateApprovalOnSubstantiveChange,
   validateEditorialApproval
 } from '../../utils/editorialApproval';
+import {
+  analyzeArticleImageSyncState,
+  toAbsoluteArticleImageUrl,
+  validateAndNormalizeArticleImageUrl
+} from '../../utils/articleImages';
 import {
   CATEGORY_HUBS,
   DEFAULT_CATEGORY_HUBS,
@@ -100,7 +116,8 @@ import {
   VisitorAnalytics,
   MediaAsset,
   AdminAccessRole,
-  AdminEmailRecord
+  AdminEmailRecord,
+  EditorialReviewerRecord
 } from '../../types/blog';
 import { TOOL_POSITION_LABELS } from '../../utils/interactiveTools';
 import { ArticleFindReplaceBar } from './ArticleFindReplaceBar';
@@ -250,19 +267,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const privateNotesRequestIdRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
 
+  const hasAdminManagement = canManageAdmins(adminUser);
+  const hasMonetizationAccess = adminUser ? canAccessMonetization(adminUser) : false;
+  const hasCommunityModeration = adminUser ? canModerateCommunity(adminUser) : false;
+  const hasAnalyticsAccess = adminUser ? canAccessAnalytics(adminUser) : false;
+  const hasTechnicalSeoAccess = adminUser ? canAccessTechnicalSeo(adminUser) : false;
+  const hasPublishPermission = adminUser ? canPublishArticles(adminUser) : false;
+  const canDeleteCatAuth = adminUser ? canDeleteCategoriesAndAuthors(adminUser) : false;
+  const hasMediaManagePermission = adminUser ? canManageMedia(adminUser) : false;
+  const hasMediaUploadPermission = adminUser ? canUploadMedia(adminUser) : false;
+  const hasMediaDeletePermission = adminUser ? canDeleteMedia(adminUser) : false;
+
   // Admin Access Management State (Super Admin only)
   const [adminEmails, setAdminEmails] = useState<AdminEmailRecord[]>([]);
+  const [editorialReviewers, setEditorialReviewers] = useState<EditorialReviewerRecord[]>([]);
   const [adminAccessStatus, setAdminAccessStatus] = useState<
     'idle' | 'loading' | 'ready' | 'permission-denied' | 'unavailable'
   >('idle');
   const [adminAccessError, setAdminAccessError] = useState<string | null>(null);
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminRole, setNewAdminRole] = useState<AdminAccessRole>('admin');
+  const [newAdminCanPublish, setNewAdminCanPublish] = useState(true);
+  const [newAdminCanManageMedia, setNewAdminCanManageMedia] = useState(true);
   const [newAdminName, setNewAdminName] = useState('');
   const [newAdminNote, setNewAdminNote] = useState('');
   const [isSavingAdminEmail, setIsSavingAdminEmail] = useState(false);
   const [confirmRemoveAdminEmail, setConfirmRemoveAdminEmail] = useState<string | null>(null);
   const [removingAdminEmail, setRemovingAdminEmail] = useState<string | null>(null);
+  const [statusToggleAdminEmail, setStatusToggleAdminEmail] = useState<string | null>(null);
 
   // Categories & Topic Clusters Management State
   const [isCategoryFormOpen, setIsCategoryFormOpen] = useState(false);
@@ -375,6 +407,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [heroUploadError, setHeroUploadError] = useState<string | null>(null);
   const [isMediaPickerOpen, setIsMediaPickerOpen] = useState(false);
   const [heroImagePreviewBroken, setHeroImagePreviewBroken] = useState(false);
+  const [socialImagePreviewBroken, setSocialImagePreviewBroken] = useState(false);
   const [brokenMediaIds, setBrokenMediaIds] = useState<Record<string, boolean>>({});
   const [isAddMediaUrlOpen, setIsAddMediaUrlOpen] = useState(false);
   const [externalMediaUrl, setExternalMediaUrl] = useState('');
@@ -469,7 +502,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [editorForm.featuredImage]);
 
   useEffect(() => {
-    if (!adminUser?.isSuperAdmin || !adminUser?.uid) {
+    if (!adminUser?.uid) {
+      setEditorialReviewers([]);
+      return;
+    }
+    let isActive = true;
+    let unsub: (() => void) | null = null;
+    FirebaseSyncService.subscribeEditorialReviewers(records => {
+      if (isActive) setEditorialReviewers(records);
+    })
+      .then(fn => {
+        if (!isActive) fn();
+        else unsub = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      isActive = false;
+      if (unsub) unsub();
+    };
+  }, [adminUser?.uid]);
+
+  useEffect(() => {
+    if (!hasAdminManagement && activeTab === 'admins') {
+      setActiveTab('articles');
+    } else if (!hasMediaManagePermission && activeTab === 'media') {
+      setActiveTab('articles');
+    } else if (
+      !hasMonetizationAccess &&
+      ['digital-products', 'affiliates', 'sponsorships', 'display-ads', 'ads'].includes(activeTab)
+    ) {
+      setActiveTab('articles');
+    } else if (!hasCommunityModeration && activeTab === 'community') {
+      setActiveTab('articles');
+    } else if (!hasAnalyticsAccess && activeTab === 'analytics') {
+      setActiveTab('articles');
+    } else if (!hasTechnicalSeoAccess && activeTab === 'technical') {
+      setActiveTab('articles');
+    }
+  }, [
+    activeTab,
+    hasAdminManagement,
+    hasMediaManagePermission,
+    hasMonetizationAccess,
+    hasCommunityModeration,
+    hasAnalyticsAccess,
+    hasTechnicalSeoAccess
+  ]);
+
+  useEffect(() => {
+    if (!hasAdminManagement || !adminUser?.uid) {
       setAdminEmails([]);
       setAdminAccessStatus('idle');
       return;
@@ -510,7 +592,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       isActive = false;
       if (unsub) unsub();
     };
-  }, [adminUser?.isSuperAdmin, adminUser?.uid]);
+  }, [hasAdminManagement, adminUser?.uid]);
 
   const handleGrantAdminAccess = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -530,6 +612,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       await FirebaseAdminService.addOrUpdateAdminEmail({
         email: normalized,
         role: newAdminRole,
+        canPublish: newAdminRole === 'editor' ? newAdminCanPublish : true,
+        canManageMedia: newAdminRole === 'editor' ? newAdminCanManageMedia : true,
         name: newAdminName,
         note: newAdminNote
       });
@@ -537,6 +621,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setNewAdminName('');
       setNewAdminNote('');
       setNewAdminRole('admin');
+      setNewAdminCanPublish(true);
+      setNewAdminCanManageMedia(true);
       showNotification(`Granted Studio access to ${normalized}.`);
     } catch (err) {
       setAdminAccessError(err instanceof Error ? err.message : 'Failed to save administrator email.');
@@ -545,19 +631,72 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleUpdateAdminEmailRole = async (record: AdminEmailRecord, nextRole: AdminAccessRole) => {
-    if (record.role === nextRole) return;
+  const handleUpdateAdminEmailRole = async (
+    record: AdminEmailRecord,
+    nextRole: AdminAccessRole,
+    nextCanPublish?: boolean,
+    nextCanManageMedia?: boolean
+  ) => {
+    const resolvedCanPublish =
+      nextRole === 'editor'
+        ? typeof nextCanPublish === 'boolean'
+          ? nextCanPublish
+          : Boolean(record.canPublish)
+        : true;
+    const resolvedCanManageMedia =
+      nextRole === 'editor'
+        ? typeof nextCanManageMedia === 'boolean'
+          ? nextCanManageMedia
+          : Boolean(record.canManageMedia || record.canUploadMedia)
+        : true;
+    const currentCanManageMedia = Boolean(record.canManageMedia || record.canUploadMedia);
+    if (
+      record.role === nextRole &&
+      Boolean(record.canPublish) === resolvedCanPublish &&
+      currentCanManageMedia === resolvedCanManageMedia
+    ) {
+      return;
+    }
     setAdminAccessError(null);
     try {
       await FirebaseAdminService.addOrUpdateAdminEmail({
         email: record.email,
         role: nextRole,
+        canPublish: resolvedCanPublish,
+        canManageMedia: resolvedCanManageMedia,
         name: record.name,
         note: record.note
       });
-      showNotification(`Updated ${record.email} role to ${nextRole === 'editor' ? 'Editorial Reviewer' : 'Administrator'}.`);
+      const roleLabel =
+        nextRole === 'editor'
+          ? 'Editorial Reviewer'
+          : nextRole === 'admin_editor'
+            ? 'Admin Editor'
+            : 'Administrator';
+      showNotification(`Updated ${record.email} permissions (${roleLabel}).`);
     } catch (err) {
       setAdminAccessError(err instanceof Error ? err.message : 'Unable to update role.');
+    }
+  };
+
+  const handleToggleAdminStatus = async (record: AdminEmailRecord) => {
+    setAdminAccessError(null);
+    setStatusToggleAdminEmail(record.email);
+    const nextStatus = record.status === 'revoked' ? 'active' : 'revoked';
+    try {
+      await FirebaseAdminService.setAdminAccessStatus({
+        email: record.email,
+        status: nextStatus
+      });
+      showNotification(
+        nextStatus === 'revoked'
+          ? `Revoked Studio access for ${record.email}.`
+          : `Restored Studio access for ${record.email}.`
+      );
+    } catch (err) {
+      setAdminAccessError(err instanceof Error ? err.message : 'Failed to update staff status.');
+    } finally {
+      if (isMountedRef.current) setStatusToggleAdminEmail(null);
     }
   };
 
@@ -590,7 +729,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleSyncDiskMedia = async (silent = false) => {
-    if (!adminUser?.uid) return;
+    if (!adminUser?.uid || !hasMediaManagePermission) return;
     if (!FirebaseAdminService.canSyncDiskMedia()) {
       if (!silent) {
         showNotification(
@@ -630,6 +769,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (
       activeTab === 'media' &&
+      hasMediaManagePermission &&
       adminUser?.uid &&
       !diskSyncedOnceRef.current &&
       FirebaseAdminService.canSyncDiskMedia()
@@ -637,7 +777,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       diskSyncedOnceRef.current = true;
       void handleSyncDiskMedia(true);
     }
-  }, [activeTab, adminUser?.uid]);
+  }, [activeTab, adminUser?.uid, hasMediaManagePermission]);
 
   const handleAddExternalMediaUrl = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -717,9 +857,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       appendOrReplaceMediaInState([asset]);
       setEditorForm(prev => {
-        const isDefaultSocial =
-          !prev.socialImage ||
-          prev.socialImage === '/images/editorial/about-library-1200.jpg';
         const isPlaceholderAlt =
           !prev.imageAlt ||
           prev.imageAlt === 'Detailed editorial illustration' ||
@@ -727,7 +864,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return {
           ...prev,
           featuredImage: asset.url,
-          socialImage: isDefaultSocial ? asset.url : prev.socialImage,
           imageAlt: isPlaceholderAlt ? (asset.alt || prev.title || file.name.replace(/\.[^.]+$/, '')) : prev.imageAlt
         };
       });
@@ -770,9 +906,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     if (asset.mediaType === 'image') {
       setEditorForm(prev => {
-        const isDefaultSocial =
-          !prev.socialImage ||
-          prev.socialImage === '/images/editorial/about-library-1200.jpg';
         const isPlaceholderAlt =
           !prev.imageAlt ||
           prev.imageAlt === 'Detailed editorial illustration' ||
@@ -780,10 +913,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return {
           ...prev,
           featuredImage: asset.url,
-          socialImage: isDefaultSocial ? asset.url : prev.socialImage,
           imageAlt: asset.alt || (isPlaceholderAlt ? asset.name.replace(/\.[^.]+$/, '') : prev.imageAlt)
         };
       });
+      setHeroImagePreviewBroken(false);
       setActiveTab('editor');
       showNotification(`Set "${asset.name}" as article hero image.`);
     } else {
@@ -812,6 +945,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleDeleteMedia = async (asset: MediaAsset) => {
     setMediaError(null);
+    if (!hasMediaDeletePermission) {
+      setMediaError('Only Full Administrators or Super Admin can delete editorial media assets.');
+      setConfirmDeleteMediaId(null);
+      return;
+    }
     try {
       await FirebaseAdminService.deleteMediaAsset(asset);
       const next = mediaAssets.filter(m => m.id !== asset.id);
@@ -1118,6 +1256,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setShowFindReplace(false);
     resetContentHistory();
     setValidationError(null);
+    setHeroImagePreviewBroken(false);
+    setSocialImagePreviewBroken(false);
     setJsonImportErrors([]);
     setJsonImportWarnings([]);
     setJsonImportSummary(null);
@@ -1159,13 +1299,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const featuredImageValidation = useMemo(
+    () => validateAndNormalizeArticleImageUrl(editorForm.featuredImage, { allowEmpty: false }),
+    [editorForm.featuredImage]
+  );
+  const socialImageValidation = useMemo(
+    () => validateAndNormalizeArticleImageUrl(editorForm.socialImage, { allowEmpty: true }),
+    [editorForm.socialImage]
+  );
+  const imageSyncAnalysis = useMemo(
+    () =>
+      analyzeArticleImageSyncState({
+        featuredImage: editorForm.featuredImage,
+        socialImage: editorForm.socialImage,
+        previousFeaturedImage: editingArticle?.featuredImage,
+        previousSocialImage: editingArticle?.socialImage
+      }),
+    [
+      editorForm.featuredImage,
+      editorForm.socialImage,
+      editingArticle?.featuredImage,
+      editingArticle?.socialImage
+    ]
+  );
+
+  const handleCopyFeaturedToSocial = () => {
+    if (!featuredImageValidation.valid || !featuredImageValidation.absoluteUrl) {
+      setValidationError(
+        featuredImageValidation.error ||
+          'Provide a valid Featured Image URL before copying it to Social Image.'
+      );
+      return;
+    }
+    setSocialImagePreviewBroken(false);
+    setEditorForm(prev => ({
+      ...prev,
+      socialImage: featuredImageValidation.absoluteUrl
+    }));
+    showNotification(`Copied canonical featured URL to Social Image: ${featuredImageValidation.absoluteUrl}`);
+  };
+
   const currentRevisionHash = useMemo(() => computeArticleRevisionHash(editorForm), [editorForm]);
+  const activeAuthorizedReviewerEmails = useMemo(() => {
+    const emailSet = new Set<string>();
+    adminEmails
+      .filter(a => a.status !== 'revoked' && a.canPublish !== false)
+      .forEach(a => emailSet.add(a.email));
+    editorialReviewers
+      .filter(r => r.status !== 'revoked' && r.canPublish !== false)
+      .forEach(r => emailSet.add(r.email));
+    return Array.from(emailSet);
+  }, [adminEmails, editorialReviewers]);
   const approvalCheck = useMemo(
     () =>
       validateEditorialApproval(editorForm, {
-        authorizedEmails: adminEmails.map(a => a.email)
+        authorizedEmails: activeAuthorizedReviewerEmails
       }),
-    [editorForm, adminEmails]
+    [editorForm, activeAuthorizedReviewerEmails]
   );
 
   // Automatically invalidate any prior approval sign-off if substantive fields change in the composer
@@ -1208,8 +1398,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
       return;
     }
+    if (!hasPublishPermission) {
+      setValidationError(
+        'Approval Blocked: Editors without publishing permission cannot sign off revisions for publication.'
+      );
+      return;
+    }
+    if (!featuredImageValidation.valid) {
+      setValidationError(`Approval Blocked: Invalid Featured Image URL. ${featuredImageValidation.error}`);
+      return;
+    }
+    if (!socialImageValidation.valid) {
+      setValidationError(`Approval Blocked: Invalid Social Image URL. ${socialImageValidation.error}`);
+      return;
+    }
+    const normalizedForApproval: Partial<Article> = {
+      ...editorForm,
+      featuredImage: featuredImageValidation.normalized,
+      socialImage: socialImageValidation.normalized || undefined
+    };
     try {
-      const signed = applyAuthorizedApproval(editorForm, {
+      const signed = applyAuthorizedApproval(normalizedForApproval, {
         uid: adminUser.uid,
         email: adminUser.email,
         emailVerified: adminUser.emailVerified,
@@ -1243,9 +1452,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleDeleteArticle = async (id: string) => {
+    const target = articles.find(a => a.id === id);
+    if (!canDeleteArticle(adminUser, target?.status)) {
+      setConfirmDeleteId(null);
+      showNotification('Permission Denied: Only Full Administrators or Super Admin can delete published articles.');
+      return;
+    }
     try {
-      await FirebaseAdminService.deleteArticle(id);
+      await FirebaseAdminService.deleteArticle(id, target?.status);
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (
+        msg.includes('Editorial Gate Blocked:') ||
+        msg.includes('permission-denied') ||
+        msg.includes('Missing or insufficient permissions')
+      ) {
+        setConfirmDeleteId(null);
+        showNotification(msg);
+        return;
+      }
       console.warn('Firestore delete notice', e);
     }
     StorageService.deleteArticle(id);
@@ -1273,6 +1498,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const normalizedCat = normalizeCategoryName(editorForm.category);
     const nextStatus: ArticleStatus = editorForm.status || 'draft';
 
+    if (
+      !hasPublishPermission &&
+      ['approved', 'scheduled', 'published'].includes(nextStatus)
+    ) {
+      setValidationError(
+        'Editors without publishing permission cannot approve, schedule, or publish stories. Save as draft or in_review.'
+      );
+      return;
+    }
+
+    const featuredInput = editorForm.featuredImage?.trim()
+      ? editorForm.featuredImage
+      : '/images/editorial/about-library-1200.webp';
+    const featuredCheck = validateAndNormalizeArticleImageUrl(featuredInput, { allowEmpty: false });
+    if (!featuredCheck.valid) {
+      setValidationError(`Invalid Featured Image URL: ${featuredCheck.error}`);
+      return;
+    }
+    const socialCheck = validateAndNormalizeArticleImageUrl(editorForm.socialImage, { allowEmpty: true });
+    if (!socialCheck.valid) {
+      setValidationError(`Invalid Social Image URL: ${socialCheck.error}`);
+      return;
+    }
+
     const candidateArticle: Article = {
       id: editingArticle?.id || editorForm.id || `art-${Date.now()}`,
       slug,
@@ -1295,8 +1544,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       updatedAt: new Date().toISOString(),
       scheduledAt: editorForm.scheduledAt || undefined,
       readTimeMinutes: Number(editorForm.readTimeMinutes) || computedReadTime,
-      featuredImage: editorForm.featuredImage || '/images/editorial/about-library-1200.webp',
-      socialImage: editorForm.socialImage || undefined,
+      featuredImage: featuredCheck.normalized,
+      socialImage: socialCheck.normalized || undefined,
       imageAlt: editorForm.imageAlt || editorForm.title.trim(),
       summary: (editorForm.summary || '').trim(),
       contentHtml: sanitizedBody,
@@ -1318,11 +1567,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       editorialNotes: editorForm.editorialNotes || undefined,
       changelog: editorForm.changelog || [],
       ...(editorForm.tools && editorForm.tools.length > 0 ? { tools: editorForm.tools } : {}),
-      ...(editorForm.affiliateSections && editorForm.affiliateSections.length > 0
-        ? { affiliateSections: editorForm.affiliateSections }
-        : {}),
-      ...(editorForm.sponsorship ? { sponsorship: editorForm.sponsorship } : {}),
-      ...(editorForm.advertising ? { advertising: editorForm.advertising } : {}),
+      ...(hasMonetizationAccess
+        ? editorForm.affiliateSections && editorForm.affiliateSections.length > 0
+          ? { affiliateSections: editorForm.affiliateSections }
+          : {}
+        : editingArticle?.affiliateSections && editingArticle.affiliateSections.length > 0
+          ? { affiliateSections: editingArticle.affiliateSections }
+          : {}),
+      ...(hasMonetizationAccess
+        ? editorForm.sponsorship
+          ? { sponsorship: editorForm.sponsorship }
+          : {}
+        : editingArticle?.sponsorship
+          ? { sponsorship: editingArticle.sponsorship }
+          : {}),
+      ...(hasMonetizationAccess
+        ? editorForm.advertising
+          ? { advertising: editorForm.advertising }
+          : {}
+        : editingArticle?.advertising
+          ? { advertising: editingArticle.advertising }
+          : {}),
       isFeatured: Boolean(editorForm.isFeatured),
       isTrending: Boolean(editorForm.isTrending),
       status: nextStatus,
@@ -1340,7 +1605,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     if (['approved', 'scheduled', 'published'].includes(nextStatus)) {
       const check = validateEditorialApproval(validatedArticle, {
-        authorizedEmails: adminEmails.map(a => a.email)
+        authorizedEmails: activeAuthorizedReviewerEmails
       });
       if (!check.valid || validatedArticle.status !== nextStatus) {
         setValidationError(
@@ -1459,9 +1724,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       };
 
       if (['approved', 'scheduled', 'published'].includes(article.status)) {
-        if (!adminUser?.uid || !adminUser?.email) {
+        if (!adminUser?.uid || !adminUser?.email || !canPublishArticles(adminUser)) {
           throw new Error(
-            'Verified administrator sign-in is required to update tools on published articles.'
+            'Verified publish-capable reviewer sign-in is required to update tools on published articles.'
           );
         }
         updated = applyAuthorizedApproval(
@@ -1788,6 +2053,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleDeleteCategory = async (hub: CategoryHubConfig) => {
     setCategoryError(null);
+    if (!canDeleteCatAuth) {
+      setCategoryError('Only Full Administrators or Super Admin can delete editorial categories.');
+      setConfirmDeleteCategoryId(null);
+      return;
+    }
     if (activeCategories.length <= 1) {
       setCategoryError('At least 1 category hub must remain active on the publication.');
       setConfirmDeleteCategoryId(null);
@@ -1863,6 +2133,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleResetCategoriesToDefaults = async () => {
     setCategoryError(null);
+    if (!canDeleteCatAuth) {
+      setCategoryError('Only Full Administrators or Super Admin can restore default categories.');
+      setConfirmResetCategories(false);
+      return;
+    }
     setIsSavingCategory(true);
     try {
       const defaults = await FirebaseAdminService.resetCategoriesToDefaults();
@@ -2094,6 +2369,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleDeleteAuthor = async (author: AuthorProfile) => {
     setAuthorError(null);
+    if (!canDeleteCatAuth) {
+      setAuthorError('Only Full Administrators or Super Admin can delete editorial authors.');
+      setConfirmDeleteAuthorId(null);
+      return;
+    }
     if (activeAuthors.length <= 1) {
       setAuthorError('At least 1 author profile must remain on the editorial masthead.');
       setConfirmDeleteAuthorId(null);
@@ -2118,6 +2398,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleResetAuthorsToDefaults = async () => {
     setAuthorError(null);
+    if (!canDeleteCatAuth) {
+      setAuthorError('Only Full Administrators or Super Admin can restore default authors.');
+      setConfirmResetAuthors(false);
+      return;
+    }
     setIsSavingAuthor(true);
     try {
       const defaults = await FirebaseAdminService.resetAuthorsToDefaults();
@@ -2429,183 +2714,196 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('media');
-                  setIsMobileSidebarOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === 'media'
-                    ? 'bg-blue-50 text-blue-900 font-semibold'
-                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <ImageIcon className="w-4 h-4" />
-                  <span>Media Library</span>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
-                  {mediaAssets.length}
-                </span>
-              </button>
+              {hasMediaManagePermission && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('media');
+                    setIsMobileSidebarOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                    activeTab === 'media'
+                      ? 'bg-blue-50 text-blue-900 font-semibold'
+                      : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <ImageIcon className="w-4 h-4" />
+                    <span>Media Library</span>
+                  </div>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                    {mediaAssets.length}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
+          {(hasMonetizationAccess || hasCommunityModeration || hasAnalyticsAccess) && (
           <div>
             <span className="px-3 text-[10px] font-mono uppercase tracking-wider text-stone-400 font-bold block mb-1.5">
               Monetization &amp; Telemetry
             </span>
             <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('digital-products');
-                  setIsMobileSidebarOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === 'digital-products'
-                    ? 'bg-blue-50 text-blue-900 font-semibold'
-                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Package className="w-4 h-4" />
-                  <span>Digital Products</span>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
-                  Store
-                </span>
-              </button>
+              {hasMonetizationAccess && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('digital-products');
+                      setIsMobileSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                      activeTab === 'digital-products'
+                        ? 'bg-blue-50 text-blue-900 font-semibold'
+                        : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Package className="w-4 h-4" />
+                      <span>Digital Products</span>
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                      Store
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('affiliates');
-                  setIsMobileSidebarOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === 'affiliates'
-                    ? 'bg-blue-50 text-blue-900 font-semibold'
-                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <ShoppingBag className="w-4 h-4" />
-                  <span>Affiliate Marketing</span>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
-                  Links
-                </span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('affiliates');
+                      setIsMobileSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                      activeTab === 'affiliates'
+                        ? 'bg-blue-50 text-blue-900 font-semibold'
+                        : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <ShoppingBag className="w-4 h-4" />
+                      <span>Affiliate Marketing</span>
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                      Links
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('sponsorships');
-                  setIsMobileSidebarOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === 'sponsorships'
-                    ? 'bg-blue-50 text-blue-900 font-semibold'
-                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Megaphone className="w-4 h-4" />
-                  <span>Sponsorships</span>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
-                  Brands
-                </span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('sponsorships');
+                      setIsMobileSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                      activeTab === 'sponsorships'
+                        ? 'bg-blue-50 text-blue-900 font-semibold'
+                        : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Megaphone className="w-4 h-4" />
+                      <span>Sponsorships</span>
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                      Brands
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('ads');
-                  setIsMobileSidebarOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === 'ads'
-                    ? 'bg-blue-50 text-blue-900 font-semibold'
-                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <DollarSign className="w-4 h-4" />
-                  <span>Sponsor Placements</span>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
-                  {adSlots.filter(s => s.isEnabled).length} On
-                </span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('ads');
+                      setIsMobileSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                      activeTab === 'ads'
+                        ? 'bg-blue-50 text-blue-900 font-semibold'
+                        : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <DollarSign className="w-4 h-4" />
+                      <span>Sponsor Placements</span>
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                      {adSlots.filter(s => s.isEnabled).length} On
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('display-ads');
-                  setIsMobileSidebarOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === 'display-ads'
-                    ? 'bg-blue-50 text-blue-900 font-semibold'
-                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Monitor className="w-4 h-4" />
-                  <span>Display Ads</span>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
-                  Phase 4
-                </span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('display-ads');
+                      setIsMobileSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                      activeTab === 'display-ads'
+                        ? 'bg-blue-50 text-blue-900 font-semibold'
+                        : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Monitor className="w-4 h-4" />
+                      <span>Display Ads</span>
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                      Phase 4
+                    </span>
+                  </button>
+                </>
+              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('community');
-                  setIsMobileSidebarOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === 'community'
-                    ? 'bg-blue-50 text-blue-900 font-semibold'
-                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <MessageSquare className="w-4 h-4" />
-                  <span>Community &amp; Readers</span>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
-                  Phase 5
-                </span>
-              </button>
+              {hasCommunityModeration && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('community');
+                    setIsMobileSidebarOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                    activeTab === 'community'
+                      ? 'bg-blue-50 text-blue-900 font-semibold'
+                      : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <MessageSquare className="w-4 h-4" />
+                    <span>Community &amp; Readers</span>
+                  </div>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
+                    Phase 5
+                  </span>
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('analytics');
-                  setIsMobileSidebarOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === 'analytics'
-                    ? 'bg-blue-50 text-blue-900 font-semibold'
-                    : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <BarChart3 className="w-4 h-4" />
-                  <span>Session Telemetry</span>
-                </div>
-                <span className="text-[10px] font-mono text-stone-700 font-bold tabular-nums">
-                  {analytics.totalPageviews.toLocaleString()}
-                </span>
-              </button>
+              {hasAnalyticsAccess && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('analytics');
+                    setIsMobileSidebarOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                    activeTab === 'analytics'
+                      ? 'bg-blue-50 text-blue-900 font-semibold'
+                      : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <BarChart3 className="w-4 h-4" />
+                    <span>Session Telemetry</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-stone-700 font-bold tabular-nums">
+                    {analytics.totalPageviews.toLocaleString()}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
+          )}
 
+          {hasTechnicalSeoAccess && (
           <div>
             <span className="px-3 text-[10px] font-mono uppercase tracking-wider text-stone-400 font-bold block mb-1.5">
               Static SEO &amp; Deploy
@@ -2629,8 +2927,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span className="text-[10px] font-mono text-stone-500">XML</span>
             </button>
           </div>
+          )}
 
-          {adminUser?.isSuperAdmin && (
+          {hasAdminManagement && (
             <div>
               <span className="px-3 text-[10px] font-mono uppercase tracking-wider text-stone-400 font-bold block mb-1.5">
                 Security &amp; Team
@@ -2948,23 +3247,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
-                              {confirmDeleteId === art.id ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteArticle(art.id)}
-                                  className="px-2 py-1 text-[10px] font-bold bg-rose-700 text-white rounded cursor-pointer"
-                                >
-                                  Confirm
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(art.id)}
-                                  className="p-1.5 text-stone-500 hover:text-rose-700 rounded hover:bg-rose-50 cursor-pointer"
-                                  title="Delete Article"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                              {canDeleteArticle(adminUser, art.status) && (
+                                confirmDeleteId === art.id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteArticle(art.id)}
+                                    className="px-2 py-1 text-[10px] font-bold bg-rose-700 text-white rounded cursor-pointer"
+                                  >
+                                    Confirm
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(art.id)}
+                                    className="p-1.5 text-stone-500 hover:text-rose-700 rounded hover:bg-rose-50 cursor-pointer"
+                                    title="Delete Article"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )
                               )}
                             </div>
                           </td>
@@ -3037,8 +3338,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           publishedAt: editorForm.publishedAt || new Date().toISOString(),
                           updatedAt: new Date().toISOString(),
                           readTimeMinutes: editorForm.readTimeMinutes || 5,
-                          featuredImage:
-                            editorForm.featuredImage || '/images/editorial/about-library-1200.webp',
+                          featuredImage: featuredImageValidation.valid
+                            ? featuredImageValidation.normalized
+                            : editorForm.featuredImage || '/images/editorial/about-library-1200.webp',
+                          socialImage:
+                            socialImageValidation.valid
+                              ? socialImageValidation.normalized || undefined
+                              : editorForm.socialImage || undefined,
                           imageAlt: editorForm.imageAlt || editorForm.title || 'Preview',
                           summary: editorForm.summary || '',
                           contentHtml: editorForm.contentHtml || '',
@@ -3351,11 +3657,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         }
                         className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg capitalize"
                       >
-                        {ALL_STATUSES.map(st => (
-                          <option key={st} value={st}>
-                            {st.replace('_', ' ')}
-                          </option>
-                        ))}
+                        {ALL_STATUSES.map(st => {
+                          const publishLocked =
+                            !hasPublishPermission &&
+                            ['approved', 'scheduled', 'published'].includes(st);
+                          return (
+                            <option key={st} value={st} disabled={publishLocked}>
+                              {st.replace('_', ' ')}
+                              {publishLocked ? ' (Requires Publish Role)' : ''}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
 
@@ -3595,8 +3907,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
+                          disabled={!hasPublishPermission}
                           onClick={handleApproveCurrentRevision}
-                          className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-800 hover:bg-emerald-900 text-white cursor-pointer"
+                          title={
+                            hasPublishPermission
+                              ? 'Sign off current revision hash'
+                              : 'Requires administrator or publishing-enabled editor permission'
+                          }
+                          className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-800 hover:bg-emerald-900 disabled:bg-stone-300 disabled:cursor-not-allowed text-white cursor-pointer"
                         >
                           Approve Current Revision
                         </button>
@@ -3685,97 +4003,255 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                   </div>
 
-                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3">
+                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3.5">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="font-semibold text-stone-700">
-                            Hero Image URL / Path
+                          <label htmlFor="editor-featured-image" className="font-semibold text-stone-700">
+                            Featured Image URL / Path
                           </label>
-                          <div className="flex items-center gap-1.5">
-                            <label
-                              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
-                                isUploadingHeroImage
-                                  ? 'bg-stone-200 text-stone-500 cursor-wait'
-                                  : 'bg-blue-900 hover:bg-blue-800 text-white'
-                              }`}
-                            >
-                              {isUploadingHeroImage ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Upload className="w-3 h-3" />
+                          {(hasMediaUploadPermission || hasMediaManagePermission) && (
+                            <div className="flex items-center gap-1.5">
+                              {hasMediaUploadPermission && (
+                                <label
+                                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
+                                    isUploadingHeroImage
+                                      ? 'bg-stone-200 text-stone-500 cursor-wait'
+                                      : 'bg-blue-900 hover:bg-blue-800 text-white'
+                                  }`}
+                                >
+                                  {isUploadingHeroImage ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Upload className="w-3 h-3" />
+                                  )}
+                                  <span>{isUploadingHeroImage ? 'Uploading...' : 'Upload Image'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                                    disabled={isUploadingHeroImage}
+                                    onChange={handleHeroImageFileUpload}
+                                    className="hidden"
+                                  />
+                                </label>
                               )}
-                              <span>{isUploadingHeroImage ? 'Uploading...' : 'Upload Image'}</span>
-                              <input
-                                type="file"
-                                accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
-                                disabled={isUploadingHeroImage}
-                                onChange={handleHeroImageFileUpload}
-                                className="hidden"
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => setIsMediaPickerOpen(prev => !prev)}
-                              className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-200 flex items-center gap-1 cursor-pointer"
-                            >
-                              <FolderOpen className="w-3 h-3 text-blue-900" />
-                              <span>Media ({mediaImageAssets.length})</span>
-                            </button>
-                          </div>
+                              {hasMediaManagePermission && (
+                                <button
+                                  type="button"
+                                  onClick={() => setIsMediaPickerOpen(prev => !prev)}
+                                  className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-200 flex items-center gap-1 cursor-pointer"
+                                >
+                                  <FolderOpen className="w-3 h-3 text-blue-900" />
+                                  <span>Media ({mediaImageAssets.length})</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <input
+                          id="editor-featured-image"
                           type="text"
                           value={editorForm.featuredImage || ''}
-                          placeholder="/images/... or /uploads/media/... or https://..."
-                          onChange={e =>
-                            setEditorForm({ ...editorForm, featuredImage: e.target.value })
-                          }
-                          className="w-full px-3 py-2 font-mono bg-white border border-stone-200 rounded-lg"
+                          placeholder="/images/articles/... or /uploads/media/... or https://eirvan.com/..."
+                          onChange={e => {
+                            setHeroImagePreviewBroken(false);
+                            setEditorForm({ ...editorForm, featuredImage: e.target.value });
+                          }}
+                          className={`w-full px-3 py-2 font-mono bg-white border rounded-lg ${
+                            editorForm.featuredImage && !featuredImageValidation.valid
+                              ? 'border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-200'
+                              : 'border-stone-200'
+                          }`}
                         />
+                        {!featuredImageValidation.valid && (
+                          <p className="text-[11px] text-rose-700 font-medium">
+                            {featuredImageValidation.error}
+                          </p>
+                        )}
                         {heroUploadError && (
                           <p className="text-[11px] text-rose-700 font-medium">{heroUploadError}</p>
                         )}
                       </div>
 
                       <div className="space-y-2">
-                        <label className="block font-semibold text-stone-700">
-                          Descriptive Alt Text
-                        </label>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label htmlFor="editor-social-image" className="font-semibold text-stone-700">
+                            Social Image URL (og:image / Twitter)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={handleCopyFeaturedToSocial}
+                              disabled={!featuredImageValidation.valid}
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white hover:bg-stone-100 disabled:opacity-50 disabled:cursor-not-allowed text-blue-900 border border-stone-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span>Copy Featured Absolute URL</span>
+                            </button>
+                            {editorForm.socialImage && editorForm.socialImage.trim().length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSocialImagePreviewBroken(false);
+                                  setEditorForm({ ...editorForm, socialImage: '' });
+                                }}
+                                className="px-2 py-1 text-[11px] font-semibold rounded-md bg-white hover:bg-stone-100 text-stone-600 border border-stone-200 cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
                         <input
+                          id="editor-social-image"
                           type="text"
-                          value={editorForm.imageAlt || ''}
-                          onChange={e => setEditorForm({ ...editorForm, imageAlt: e.target.value })}
-                          className="w-full px-3 py-2 bg-white border border-stone-200 rounded-lg"
+                          value={editorForm.socialImage || ''}
+                          placeholder="https://eirvan.com/images/articles/... (blank uses Featured Image)"
+                          onChange={e => {
+                            setSocialImagePreviewBroken(false);
+                            setEditorForm({ ...editorForm, socialImage: e.target.value });
+                          }}
+                          className={`w-full px-3 py-2 font-mono bg-white border rounded-lg ${
+                            editorForm.socialImage && !socialImageValidation.valid
+                              ? 'border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-200'
+                              : 'border-stone-200'
+                          }`}
                         />
+                        {!socialImageValidation.valid ? (
+                          <p className="text-[11px] text-rose-700 font-medium">
+                            {socialImageValidation.error}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-stone-500">
+                            Used for Open Graph (og:image), Twitter card, and JSON-LD schema. Changing Featured Image never silently overwrites this field.
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    {/* Live Hero Image Preview */}
-                    {editorForm.featuredImage && (
-                      <div className="flex items-center gap-3 p-2.5 bg-white rounded-lg border border-stone-200">
-                        {!heroImagePreviewBroken ? (
-                          <img
-                            src={editorForm.featuredImage}
-                            alt={editorForm.imageAlt || 'Article hero preview'}
-                            onError={() => setHeroImagePreviewBroken(true)}
-                            className="w-24 h-16 rounded-md object-cover bg-stone-100 shrink-0 border border-stone-200"
-                          />
-                        ) : (
-                          <div className="w-24 h-16 rounded-md bg-stone-100 border border-stone-200 flex items-center justify-center text-[10px] font-mono text-stone-500 shrink-0 text-center px-1">
-                            Preview N/A
+                    <div className="space-y-1.5">
+                      <label htmlFor="editor-image-alt" className="block font-semibold text-stone-700">
+                        Descriptive Alt Text
+                      </label>
+                      <input
+                        id="editor-image-alt"
+                        type="text"
+                        value={editorForm.imageAlt || ''}
+                        onChange={e => setEditorForm({ ...editorForm, imageAlt: e.target.value })}
+                        className="w-full px-3 py-2 bg-white border border-stone-200 rounded-lg"
+                      />
+                    </div>
+
+                    {imageSyncAnalysis.warningMessage && (
+                      <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                          <div className="space-y-0.5">
+                            <span className="font-semibold block">{imageSyncAnalysis.statusLabel}</span>
+                            <p className="text-[11px] text-amber-900">{imageSyncAnalysis.warningMessage}</p>
                           </div>
+                        </div>
+                        {featuredImageValidation.valid && (
+                          <button
+                            type="button"
+                            onClick={handleCopyFeaturedToSocial}
+                            className="px-2.5 py-1.5 text-[11px] font-semibold bg-amber-900 hover:bg-amber-800 text-white rounded-md shrink-0 cursor-pointer"
+                          >
+                            Copy Featured Absolute URL
+                          </button>
                         )}
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <span className="text-[10px] font-mono uppercase text-stone-400 font-semibold block">
-                            Active Hero Image
-                          </span>
-                          <p className="text-[11px] font-mono text-stone-700 truncate">
-                            {editorForm.featuredImage}
-                          </p>
-                          <p className="text-[11px] text-stone-500 truncate">
-                            Alt: {editorForm.imageAlt || 'Not set'}
-                          </p>
+                      </div>
+                    )}
+
+                    {/* Dual Live Hero & Social Image Metadata Preview */}
+                    {(editorForm.featuredImage || editorForm.socialImage) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="flex items-center gap-3 p-2.5 bg-white rounded-lg border border-stone-200">
+                          {featuredImageValidation.valid && !heroImagePreviewBroken ? (
+                            <img
+                              src={featuredImageValidation.normalized}
+                              alt={editorForm.imageAlt || 'Article hero preview'}
+                              onError={() => setHeroImagePreviewBroken(true)}
+                              className="w-24 h-16 rounded-md object-cover bg-stone-100 shrink-0 border border-stone-200"
+                            />
+                          ) : (
+                            <div className="w-24 h-16 rounded-md bg-stone-100 border border-stone-200 flex items-center justify-center text-[10px] font-mono text-stone-500 shrink-0 text-center px-1">
+                              Preview N/A
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <span className="text-[10px] font-mono uppercase text-stone-400 font-semibold block">
+                              Active Hero Image
+                            </span>
+                            <p className="text-[11px] font-mono text-stone-700 truncate">
+                              {editorForm.featuredImage || 'Not set'}
+                            </p>
+                            <p className="text-[11px] text-stone-500 truncate">
+                              Alt: {editorForm.imageAlt || 'Not set'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 p-2.5 bg-white rounded-lg border border-stone-200">
+                          {(() => {
+                            const effectiveSocialPreviewSrc =
+                              socialImageValidation.valid && socialImageValidation.normalized
+                                ? socialImageValidation.normalized
+                                : featuredImageValidation.valid
+                                  ? featuredImageValidation.normalized
+                                  : '';
+                            const socialUsingExplicit = Boolean(editorForm.socialImage?.trim());
+                            const isValidSocialPreview = socialUsingExplicit
+                              ? socialImageValidation.valid
+                              : featuredImageValidation.valid;
+
+                            return (
+                              <>
+                                {isValidSocialPreview && effectiveSocialPreviewSrc && !socialImagePreviewBroken ? (
+                                  <img
+                                    src={effectiveSocialPreviewSrc}
+                                    alt={editorForm.imageAlt || 'Social share image preview'}
+                                    onError={() => setSocialImagePreviewBroken(true)}
+                                    className="w-24 h-16 rounded-md object-cover bg-stone-100 shrink-0 border border-stone-200"
+                                  />
+                                ) : (
+                                  <div className="w-24 h-16 rounded-md bg-stone-100 border border-stone-200 flex items-center justify-center text-[10px] font-mono text-stone-500 shrink-0 text-center px-1">
+                                    Preview N/A
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="text-[10px] font-mono uppercase text-stone-400 font-semibold">
+                                      Social / OG Image
+                                    </span>
+                                    <span
+                                      className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded font-semibold ${
+                                        imageSyncAnalysis.isDivergent
+                                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                      }`}
+                                    >
+                                      {socialUsingExplicit
+                                        ? imageSyncAnalysis.isDivergent
+                                          ? 'Divergent'
+                                          : 'Aligned'
+                                        : 'Fallback'}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] font-mono text-stone-700 truncate">
+                                    {editorForm.socialImage?.trim()
+                                      ? toAbsoluteArticleImageUrl(editorForm.socialImage) || editorForm.socialImage
+                                      : featuredImageValidation.valid
+                                        ? `${featuredImageValidation.absoluteUrl} (fallback)`
+                                        : 'Fallback unavailable'}
+                                  </p>
+                                  <p className="text-[11px] text-stone-500 truncate">
+                                    Applies to og:image, twitter:image &amp; JSON-LD
+                                  </p>
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
                       </div>
                     )}
@@ -3821,14 +4297,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   key={img.id}
                                   type="button"
                                   onClick={() => {
+                                    setHeroImagePreviewBroken(false);
                                     setEditorForm(prev => ({
                                       ...prev,
                                       featuredImage: img.url,
-                                      socialImage:
-                                        !prev.socialImage ||
-                                        prev.socialImage === '/images/editorial/about-library-1200.jpg'
-                                          ? img.url
-                                          : prev.socialImage,
                                       imageAlt: img.alt || prev.imageAlt
                                     }));
                                     setIsMediaPickerOpen(false);
@@ -3953,31 +4425,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     }
                   />
 
-                  {/* Affiliate Product Showcases Builder */}
-                  <ArticleAffiliateBuilder
-                    sections={editorForm.affiliateSections || []}
-                    headings={composerAvailableHeadings}
-                    articleId={editorForm.id || editingArticle?.id}
-                    onChangeSections={nextSections =>
-                      setEditorForm(prev => ({ ...prev, affiliateSections: nextSections }))
-                    }
-                  />
+                  {hasMonetizationAccess && (
+                    <>
+                      {/* Affiliate Product Showcases Builder */}
+                      <ArticleAffiliateBuilder
+                        sections={editorForm.affiliateSections || []}
+                        headings={composerAvailableHeadings}
+                        articleId={editorForm.id || editingArticle?.id}
+                        onChangeSections={nextSections =>
+                          setEditorForm(prev => ({ ...prev, affiliateSections: nextSections }))
+                        }
+                      />
 
-                  {/* Sponsored Article Attribution Builder */}
-                  <ArticleSponsorshipBuilder
-                    sponsorship={editorForm.sponsorship}
-                    onChangeSponsorship={nextSponsorship =>
-                      setEditorForm(prev => ({ ...prev, sponsorship: nextSponsorship }))
-                    }
-                  />
+                      {/* Sponsored Article Attribution Builder */}
+                      <ArticleSponsorshipBuilder
+                        sponsorship={editorForm.sponsorship}
+                        onChangeSponsorship={nextSponsorship =>
+                          setEditorForm(prev => ({ ...prev, sponsorship: nextSponsorship }))
+                        }
+                      />
 
-                  {/* Per-Article Display Advertising Exclusions */}
-                  <ArticleAdvertisingControls
-                    advertising={editorForm.advertising}
-                    onChange={nextAdvertising =>
-                      setEditorForm(prev => ({ ...prev, advertising: nextAdvertising }))
-                    }
-                  />
+                      {/* Per-Article Display Advertising Exclusions */}
+                      <ArticleAdvertisingControls
+                        advertising={editorForm.advertising}
+                        onChange={nextAdvertising =>
+                          setEditorForm(prev => ({ ...prev, advertising: nextAdvertising }))
+                        }
+                      />
+                    </>
+                  )}
 
                   {/* Primary Sources Builder */}
                   <div className="pt-4 border-t border-stone-200 space-y-3">
@@ -4623,33 +5099,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <span>Add Category</span>
                   </button>
 
-                  {confirmResetCategories ? (
-                    <div className="flex items-center gap-1.5">
+                  {canDeleteCatAuth && (
+                    confirmResetCategories ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isSavingCategory}
+                          onClick={() => void handleResetCategoriesToDefaults()}
+                          className="px-3 py-2.5 text-xs font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                        >
+                          Confirm Restore
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetCategories(false)}
+                          className="px-3 py-2.5 text-xs bg-white/10 text-white rounded-lg cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        disabled={isSavingCategory}
-                        onClick={() => void handleResetCategoriesToDefaults()}
-                        className="px-3 py-2.5 text-xs font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                        onClick={() => setConfirmResetCategories(true)}
+                        className="px-3.5 py-2.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg flex items-center gap-1.5 cursor-pointer"
                       >
-                        Confirm Restore
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Restore Defaults</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmResetCategories(false)}
-                        className="px-3 py-2.5 text-xs bg-white/10 text-white rounded-lg cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetCategories(true)}
-                      className="px-3.5 py-2.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Restore Defaults</span>
-                    </button>
+                    )
                   )}
                 </div>
               </div>
@@ -5083,42 +5561,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <span>Edit</span>
                             </button>
 
-                            {isConfirmDelete ? (
-                              <div className="flex items-center gap-1">
+                            {canDeleteCatAuth && (
+                              isConfirmDelete ? (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isSavingCategory}
+                                    onClick={() => void handleDeleteCategory(hub)}
+                                    className="px-2.5 py-1.5 text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteCategoryId(null)}
+                                    className="px-2 py-1.5 text-[11px] bg-stone-100 text-stone-700 rounded-lg cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
-                                  disabled={isSavingCategory}
-                                  onClick={() => void handleDeleteCategory(hub)}
-                                  className="px-2.5 py-1.5 text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                                  disabled={activeCategories.length <= 1}
+                                  title={
+                                    activeCategories.length <= 1
+                                      ? 'At least 1 category must remain active'
+                                      : `Delete ${hub.name}`
+                                  }
+                                  onClick={() => setConfirmDeleteCategoryId(hub.id)}
+                                  className={`p-1.5 rounded-lg cursor-pointer ${
+                                    activeCategories.length <= 1
+                                      ? 'text-stone-300 cursor-not-allowed'
+                                      : 'text-stone-400 hover:text-rose-700 hover:bg-rose-50'
+                                  }`}
                                 >
-                                  Confirm
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteCategoryId(null)}
-                                  className="px-2 py-1.5 text-[11px] bg-stone-100 text-stone-700 rounded-lg cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={activeCategories.length <= 1}
-                                title={
-                                  activeCategories.length <= 1
-                                    ? 'At least 1 category must remain active'
-                                    : `Delete ${hub.name}`
-                                }
-                                onClick={() => setConfirmDeleteCategoryId(hub.id)}
-                                className={`p-1.5 rounded-lg cursor-pointer ${
-                                  activeCategories.length <= 1
-                                    ? 'text-stone-300 cursor-not-allowed'
-                                    : 'text-stone-400 hover:text-rose-700 hover:bg-rose-50'
-                                }`}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              )
                             )}
                           </div>
                         </div>
@@ -5232,33 +5712,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <span>Add Author</span>
                   </button>
 
-                  {confirmResetAuthors ? (
-                    <div className="flex items-center gap-1.5">
+                  {canDeleteCatAuth && (
+                    confirmResetAuthors ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isSavingAuthor}
+                          onClick={() => void handleResetAuthorsToDefaults()}
+                          className="px-3 py-2.5 text-xs font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                        >
+                          Confirm Restore
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetAuthors(false)}
+                          className="px-3 py-2.5 text-xs bg-white/10 text-white rounded-lg cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        disabled={isSavingAuthor}
-                        onClick={() => void handleResetAuthorsToDefaults()}
-                        className="px-3 py-2.5 text-xs font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                        onClick={() => setConfirmResetAuthors(true)}
+                        className="px-3.5 py-2.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg flex items-center gap-1.5 cursor-pointer"
                       >
-                        Confirm Restore
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Restore Defaults</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmResetAuthors(false)}
-                        className="px-3 py-2.5 text-xs bg-white/10 text-white rounded-lg cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetAuthors(true)}
-                      className="px-3.5 py-2.5 text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Restore Defaults</span>
-                    </button>
+                    )
                   )}
                 </div>
               </div>
@@ -5471,37 +5953,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <label className="font-semibold text-stone-700">
                         Author Portrait URL / Upload
                       </label>
-                      <div className="flex items-center gap-1.5">
-                        <label
-                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
-                            isUploadingAuthorAvatar
-                              ? 'bg-stone-200 text-stone-500 cursor-wait'
-                              : 'bg-blue-900 hover:bg-blue-800 text-white'
-                          }`}
-                        >
-                          {isUploadingAuthorAvatar ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <Upload className="w-3 h-3" />
+                      {(hasMediaUploadPermission || hasMediaManagePermission) && (
+                        <div className="flex items-center gap-1.5">
+                          {hasMediaUploadPermission && (
+                            <label
+                              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
+                                isUploadingAuthorAvatar
+                                  ? 'bg-stone-200 text-stone-500 cursor-wait'
+                                  : 'bg-blue-900 hover:bg-blue-800 text-white'
+                              }`}
+                            >
+                              {isUploadingAuthorAvatar ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Upload className="w-3 h-3" />
+                              )}
+                              <span>{isUploadingAuthorAvatar ? 'Uploading...' : 'Upload Portrait'}</span>
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+                                disabled={isUploadingAuthorAvatar}
+                                onChange={handleAuthorAvatarFileUpload}
+                                className="hidden"
+                              />
+                            </label>
                           )}
-                          <span>{isUploadingAuthorAvatar ? 'Uploading...' : 'Upload Portrait'}</span>
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
-                            disabled={isUploadingAuthorAvatar}
-                            onChange={handleAuthorAvatarFileUpload}
-                            className="hidden"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setIsAuthorMediaPickerOpen(prev => !prev)}
-                          className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-200 flex items-center gap-1 cursor-pointer"
-                        >
-                          <FolderOpen className="w-3 h-3 text-blue-900" />
-                          <span>Media ({mediaImageAssets.length})</span>
-                        </button>
-                      </div>
+                          {hasMediaManagePermission && (
+                            <button
+                              type="button"
+                              onClick={() => setIsAuthorMediaPickerOpen(prev => !prev)}
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              <FolderOpen className="w-3 h-3 text-blue-900" />
+                              <span>Media ({mediaImageAssets.length})</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-3">
@@ -5840,42 +6328,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <span>Edit</span>
                             </button>
 
-                            {isConfirmDelete ? (
-                              <div className="flex items-center gap-1">
+                            {canDeleteCatAuth && (
+                              isConfirmDelete ? (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isSavingAuthor}
+                                    onClick={() => void handleDeleteAuthor(author)}
+                                    className="px-2.5 py-1.5 text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteAuthorId(null)}
+                                    className="px-2 py-1.5 text-[11px] bg-stone-100 text-stone-700 rounded-lg cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
-                                  disabled={isSavingAuthor}
-                                  onClick={() => void handleDeleteAuthor(author)}
-                                  className="px-2.5 py-1.5 text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded-lg cursor-pointer"
+                                  disabled={activeAuthors.length <= 1}
+                                  title={
+                                    activeAuthors.length <= 1
+                                      ? 'At least 1 author must remain active'
+                                      : `Delete ${author.name}`
+                                  }
+                                  onClick={() => setConfirmDeleteAuthorId(author.id)}
+                                  className={`p-1.5 rounded-lg cursor-pointer ${
+                                    activeAuthors.length <= 1
+                                      ? 'text-stone-300 cursor-not-allowed'
+                                      : 'text-stone-400 hover:text-rose-700 hover:bg-rose-50'
+                                  }`}
                                 >
-                                  Confirm
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteAuthorId(null)}
-                                  className="px-2 py-1.5 text-[11px] bg-stone-100 text-stone-700 rounded-lg cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={activeAuthors.length <= 1}
-                                title={
-                                  activeAuthors.length <= 1
-                                    ? 'At least 1 author must remain active'
-                                    : `Delete ${author.name}`
-                                }
-                                onClick={() => setConfirmDeleteAuthorId(author.id)}
-                                className={`p-1.5 rounded-lg cursor-pointer ${
-                                  activeAuthors.length <= 1
-                                    ? 'text-stone-300 cursor-not-allowed'
-                                    : 'text-stone-400 hover:text-rose-700 hover:bg-rose-50'
-                                }`}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              )
                             )}
                           </div>
                         </div>
@@ -5935,7 +6425,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB 2B: MEDIA LIBRARY (IMAGES & VIDEOS) */}
-          {activeTab === 'media' && (
+          {activeTab === 'media' && hasMediaManagePermission && (
             <div className="space-y-6">
               <div className="p-6 rounded-2xl bg-stone-900 text-white flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
                 <div className="space-y-1">
@@ -6330,32 +6820,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </button>
                               </div>
 
-                              {isConfirmDelete ? (
-                                <div className="flex items-center gap-1">
+                              {hasMediaDeletePermission && (
+                                isConfirmDelete ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteMedia(asset)}
+                                      className="px-2 py-1 text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded cursor-pointer"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteMediaId(null)}
+                                      className="px-2 py-1 text-[11px] bg-stone-100 text-stone-700 rounded cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
                                   <button
                                     type="button"
-                                    onClick={() => void handleDeleteMedia(asset)}
-                                    className="px-2 py-1 text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white rounded cursor-pointer"
+                                    onClick={() => setConfirmDeleteMediaId(asset.id)}
+                                    title="Delete media asset"
+                                    className="p-1.5 text-stone-400 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
                                   >
-                                    Confirm
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteMediaId(null)}
-                                    className="px-2 py-1 text-[11px] bg-stone-100 text-stone-700 rounded cursor-pointer"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteMediaId(asset.id)}
-                                  title="Delete media asset"
-                                  className="p-1.5 text-stone-400 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                )
                               )}
                             </div>
                           </div>
@@ -6369,7 +6861,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB 3: SPONSOR PLACEMENTS & PROTECTED AD METRICS */}
-          {activeTab === 'ads' && (
+          {activeTab === 'ads' && hasMonetizationAccess && (
             <div className="space-y-6">
               <div className="p-6 rounded-2xl bg-stone-900 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="space-y-1">
@@ -6555,7 +7047,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB: DIGITAL PRODUCTS SYSTEM */}
-          {activeTab === 'digital-products' && (
+          {activeTab === 'digital-products' && hasMonetizationAccess && (
             <DigitalProductsManager
               currentAdminEmail={adminEmail}
               categories={activeCategories}
@@ -6566,7 +7058,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB: AFFILIATE MARKETING SYSTEM */}
-          {activeTab === 'affiliates' && (
+          {activeTab === 'affiliates' && hasMonetizationAccess && (
             <AffiliateManager
               articles={articles}
               categories={activeCategories}
@@ -6577,7 +7069,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB: SPONSORSHIPS & PAID PROMOTIONS SYSTEM */}
-          {activeTab === 'sponsorships' && (
+          {activeTab === 'sponsorships' && hasMonetizationAccess && (
             <SponsorshipManager
               articles={articles}
               categories={activeCategories}
@@ -6588,7 +7080,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB: DISPLAY ADVERTISING SYSTEM (PHASE 4) */}
-          {activeTab === 'display-ads' && (
+          {activeTab === 'display-ads' && hasMonetizationAccess && (
             <AdvertisingManager
               articles={articles}
               categories={activeCategories}
@@ -6597,12 +7089,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB: COMMUNITY & READERS (PHASE 5) */}
-          {activeTab === 'community' && adminUser && (
+          {activeTab === 'community' && hasCommunityModeration && adminUser && (
             <CommunityManager adminUser={adminUser} onNotify={showNotification} />
           )}
 
           {/* TAB 4: LOCAL SESSION TELEMETRY */}
-          {activeTab === 'analytics' && (
+          {activeTab === 'analytics' && hasAnalyticsAccess && (
             <div className="space-y-6">
               <div className="p-6 rounded-2xl bg-stone-900 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="space-y-1">
@@ -6710,7 +7202,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB 5: STATIC SEO ARTIFACTS & IONOS WORKFLOW */}
-          {activeTab === 'technical' && (
+          {activeTab === 'technical' && hasTechnicalSeoAccess && (
             <div className="space-y-6">
               {/* Static Rebuild & IONOS Runbook */}
               <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-4">
@@ -6888,7 +7380,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* TAB 10: ADMIN ACCESS MANAGEMENT (SUPER ADMIN ONLY) */}
-          {activeTab === 'admins' && adminUser?.isSuperAdmin && (
+          {activeTab === 'admins' && hasAdminManagement && (
             <div className="space-y-6">
               <div className="p-6 rounded-2xl bg-white border border-stone-200 space-y-5">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-stone-100 pb-4">
@@ -6898,7 +7390,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <span>Admin Access &amp; Team Whitelist</span>
                     </h2>
                     <p className="text-xs text-stone-500 mt-1">
-                      Grant or revoke Publisher Studio login access by verified email address. Invited users can sign in with Google or verified Firebase credentials using that exact email.
+                      Grant, revoke, or audit Publisher Studio login access by verified email and immutable Firebase UID binding.
                     </p>
                   </div>
                   <div className="text-[11px] font-mono px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold shrink-0">
@@ -6925,7 +7417,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <div className="text-xs font-bold text-stone-900 truncate flex items-center gap-2">
                               <span>{superEmail}</span>
                               <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                Super Admin
+                                super_admin
                               </span>
                             </div>
                             <p className="text-[11px] text-stone-500 mt-0.5">
@@ -6950,7 +7442,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-bold text-stone-900 flex items-center gap-1.5 uppercase tracking-wider font-mono">
                       <UserPlus className="w-4 h-4 text-blue-900" />
-                      <span>Add Administrator by Email</span>
+                      <span>Add Staff Member by Verified Email</span>
                     </h3>
                   </div>
 
@@ -6985,11 +7477,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </label>
                       <select
                         value={newAdminRole}
-                        onChange={(e) => setNewAdminRole(e.target.value === 'editor' ? 'editor' : 'admin')}
+                        onChange={(e) => {
+                          const next: AdminAccessRole =
+                            e.target.value === 'editor'
+                              ? 'editor'
+                              : e.target.value === 'admin_editor'
+                                ? 'admin_editor'
+                                : 'admin';
+                          setNewAdminRole(next);
+                          setNewAdminCanPublish(next !== 'editor');
+                          setNewAdminCanManageMedia(next !== 'editor');
+                        }}
                         className="w-full px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-900"
                       >
-                        <option value="admin">Administrator (Full Studio)</option>
-                        <option value="editor">Editorial Reviewer (Stories &amp; Review)</option>
+                        <option value="admin">Admin (Full Editorial + Monetization + Analytics + SEO)</option>
+                        <option value="admin_editor">Admin Editor (Publish Stories + Media + Categories + Authors Only)</option>
+                        <option value="editor">Editor (Drafts Only by Default; Optional Publish / Media)</option>
                       </select>
                     </div>
 
@@ -7007,6 +7510,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       />
                     </div>
                   </div>
+
+                  {newAdminRole === 'editor' && (
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-xs text-stone-700 bg-white border border-stone-200 rounded-lg px-3 py-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newAdminCanPublish}
+                          onChange={(e) => setNewAdminCanPublish(e.target.checked)}
+                          className="rounded border-stone-300"
+                        />
+                        <span>
+                          Allow this Editor to approve and publish articles (otherwise restricted to Draft &amp; In Review)
+                        </span>
+                      </label>
+                      <label className="flex items-center gap-2 text-xs text-stone-700 bg-white border border-stone-200 rounded-lg px-3 py-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newAdminCanManageMedia}
+                          onChange={(e) => setNewAdminCanManageMedia(e.target.checked)}
+                          className="rounded border-stone-300"
+                        />
+                        <span>
+                          Allow this Editor to list and upload media assets (canManageMedia; delete stays Admin-only)
+                        </span>
+                      </label>
+                    </div>
+                  )}
 
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                     <div className="flex-1">
@@ -7035,7 +7565,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ) : (
                         <>
                           <Plus className="w-3.5 h-3.5" />
-                          <span>Add Admin Email</span>
+                          <span>Add Staff Email</span>
                         </>
                       )}
                     </button>
@@ -7046,7 +7576,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-mono uppercase tracking-wider text-stone-500 font-bold">
-                      Invited Administrators ({adminEmails.length})
+                      Authorized &amp; Invited Staff ({adminEmails.length})
                     </span>
                     {adminAccessStatus === 'loading' && (
                       <span className="text-[11px] text-stone-500 flex items-center gap-1.5">
@@ -7058,13 +7588,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   {adminEmails.length === 0 ? (
                     <div className="p-6 rounded-xl border border-dashed border-stone-200 text-center text-xs text-stone-500">
-                      No additional admin emails have been added yet. Use the form above to grant someone access.
+                      No additional staff emails have been added yet. Use the form above to grant someone access.
                     </div>
                   ) : (
                     <div className="divide-y divide-stone-100 border border-stone-200 rounded-xl overflow-hidden bg-white">
                       {adminEmails.map(entry => {
                         const isConfirming = confirmRemoveAdminEmail === entry.email;
                         const isBusyRemoving = removingAdminEmail === entry.email;
+                        const isBusyStatus = statusToggleAdminEmail === entry.email;
+                        const entryStatus = entry.status || (entry.uid ? 'active' : 'invited');
                         return (
                           <div
                             key={entry.email}
@@ -7088,11 +7620,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     className={`px-2 py-0.5 text-[10px] font-mono rounded border ${
                                       entry.role === 'editor'
                                         ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                        : 'bg-blue-50 text-blue-800 border-blue-200'
+                                        : entry.role === 'admin_editor'
+                                          ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                          : 'bg-blue-50 text-blue-800 border-blue-200'
                                     }`}
                                   >
-                                    {entry.role === 'editor' ? 'Editorial Reviewer' : 'Administrator'}
+                                    {entry.role === 'editor'
+                                      ? 'editor'
+                                      : entry.role === 'admin_editor'
+                                        ? 'admin_editor'
+                                        : 'admin'}
                                   </span>
+                                  <span
+                                    className={`px-2 py-0.5 text-[10px] font-mono rounded border ${
+                                      entryStatus === 'revoked'
+                                        ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                        : entryStatus === 'invited'
+                                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    }`}
+                                  >
+                                    {entryStatus}
+                                  </span>
+                                  {entry.uid && (
+                                    <span
+                                      title={`Bound Firebase UID: ${entry.uid}`}
+                                      className="px-2 py-0.5 text-[10px] font-mono rounded bg-stone-100 text-stone-700 border border-stone-200"
+                                    >
+                                      UID: {entry.uid.slice(0, 8)}...
+                                    </span>
+                                  )}
                                 </div>
                                 {entry.note && (
                                   <p className="text-[11px] text-stone-600">{entry.note}</p>
@@ -7108,17 +7665,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <select
                                 aria-label={`Role for ${entry.email}`}
                                 value={entry.role}
-                                onChange={(e) =>
-                                  handleUpdateAdminEmailRole(
-                                    entry,
-                                    e.target.value === 'editor' ? 'editor' : 'admin'
-                                  )
-                                }
+                                onChange={(e) => {
+                                  const nextRole: AdminAccessRole =
+                                    e.target.value === 'editor'
+                                      ? 'editor'
+                                      : e.target.value === 'admin_editor'
+                                        ? 'admin_editor'
+                                        : 'admin';
+                                  handleUpdateAdminEmailRole(entry, nextRole);
+                                }}
                                 className="px-2.5 py-1.5 text-[11px] font-medium bg-white border border-stone-200 rounded-lg text-stone-700 cursor-pointer"
                               >
-                                <option value="admin">Administrator</option>
-                                <option value="editor">Editorial Reviewer</option>
+                                <option value="admin">Admin</option>
+                                <option value="admin_editor">Admin Editor</option>
+                                <option value="editor">Editor</option>
                               </select>
+
+                              {entry.role === 'editor' && (
+                                <>
+                                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium bg-white border border-stone-200 rounded-lg text-stone-700 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(entry.canPublish)}
+                                      onChange={(e) =>
+                                        handleUpdateAdminEmailRole(entry, 'editor', e.target.checked, undefined)
+                                      }
+                                      className="rounded border-stone-300"
+                                    />
+                                    <span>Can Publish</span>
+                                  </label>
+                                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium bg-white border border-stone-200 rounded-lg text-stone-700 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(entry.canManageMedia || entry.canUploadMedia)}
+                                      onChange={(e) =>
+                                        handleUpdateAdminEmailRole(entry, 'editor', undefined, e.target.checked)
+                                      }
+                                      className="rounded border-stone-300"
+                                    />
+                                    <span>Can Manage Media</span>
+                                  </label>
+                                </>
+                              )}
+
+                              <button
+                                type="button"
+                                disabled={isBusyStatus}
+                                onClick={() => handleToggleAdminStatus(entry)}
+                                className={`px-2.5 py-1.5 text-[11px] font-semibold border rounded-lg flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                  entryStatus === 'revoked'
+                                    ? 'text-emerald-700 hover:bg-emerald-50 border-emerald-200'
+                                    : 'text-amber-800 hover:bg-amber-50 border-amber-200'
+                                }`}
+                              >
+                                <Power className="w-3.5 h-3.5" />
+                                <span>{entryStatus === 'revoked' ? 'Restore' : 'Revoke'}</span>
+                              </button>
 
                               {isConfirming ? (
                                 <div className="flex items-center gap-1.5">
@@ -7160,10 +7762,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-blue-950 space-y-1.5">
                   <span className="font-bold flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-blue-800" />
-                    <span>How Invited Admins Sign In</span>
+                    <span>UID-Bound Authentication &amp; Instant Revocation</span>
                   </span>
                   <p className="text-[11px] text-blue-900 leading-relaxed">
-                    Once an email is listed above, that person simply visits <span className="font-mono font-semibold">/admin</span> and clicks <strong>Sign in with Google Administrator Account</strong> using that exact Gmail / Google Workspace address (or signs in with a verified Firebase Email/Password account). Removing their email immediately revokes both Studio login and backend Firestore access.
+                    When an invited staff email signs in with a verified Google or Firebase account at <span className="font-mono font-semibold">/admin</span>, their Firebase UID binds permanently to their <span className="font-mono font-semibold">/adminUsers/{'{uid}'}</span> record. Revoking or removing an entry immediately blocks Studio UI, Firestore rules, and protected server APIs.
                   </p>
                 </div>
               </div>

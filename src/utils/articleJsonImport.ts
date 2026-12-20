@@ -13,6 +13,7 @@ import {
 import { AUTHORS, DEFAULT_AUTHORS } from '../data/authors';
 import { CATEGORY_HUBS } from '../data/categories';
 import { sanitizeArticleHtml } from './sanitize';
+import { validateAndNormalizeArticleImageUrl } from './articleImages';
 import { MAX_TOOLS_PER_ARTICLE, normalizeArticleTools, validateInteractiveToolDraft } from './interactiveTools';
 
 export const VALID_ARTICLE_STATUSES: readonly ArticleStatus[] = [
@@ -165,10 +166,6 @@ function normalizeStringArray(
     }
   });
   return result;
-}
-
-function isSafeImagePath(url: string): boolean {
-  return url.startsWith('/images/') || /^https?:\/\/.+/i.test(url);
 }
 
 export function parseAndMapArticleJson(
@@ -527,14 +524,14 @@ export function parseAndMapArticleJson(
   // 13. Images & Alt Text
   let featuredImage = '/images/editorial/about-library-1200.webp';
   if (raw.featuredImage !== undefined) {
-    if (typeof raw.featuredImage !== 'string' || !raw.featuredImage.trim()) {
-      errors.push('"featuredImage" must be a non-empty string starting with "/images/" or "https://".');
+    if (typeof raw.featuredImage !== 'string') {
+      errors.push('"featuredImage" must be a non-empty string starting with "/images/", "/uploads/media/", or "https://eirvan.com/".');
     } else {
-      const img = raw.featuredImage.trim();
-      if (!isSafeImagePath(img)) {
-        errors.push(`Invalid "featuredImage" ("${img}"). Must start with "/images/" or "https://".`);
+      const check = validateAndNormalizeArticleImageUrl(raw.featuredImage, { allowEmpty: false });
+      if (!check.valid) {
+        errors.push(`Invalid "featuredImage" ("${raw.featuredImage}"): ${check.error}`);
       } else {
-        featuredImage = img;
+        featuredImage = check.normalized;
       }
     }
   }
@@ -544,12 +541,17 @@ export function parseAndMapArticleJson(
       ? '/images/editorial/about-library-1200.jpg'
       : undefined;
   if (raw.socialImage !== undefined) {
-    if (typeof raw.socialImage !== 'string' || !raw.socialImage.trim()) {
-      errors.push('"socialImage" must be a non-empty string starting with "/images/" or "https://" when provided.');
-    } else if (!isSafeImagePath(raw.socialImage.trim())) {
-      errors.push(`Invalid "socialImage" ("${raw.socialImage}"). Must start with "/images/" or "https://".`);
+    if (typeof raw.socialImage !== 'string') {
+      errors.push('"socialImage" must be a string starting with "/images/", "/uploads/media/", or "https://eirvan.com/" when provided.');
+    } else if (!raw.socialImage.trim()) {
+      errors.push('"socialImage" must be a non-empty URL or path when provided (omit the field to fall back to featuredImage).');
     } else {
-      socialImage = raw.socialImage.trim();
+      const check = validateAndNormalizeArticleImageUrl(raw.socialImage, { allowEmpty: false });
+      if (!check.valid) {
+        errors.push(`Invalid "socialImage" ("${raw.socialImage}"): ${check.error}`);
+      } else {
+        socialImage = check.normalized;
+      }
     }
   }
 

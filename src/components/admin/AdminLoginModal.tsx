@@ -12,7 +12,7 @@ import {
   Loader2
 } from 'lucide-react';
 import { getFirebaseAuth } from '../../services/firebase-config';
-import { verifyAdminStatus } from '../../services/auth-service';
+import { verifyAdminStatusDetailed } from '../../services/auth-service';
 
 interface AdminLoginModalProps {
   isOpen: boolean;
@@ -53,16 +53,22 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       }
 
       // Verify the user is an authorized administrator
-      const adminProfile = await verifyAdminStatus(userCred.user);
-      if (!adminProfile) {
+      const authResult = await verifyAdminStatusDetailed(userCred.user);
+      if (!authResult.admin) {
         await signOut(auth);
-        setErrorMsg(`Access Denied: ${userCred.user.email} is not authorized for administrator access on EIRVAN.`);
+        if (authResult.denialReason === 'revoked') {
+          setErrorMsg(`Access Revoked: Staff privileges for "${userCred.user.email}" have been revoked by the Super Administrator.`);
+        } else if (authResult.denialReason === 'uid_mismatch') {
+          setErrorMsg(`Security Mismatch: "${userCred.user.email}" is already bound to a different Firebase account UID.`);
+        } else {
+          setErrorMsg(`Access Denied: ${userCred.user.email} is not authorized for administrator access on EIRVAN.`);
+        }
         setLoading(false);
         return;
       }
 
       setLoading(false);
-      onLoginSuccess(adminProfile.email);
+      onLoginSuccess(authResult.admin.email);
     } catch (err: any) {
       console.warn('Firebase email/password login error:', err);
       const code = err?.code;
@@ -100,16 +106,22 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       }
 
       // Verify the authenticated Google user is in the authorized admin list
-      const adminProfile = await verifyAdminStatus(res.user);
-      if (!adminProfile) {
+      const authResult = await verifyAdminStatusDetailed(res.user);
+      if (!authResult.admin) {
         await signOut(auth);
-        setErrorMsg(`Access Denied: The Google account "${res.user.email}" is not authorized for administrator access on EIRVAN.`);
+        if (authResult.denialReason === 'revoked') {
+          setErrorMsg(`Access Revoked: Staff privileges for "${res.user.email}" have been revoked by the Super Administrator.`);
+        } else if (authResult.denialReason === 'uid_mismatch') {
+          setErrorMsg(`Security Mismatch: "${res.user.email}" is already bound to a different Google UID.`);
+        } else {
+          setErrorMsg(`Access Denied: The Google account "${res.user.email}" is not authorized for administrator access on EIRVAN.`);
+        }
         setLoading(false);
         return;
       }
 
       setLoading(false);
-      onLoginSuccess(adminProfile.email);
+      onLoginSuccess(authResult.admin.email);
     } catch (err: any) {
       console.warn('Google sign-in error:', err);
       const code = err?.code;

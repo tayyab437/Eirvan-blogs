@@ -20,12 +20,12 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
   const [activeSection, setActiveSection] = useState<string>('overview');
 
   const sections = [
-    { id: 'overview', title: '1. Privacy Philosophy & Overview' },
-    { id: 'collection', title: '2. Data Processed & Local Storage' },
-    { id: 'cookies', title: '3. Cookies & Optional Analytics' },
+    { id: 'overview', title: '1. Privacy Overview & Optional Accounts' },
+    { id: 'collection', title: '2. Data Processed & Storage Locations' },
+    { id: 'cookies', title: '3. Cookies, Display Ads & Consent' },
     { id: 'usage', title: '4. Purpose of Processing' },
     { id: 'thirdparty', title: '5. Hosting & Infrastructure Processors' },
-    { id: 'rights', title: '6. GDPR, CCPA & Data Subject Rights' },
+    { id: 'rights', title: '6. GDPR, CCPA & Account Deletion' },
     { id: 'security', title: '7. Data Security & Retention' },
     { id: 'contact', title: '8. Privacy Office Contact' }
   ];
@@ -61,13 +61,13 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
           </h1>
 
           <p className="text-sm sm:text-base text-stone-600 max-w-3xl leading-relaxed">
-            This Privacy Policy explains what limited information EIRVAN (eirvan.com) processes when you read articles, manage bookmarks locally, or opt into dispatch updates, alongside your GDPR and CCPA rights.
+            This Privacy Policy explains what information EIRVAN (eirvan.com) processes when you read guides, use interactive tools, create an optional reader account, subscribe to newsletter updates, participate in moderated discussions, or browse advertisements, alongside your GDPR and CCPA rights.
           </p>
 
           <div className="pt-1 flex flex-wrap items-center gap-4 text-xs font-mono text-stone-500">
-            <span>Last Updated: March 1, 2026</span>
+            <span>Last Updated: December 12, 2026</span>
             <span aria-hidden="true">·</span>
-            <span>No Reader Accounts Required</span>
+            <span>Optional Reader Accounts · No Mandatory Sign-In to Read</span>
           </div>
         </header>
 
@@ -120,11 +120,14 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
                   Clause 01
                 </span>
                 <h2 className="text-xl font-serif font-bold text-stone-900 mt-1">
-                  1. Privacy Philosophy &amp; Overview
+                  1. Privacy Philosophy &amp; Optional Accounts
                 </h2>
               </div>
               <p>
-                EIRVAN is engineered on the principle of <em>data minimization</em>. Readers do not need accounts, logins, or personal profiles to browse any published dispatch across Technology, Business, Lifestyle, Education, or News.
+                EIRVAN is designed around <em>data minimization</em>. You can read published articles, inspect references, use interactive tools, and save local bookmarks in your browser without creating an account or logging in.
+              </p>
+              <p>
+                Readers who choose to register an optional EIRVAN account gain cross-device cloud synchronization for bookmarks, custom reading lists, reading history, and verified community participation such as posting moderated article comments.
               </p>
             </section>
 
@@ -134,38 +137,48 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
                   Clause 02
                 </span>
                 <h2 className="text-xl font-serif font-bold text-stone-900 mt-1">
-                  2. Data Processed &amp; Local Storage
+                  2. Data Processed &amp; Storage Locations
                 </h2>
               </div>
 
               <div className="space-y-3 pt-1">
                 <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 text-xs space-y-1.5">
                   <h3 className="font-bold text-stone-900 font-mono flex items-center gap-1.5">
-                    <Mail className="w-4 h-4 text-blue-900" aria-hidden="true" />
-                    <span>Optional Dispatch Email Preferences</span>
+                    <UserCheck className="w-4 h-4 text-blue-900" aria-hidden="true" />
+                    <span>Optional Reader Accounts &amp; Synced Library</span>
                   </h3>
-                  <p className="text-stone-600">
-                    If you enter an email address into the reader dispatch form, it is stored locally in your browser preferences unless explicitly transmitted to a configured newsletter endpoint.
+                  <p className="text-stone-600 leading-relaxed">
+                    When you voluntarily sign up with email/password or Google Sign-In via Firebase Authentication, we process your account UID, email address, verification status, optional display name, and profile preferences inside Cloud Firestore (<span className="font-mono">readerProfiles</span>). Signed-in accounts may also store synced bookmarks (<span className="font-mono">readerBookmarks</span>), named reading lists (<span className="font-mono">readerLists</span>), and private reading history (<span className="font-mono">readerReadingHistory</span>). You can remove bookmarks or clear your reading history at any time from your account dashboard.
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 text-xs space-y-1.5">
+                  <h3 className="font-bold text-stone-900 font-mono flex items-center gap-1.5">
+                    <Mail className="w-4 h-4 text-blue-900" aria-hidden="true" />
+                    <span>Newsletter Dispatch Requests &amp; Subscription Records</span>
+                  </h3>
+                  <p className="text-stone-600 leading-relaxed">
+                    When you submit your email address through the newsletter signup form, the request is transmitted to our server endpoint (<span className="font-mono">/api/newsletter.php</span>) and stored in Cloud Firestore (<span className="font-mono">newsletterSubscribers</span>) with explicit consent metadata and status (<span className="font-mono">pending</span>, <span className="font-mono">verified</span>, or <span className="font-mono">unsubscribed</span>). Unless an external transactional email provider (SMTP/ESP) is configured, automated confirmation emails are not dispatched and new subscriptions remain marked <span className="font-mono">pending</span> rather than automatically verified. You may unsubscribe at any time.
                   </p>
                 </div>
 
                 <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 text-xs space-y-1.5">
                   <h3 className="font-bold text-stone-900 font-mono flex items-center gap-1.5">
                     <Database className="w-4 h-4 text-emerald-700" aria-hidden="true" />
-                    <span>Browser Local Storage (Bookmarks &amp; Reading Preferences)</span>
+                    <span>Moderated Comments, Digital Orders &amp; Browser Local Storage</span>
                   </h3>
-                  <p className="text-stone-600">
-                    Saved reading lists and font-size selections stay strictly in your device&apos;s <span className="font-mono">localStorage</span> and are never uploaded to third parties.
+                  <p className="text-stone-600 leading-relaxed">
+                    Email-verified signed-in readers who are not restricted from commenting may submit article comments (<span className="font-mono">articleComments</span>) or moderation reports (<span className="font-mono">commentReports</span>). Comments remain hidden until approved by editorial moderators. Device-local bookmarks, font preferences, and consent choices remain in your browser&apos;s <span className="font-mono">localStorage</span> unless you opt into account sync.
                   </p>
                 </div>
 
                 <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 text-xs space-y-1.5">
                   <h3 className="font-bold text-stone-900 font-mono flex items-center gap-1.5">
                     <Globe className="w-4 h-4 text-stone-700" aria-hidden="true" />
-                    <span>Anonymous Aggregate Telemetry &amp; Server Logs</span>
+                    <span>Aggregate Affiliate, Sponsorship &amp; Server Security Logs</span>
                   </h3>
-                  <p className="text-stone-600">
-                    Standard web server request logs (timestamps, requested path, status codes) may be recorded by our hosting provider for security and uptime diagnostics. On-page reading session metrics are aggregated locally without individual user profiling.
+                  <p className="text-stone-600 leading-relaxed">
+                    Outbound affiliate clicks (<span className="font-mono">/api/affiliate-click.php</span>) and sponsorship interaction metrics (<span className="font-mono">/api/sponsorship-track.php</span>) record aggregate event counts without storing raw IP addresses, emails, or personal identities inside Firestore telemetry collections. Transient SHA-256 IP hashes are used solely in short-lived server cache files for rate limiting against abuse, alongside standard web server access logs managed by our hosting provider.
                   </p>
                 </div>
               </div>
@@ -181,10 +194,10 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
                 </h2>
               </div>
               <ul className="list-disc pl-5 space-y-1.5 text-xs text-stone-600">
-                <li><strong>Essential Browser Storage:</strong> Used strictly to preserve local bookmarks, reading display preferences, consent choices, and administrator sign-in sessions.</li>
-                <li><strong>Display Advertising &amp; Consent Gating:</strong> When display advertising (such as Google AdSense or verified compatible networks) is enabled by the publisher, third-party ad scripts remain blocked until you explicitly grant consent via the preference prompt or controls below. Display ads are strictly excluded from checkout, digital product delivery, and admin pages.</li>
-                <li><strong>Non-Personalized Delivery &amp; First-Party Telemetry:</strong> You may opt for non-personalized ads or decline/revoke advertising consent at any time. EIRVAN&apos;s own first-party ad slot diagnostics contain zero PII (no names, emails, IP addresses, or user agent strings).</li>
-                <li><strong>Static Direct Sponsor Cards:</strong> Direct editorial sponsorship placements operate independently of third-party ad-network scripts.</li>
+                <li><strong>Essential Browser Storage:</strong> Preserves local bookmarks, display typography preferences, advertising consent decisions, and active Firebase authentication sessions.</li>
+                <li><strong>Display Advertising &amp; Consent Gating:</strong> When display advertising (such as Google AdSense or configured network partners) is enabled, third-party ad network scripts remain blocked until you grant consent via the banner or controls below. Display ads are never loaded on account, checkout, or admin console views.</li>
+                <li><strong>Non-Personalized Delivery &amp; First-Party Slot Telemetry:</strong> You can choose non-personalized ads or decline/revoke advertising consent at any time. EIRVAN&apos;s first-party ad telemetry (<span className="font-mono">adTelemetryEvents</span>) stores slot metadata only and collects zero names, emails, IP addresses, or user agent strings.</li>
+                <li><strong>Direct Sponsor Cards:</strong> Static partner sponsorship placements do not execute third-party behavioral ad scripts.</li>
               </ul>
 
               <AdConsentPreferencesPanel />
@@ -200,7 +213,7 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
                 </h2>
               </div>
               <p>
-                Limited technical metrics are used strictly to diagnose layout stability, keep static assets fast, identify broken URLs, and protect the publication against abuse.
+                We process limited account, subscription, comment moderation, and aggregate diagnostic information strictly to operate optional reader libraries, publish verified community commentary, deliver requested updates when email transport is active, measure aggregate feature reliability, and protect the publication against automated abuse.
               </p>
             </section>
 
@@ -216,11 +229,11 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
               <div className="space-y-2 text-xs">
                 <div className="flex items-start gap-2.5">
                   <CheckCircle2 className="w-3.5 h-3.5 text-blue-900 shrink-0 mt-0.5" aria-hidden="true" />
-                  <span><strong>IONOS Web Hosting Plus:</strong> Hosts EIRVAN&apos;s pre-rendered static HTML publication pages, optimized media assets, and HTTPS delivery.</span>
+                  <span><strong>IONOS Web Hosting Plus:</strong> Hosts static HTML publication pages, optimized media assets, PHP API endpoints, and HTTPS delivery.</span>
                 </div>
                 <div className="flex items-start gap-2.5">
                   <CheckCircle2 className="w-3.5 h-3.5 text-blue-900 shrink-0 mt-0.5" aria-hidden="true" />
-                  <span><strong>Google Cloud Platform &amp; Firebase:</strong> Provides Cloud Firestore storage and Firebase Authentication for editorial CMS operations.</span>
+                  <span><strong>Google Cloud Platform &amp; Firebase:</strong> Provides Cloud Firestore storage and Firebase Authentication for editorial operations and optional reader accounts.</span>
                 </div>
               </div>
             </section>
@@ -231,7 +244,7 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
                   Clause 06
                 </span>
                 <h2 className="text-xl font-serif font-bold text-stone-900 mt-1">
-                  6. GDPR, CCPA &amp; Global Data Subject Rights
+                  6. GDPR, CCPA &amp; Account Deletion Rights
                 </h2>
               </div>
               <div className="p-5 rounded-xl bg-blue-50/60 border border-blue-200 space-y-2 text-xs text-stone-800">
@@ -240,12 +253,13 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
                   <span>Your Enforceable Data Rights</span>
                 </h3>
                 <ul className="space-y-1.5">
-                  <li><strong>Right to Access &amp; Deletion:</strong> Request confirmation or erasure of any correspondence sent to EIRVAN.</li>
-                  <li><strong>Right to Opt-Out of Sale:</strong> EIRVAN does not sell or rent reader personal data.</li>
+                  <li><strong>Right to Access, Export &amp; Correction:</strong> Review and update your profile, bookmarks, reading lists, reading history, and newsletter preferences directly in your Account Dashboard or request a copy via privacy@eirvan.com.</li>
+                  <li><strong>Account Deletion Requests:</strong> Signed-in readers can submit or cancel an account deletion request from the Account Dashboard. Upon administrative review, EIRVAN purges reader library and profile documents stored in Firestore; automated removal of underlying Firebase Authentication credentials applies only where trusted administrative backend credentials are configured, or via direct privacy desk processing.</li>
+                  <li><strong>Right to Opt-Out of Sale:</strong> EIRVAN never sells or rents personal data to third parties.</li>
                 </ul>
               </div>
               <p className="text-xs text-stone-500">
-                Submit data requests to{' '}
+                Submit data access, correction, or deletion requests to{' '}
                 <a href="mailto:privacy@eirvan.com" className="text-blue-900 underline font-mono">
                   privacy@eirvan.com
                 </a>
@@ -263,7 +277,7 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onBackToHome }) => {
                 </h2>
               </div>
               <p>
-                HTTPS transport security, strict HTTP security headers, HTML sanitization on editorial body content, and strict Firestore security rules protect editorial and administrative operations.
+                HTTPS transport security, strict Content-Security-Policy and security response headers, editorial HTML sanitization, rate-limited API endpoints, and per-user Firebase Firestore security rules isolate private reader records from public content.
               </p>
             </section>
 

@@ -1,7 +1,7 @@
-import { Article } from '../types/blog';
+import { Article, CategoryHubConfig } from '../types/blog';
 import { DigitalProduct } from '../types/products';
 import { AUTHORS, getAuthorByName } from '../data/authors';
-import { CATEGORY_HUBS, getCategoryHubByName } from '../data/categories';
+import { CATEGORY_HUBS, findCategoryHubForArticle } from '../data/categories';
 import { getArticlePath } from './router';
 import {
   SITE_URL,
@@ -10,6 +10,7 @@ import {
   isPublicPublishedDigitalProduct,
   toAbsoluteSiteUrl
 } from './seo';
+import { extractPublicToolsDirectoryEntries } from './interactiveTools';
 
 function escapeXml(unsafe: string): string {
   if (!unsafe) return '';
@@ -31,6 +32,8 @@ export interface SitemapOptions {
   siteUrl?: string;
   pageSize?: number;
   products?: DigitalProduct[];
+  categories?: CategoryHubConfig[];
+  storeAffiliateCount?: number;
 }
 
 /**
@@ -79,9 +82,10 @@ export function generateSitemapXml(articles: Article[], options: SitemapOptions 
   }
 
   // 2. Category Hubs + paginated category pages (only include populated hubs)
-  for (const hub of CATEGORY_HUBS) {
+  const categoryHubs = options.categories && options.categories.length > 0 ? options.categories : CATEGORY_HUBS;
+  for (const hub of categoryHubs) {
     const catArticles = indexableArticles.filter(
-      a => getCategoryHubByName(a.category).slug === hub.slug
+      a => findCategoryHubForArticle(a.category, categoryHubs)?.slug === hub.slug
     );
     if (catArticles.length === 0) continue;
 
@@ -163,9 +167,12 @@ export function generateSitemapXml(articles: Article[], options: SitemapOptions 
   }
 
   // 6. Institutional Trust, Tools, Storefront & Legal Pages
+  const publishedToolsCount = extractPublicToolsDirectoryEntries(indexableArticles).length;
+  const storeItemCount = publishedProducts.length + (options.storeAffiliateCount ?? 0);
+
   const staticPages = [
-    { path: '/tools', priority: '0.8', changefreq: 'weekly' },
-    { path: '/store', priority: '0.8', changefreq: 'weekly' },
+    ...(publishedToolsCount > 0 ? [{ path: '/tools', priority: '0.8', changefreq: 'weekly' }] : []),
+    ...(storeItemCount > 0 ? [{ path: '/store', priority: '0.8', changefreq: 'weekly' }] : []),
     { path: '/about', priority: '0.7', changefreq: 'monthly' },
     { path: '/editorial-policy', priority: '0.6', changefreq: 'monthly' },
     { path: '/corrections-policy', priority: '0.6', changefreq: 'monthly' },

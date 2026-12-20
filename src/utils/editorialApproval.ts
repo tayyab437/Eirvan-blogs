@@ -115,7 +115,17 @@ export function sha256Hex(input: string): string {
     .join('');
 }
 
+export interface DynamicReviewerMeta {
+  email: string;
+  uid?: string;
+  role?: 'super_admin' | 'admin' | 'admin_editor' | 'editor';
+  canPublish?: boolean;
+  status?: 'invited' | 'active' | 'revoked';
+}
+
 const dynamicAuthorizedReviewerEmails = new Set<string>();
+const dynamicReviewerMetaByEmail = new Map<string, DynamicReviewerMeta>();
+const dynamicReviewerMetaByUid = new Map<string, DynamicReviewerMeta>();
 
 export function setDynamicAuthorizedReviewerEmails(emails: string[]): void {
   dynamicAuthorizedReviewerEmails.clear();
@@ -129,10 +139,89 @@ export function setDynamicAuthorizedReviewerEmails(emails: string[]): void {
   }
 }
 
+export function setDynamicAuthorizedReviewersMeta(records: DynamicReviewerMeta[]): void {
+  dynamicAuthorizedReviewerEmails.clear();
+  dynamicReviewerMetaByEmail.clear();
+  dynamicReviewerMetaByUid.clear();
+  for (const rec of records) {
+    const email = typeof rec?.email === 'string' ? rec.email.trim().toLowerCase() : '';
+    const uid = typeof rec?.uid === 'string' ? rec.uid.trim() : '';
+    if (!email && !uid) continue;
+    const normalizedRecord: DynamicReviewerMeta = {
+      email,
+      ...(uid ? { uid } : {}),
+      ...(rec.role ? { role: rec.role } : {}),
+      ...(typeof rec.canPublish === 'boolean' ? { canPublish: rec.canPublish } : {}),
+      ...(rec.status ? { status: rec.status } : {})
+    };
+    if (email) {
+      dynamicReviewerMetaByEmail.set(email, normalizedRecord);
+      if (rec.status !== 'revoked' && rec.canPublish !== false) {
+        dynamicAuthorizedReviewerEmails.add(email);
+      }
+    }
+    if (uid) {
+      dynamicReviewerMetaByUid.set(uid, normalizedRecord);
+    }
+  }
+}
+
+export function upsertDynamicAuthorizedReviewerMeta(rec: DynamicReviewerMeta): void {
+  const email = typeof rec?.email === 'string' ? rec.email.trim().toLowerCase() : '';
+  const uid = typeof rec?.uid === 'string' ? rec.uid.trim() : '';
+  if (!email && !uid) return;
+  const normalizedRecord: DynamicReviewerMeta = {
+    email,
+    ...(uid ? { uid } : {}),
+    ...(rec.role ? { role: rec.role } : {}),
+    ...(typeof rec.canPublish === 'boolean' ? { canPublish: rec.canPublish } : {}),
+    ...(rec.status ? { status: rec.status } : {})
+  };
+  if (email) {
+    dynamicReviewerMetaByEmail.set(email, normalizedRecord);
+    if (rec.status !== 'revoked' && rec.canPublish !== false) {
+      dynamicAuthorizedReviewerEmails.add(email);
+    } else {
+      dynamicAuthorizedReviewerEmails.delete(email);
+    }
+  }
+  if (uid) {
+    dynamicReviewerMetaByUid.set(uid, normalizedRecord);
+  }
+}
+
+export function removeDynamicAuthorizedReviewerMeta(email?: string | null, uid?: string | null): void {
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const trimmedUid = typeof uid === 'string' ? uid.trim() : '';
+  if (normalizedEmail) {
+    dynamicAuthorizedReviewerEmails.delete(normalizedEmail);
+    dynamicReviewerMetaByEmail.delete(normalizedEmail);
+  }
+  if (trimmedUid) {
+    dynamicReviewerMetaByUid.delete(trimmedUid);
+  }
+}
+
+export function getDynamicAuthorizedReviewersMeta(): DynamicReviewerMeta[] {
+  return Array.from(dynamicReviewerMetaByEmail.values());
+}
+
+export function isRevokedReviewer(email?: string | null, uid?: string | null): boolean {
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const trimmedUid = typeof uid === 'string' ? uid.trim() : '';
+  if (normalizedEmail && dynamicReviewerMetaByEmail.get(normalizedEmail)?.status === 'revoked') {
+    return true;
+  }
+  if (trimmedUid && dynamicReviewerMetaByUid.get(trimmedUid)?.status === 'revoked') {
+    return true;
+  }
+  return false;
+}
+
 export function addDynamicAuthorizedReviewerEmail(email?: string | null): void {
   if (!email || typeof email !== 'string') return;
   const normalized = email.trim().toLowerCase();
-  if (normalized) {
+  if (normalized && !isRevokedReviewer(normalized)) {
     dynamicAuthorizedReviewerEmails.add(normalized);
   }
 }
@@ -145,6 +234,11 @@ export function isAuthorizedReviewerEmail(email?: string | null, extraAuthorized
   if (!email || typeof email !== 'string') return false;
   const normalized = email.trim().toLowerCase();
   if (!normalized) return false;
+  if (isRevokedReviewer(normalized)) return false;
+  const meta = dynamicReviewerMetaByEmail.get(normalized);
+  if (meta && meta.canPublish === false && !extraAuthorizedEmails.some(e => e.trim().toLowerCase() === normalized)) {
+    return false;
+  }
   return (
     AUTHORIZED_REVIEWER_EMAILS.some(e => e.toLowerCase() === normalized) ||
     dynamicAuthorizedReviewerEmails.has(normalized) ||
@@ -312,6 +406,17 @@ export function validateEditorialApproval(
   }
   if (reviewerMismatches.length > 0) {
     missingFields.push(`forgedOrMismatched(${reviewerMismatches.join(',')})`);
+  }
+
+  // Reject explicitly revoked reviewers before email allowlist checks
+  if (isRevokedReviewer(effectiveReviewerEmail, effectiveReviewerUid)) {
+    return {
+      valid: false,
+      reason: `Editorial Approval Denied: Reviewer "${effectiveReviewerEmail || effectiveReviewerUid}" access has been revoked.`,
+      currentHash,
+      stale: false,
+      missingFields: [...missingFields, 'revokedReviewer']
+    };
   }
 
   // Only allowlisted emails or explicitly trusted caller-supplied authorizedEmails count as authorized.

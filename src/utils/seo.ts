@@ -1,9 +1,13 @@
-import { Article } from '../types/blog';
+import { Article, CategoryHubConfig } from '../types/blog';
 import { AuthorProfile } from '../types/author';
 import { DigitalProduct } from '../types/products';
 import { AffiliateProduct } from '../types/affiliate';
 import { AUTHORS, getAuthorByName } from '../data/authors';
-import { CATEGORY_HUBS, getCategoryHubByName, getCategoryHubBySlug } from '../data/categories';
+import {
+  CATEGORY_HUBS,
+  findCategoryHubBySlugInList,
+  getCategoryHubByName
+} from '../data/categories';
 import { getEffectiveProductPrice } from '../data/products';
 import { RouteState } from './router';
 
@@ -39,6 +43,24 @@ export function isDeadLegacyFlatUploadPath(url?: string): boolean {
   return /^(?:https?:\/\/(?:www\.)?eirvan\.com)?\/uploads\/media\/[^/]+$/i.test(url.trim());
 }
 
+function extractLocalEirvanAssetPath(rawUrl?: string): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/')) {
+    return trimmed.split(/[?#]/)[0];
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (/^(?:www\.)?eirvan\.com$/i.test(parsed.hostname)) {
+      return parsed.pathname;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /**
  * Resolves a local responsive image asset (/images/...-<width>.(avif|webp|jpg))
  * or external image URL, returning an absolute HTTPS URL (https://eirvan.com/...)
@@ -55,22 +77,31 @@ export function getOptimizedImageUrl(url?: string, width = 800, _quality = 76): 
     return toAbsoluteImageUrl('/images/editorial/about-library-1200.webp');
   }
 
-  const localArticleMatch = url.match(/^(\/images\/articles\/[^/]+)-(400|800|1200)\.(avif|webp|jpg)$/);
-  if (localArticleMatch) {
-    const targetW = width <= 500 ? 400 : width <= 950 ? 800 : 1200;
-    return toAbsoluteImageUrl(`${localArticleMatch[1]}-${targetW}.webp`);
-  }
+  const localPath = extractLocalEirvanAssetPath(url);
+  if (localPath) {
+    const localArticleMatch = localPath.match(/^(\/images\/articles\/[^/]+)-(400|800|1200)\.(avif|webp|jpg)$/);
+    if (localArticleMatch) {
+      const targetW = width <= 500 ? 400 : width <= 950 ? 800 : 1200;
+      return toAbsoluteImageUrl(`${localArticleMatch[1]}-${targetW}.webp`);
+    }
 
-  const localAuthorMatch = url.match(/^(\/images\/authors\/[^/]+)-(160|400)\.(avif|webp|jpg)$/);
-  if (localAuthorMatch) {
-    const targetW = width <= 200 ? 160 : 400;
-    return toAbsoluteImageUrl(`${localAuthorMatch[1]}-${targetW}.webp`);
-  }
+    const localAuthorMatch = localPath.match(/^(\/images\/authors\/[^/]+)-(160|400)\.(avif|webp|jpg)$/);
+    if (localAuthorMatch) {
+      const targetW = width <= 200 ? 160 : 400;
+      return toAbsoluteImageUrl(`${localAuthorMatch[1]}-${targetW}.webp`);
+    }
 
-  const localEditorialMatch = url.match(/^(\/images\/editorial\/about-library)-(600|1200)\.(avif|webp|jpg)$/);
-  if (localEditorialMatch) {
-    const targetW = width <= 700 ? 600 : 1200;
-    return toAbsoluteImageUrl(`${localEditorialMatch[1]}-${targetW}.webp`);
+    const localEditorialLibraryMatch = localPath.match(/^(\/images\/editorial\/about-library)-(600|1200)\.(avif|webp|jpg)$/);
+    if (localEditorialLibraryMatch) {
+      const targetW = width <= 700 ? 600 : 1200;
+      return toAbsoluteImageUrl(`${localEditorialLibraryMatch[1]}-${targetW}.webp`);
+    }
+
+    const localEditorialMastheadMatch = localPath.match(/^(\/images\/editorial\/about-masthead)-(400|800)\.(avif|webp|jpg)$/);
+    if (localEditorialMastheadMatch) {
+      const targetW = width <= 500 ? 400 : 800;
+      return toAbsoluteImageUrl(`${localEditorialMastheadMatch[1]}-${targetW}.webp`);
+    }
   }
 
   if (url.includes('images.unsplash.com')) {
@@ -83,30 +114,60 @@ export function getOptimizedImageUrl(url?: string, width = 800, _quality = 76): 
 
 export function getResponsiveImageSet(url?: string, sizes = '(max-width: 768px) 100vw, 800px'): ResponsiveImageSet {
   const normalized = getOptimizedImageUrl(url, 1200);
-  const articleMatch = normalized.match(/^(\/images\/articles\/[^/]+)-(400|800|1200)\.(avif|webp|jpg)$/);
-  if (articleMatch) {
-    const prefix = articleMatch[1];
-    return {
-      isLocalResponsive: true,
-      fallbackSrc: `${prefix}-800.jpg`,
-      avifSrcSet: `${prefix}-400.avif 400w, ${prefix}-800.avif 800w, ${prefix}-1200.avif 1200w`,
-      webpSrcSet: `${prefix}-400.webp 400w, ${prefix}-800.webp 800w, ${prefix}-1200.webp 1200w`,
-      jpegSrcSet: `${prefix}-400.jpg 400w, ${prefix}-800.jpg 800w, ${prefix}-1200.jpg 1200w`,
-      sizes
-    };
-  }
+  const localPath = extractLocalEirvanAssetPath(normalized);
 
-  const authorMatch = normalized.match(/^(\/images\/authors\/[^/]+)-(160|400)\.(avif|webp|jpg)$/);
-  if (authorMatch) {
-    const prefix = authorMatch[1];
-    return {
-      isLocalResponsive: true,
-      fallbackSrc: `${prefix}-400.jpg`,
-      avifSrcSet: `${prefix}-160.avif 160w, ${prefix}-400.avif 400w`,
-      webpSrcSet: `${prefix}-160.webp 160w, ${prefix}-400.webp 400w`,
-      jpegSrcSet: `${prefix}-160.jpg 160w, ${prefix}-400.jpg 400w`,
-      sizes
-    };
+  if (localPath) {
+    const articleMatch = localPath.match(/^(\/images\/articles\/[^/]+)-(400|800|1200)\.(avif|webp|jpg)$/);
+    if (articleMatch) {
+      const prefix = articleMatch[1];
+      return {
+        isLocalResponsive: true,
+        fallbackSrc: `${prefix}-800.jpg`,
+        avifSrcSet: `${prefix}-400.avif 400w, ${prefix}-800.avif 800w, ${prefix}-1200.avif 1200w`,
+        webpSrcSet: `${prefix}-400.webp 400w, ${prefix}-800.webp 800w, ${prefix}-1200.webp 1200w`,
+        jpegSrcSet: `${prefix}-400.jpg 400w, ${prefix}-800.jpg 800w, ${prefix}-1200.jpg 1200w`,
+        sizes
+      };
+    }
+
+    const authorMatch = localPath.match(/^(\/images\/authors\/[^/]+)-(160|400)\.(avif|webp|jpg)$/);
+    if (authorMatch) {
+      const prefix = authorMatch[1];
+      return {
+        isLocalResponsive: true,
+        fallbackSrc: `${prefix}-400.jpg`,
+        avifSrcSet: `${prefix}-160.avif 160w, ${prefix}-400.avif 400w`,
+        webpSrcSet: `${prefix}-160.webp 160w, ${prefix}-400.webp 400w`,
+        jpegSrcSet: `${prefix}-160.jpg 160w, ${prefix}-400.jpg 400w`,
+        sizes
+      };
+    }
+
+    const editorialLibraryMatch = localPath.match(/^(\/images\/editorial\/about-library)-(600|1200)\.(avif|webp|jpg)$/);
+    if (editorialLibraryMatch) {
+      const prefix = editorialLibraryMatch[1];
+      return {
+        isLocalResponsive: true,
+        fallbackSrc: `${prefix}-1200.jpg`,
+        avifSrcSet: `${prefix}-600.avif 600w, ${prefix}-1200.avif 1200w`,
+        webpSrcSet: `${prefix}-600.webp 600w, ${prefix}-1200.webp 1200w`,
+        jpegSrcSet: `${prefix}-600.jpg 600w, ${prefix}-1200.jpg 1200w`,
+        sizes
+      };
+    }
+
+    const editorialMastheadMatch = localPath.match(/^(\/images\/editorial\/about-masthead)-(400|800)\.(avif|webp|jpg)$/);
+    if (editorialMastheadMatch) {
+      const prefix = editorialMastheadMatch[1];
+      return {
+        isLocalResponsive: true,
+        fallbackSrc: `${prefix}-800.jpg`,
+        avifSrcSet: `${prefix}-400.avif 400w, ${prefix}-800.avif 800w`,
+        webpSrcSet: `${prefix}-400.webp 400w, ${prefix}-800.webp 800w`,
+        jpegSrcSet: `${prefix}-400.jpg 400w, ${prefix}-800.jpg 800w`,
+        sizes
+      };
+    }
   }
 
   return {
@@ -206,7 +267,31 @@ export function getBreadcrumbSchema(items: { name: string; url: string }[]) {
   };
 }
 
+function isCollectiveEditorialAuthor(slug?: string, name?: string): boolean {
+  const normalizedSlug = (slug || '').trim().toLowerCase();
+  const normalizedName = (name || '').trim().toLowerCase();
+  return (
+    normalizedSlug === 'editorial-desk' ||
+    normalizedName === 'eirvan editorial desk' ||
+    normalizedName === 'editorial desk'
+  );
+}
+
 export function getAuthorPersonSchema(author: AuthorProfile) {
+  if (isCollectiveEditorialAuthor(author.slug, author.name)) {
+    return {
+      '@context': 'https://schema.org',
+      '@type': 'Organization',
+      '@id': `${SITE_URL}/author/${author.slug}#organization`,
+      name: author.name,
+      description: author.shortBio,
+      url: `${SITE_URL}/author/${author.slug}`,
+      logo: toAbsoluteSiteUrl(author.avatar),
+      parentOrganization: { '@id': `${SITE_URL}/#organization` },
+      sameAs: Object.values(author.socialLinks || {}).filter(Boolean)
+    };
+  }
+
   return {
     '@context': 'https://schema.org',
     '@type': 'Person',
@@ -225,6 +310,7 @@ export function getAuthorPersonSchema(author: AuthorProfile) {
 export function generateArticleSchema(article: Article) {
   const categoryHub = getCategoryHubByName(article.category);
   const authorProfile = getAuthorByName(article.author?.name || '');
+  const isCollectiveAuthor = isCollectiveEditorialAuthor(authorProfile.slug, authorProfile.name);
   const canonical = toAbsoluteSiteUrl(article.canonicalUrl || `/articles/${article.slug}`);
   const schemaType =
     article.articleType ||
@@ -236,6 +322,19 @@ export function generateArticleSchema(article: Article) {
   const heroImage = toAbsoluteSiteUrl(safeSocialImage || getOptimizedImageUrl(article.featuredImage, 1200));
   const plainText = (article.contentHtml || '').replace(/<[^>]*>/g, ' ').trim();
   const wordCount = plainText.split(/\s+/).filter(Boolean).length;
+
+  const authorSchema = isCollectiveAuthor
+    ? {
+        '@type': 'Organization',
+        name: authorProfile.name,
+        url: `${SITE_URL}/author/${authorProfile.slug}`
+      }
+    : {
+        '@type': 'Person',
+        name: authorProfile.name,
+        jobTitle: article.author?.role || authorProfile.role,
+        url: `${SITE_URL}/author/${authorProfile.slug}`
+      };
 
   const articleNode: Record<string, unknown> = {
     '@context': 'https://schema.org',
@@ -252,12 +351,7 @@ export function generateArticleSchema(article: Article) {
     articleSection: categoryHub.name,
     wordCount,
     inLanguage: 'en-US',
-    author: {
-      '@type': 'Person',
-      name: authorProfile.name,
-      jobTitle: article.author?.role || authorProfile.role,
-      url: `${SITE_URL}/author/${authorProfile.slug}`
-    },
+    author: authorSchema,
     publisher: {
       '@type': 'Organization',
       name: SITE_NAME,
@@ -305,10 +399,14 @@ export function buildRouteHeadMetadata(
     author?: AuthorProfile | null;
     product?: DigitalProduct | null;
     affiliateProduct?: AffiliateProduct | null;
+    categories?: CategoryHubConfig[];
     totalPages?: number;
     homeArticleCount?: number;
     categoryArticleCount?: number;
     authorArticleCount?: number;
+    toolCount?: number;
+    storeItemCount?: number;
+    productCount?: number;
   } = {}
 ): HeadMetadataPayload {
   const { article, author, product, affiliateProduct, totalPages = 1 } = options;
@@ -344,12 +442,33 @@ export function buildRouteHeadMetadata(
   }
 
   if (route.routeType === 'category' && route.param) {
-    const hub = getCategoryHubBySlug(route.param) || CATEGORY_HUBS[0];
+    const hubs = options.categories && options.categories.length > 0 ? options.categories : CATEGORY_HUBS;
+    const hub = findCategoryHubBySlugInList(route.param, hubs);
     const page = route.page || 1;
+    const categoryCount = options.categoryArticleCount ?? 0;
+    const outOfRange =
+      !hub ||
+      page < 1 ||
+      (categoryCount === 0 && page > 1) ||
+      (categoryCount > 0 && page > totalPages);
+
+    if (outOfRange || !hub) {
+      return {
+        title: `Page Not Found (404) | ${SITE_NAME}`,
+        description:
+          'The requested category page could not be found on EIRVAN. Return to the homepage or browse active editorial desks.',
+        canonicalUrl: `${SITE_URL}/404.html`,
+        robots: 'noindex, nofollow',
+        ogType: 'website',
+        ogImage: DEFAULT_SOCIAL_IMAGE,
+        schemas: []
+      };
+    }
+
     const base = `${SITE_URL}/category/${hub.slug}`;
     const canonical = page > 1 ? `${base}/page/${page}` : base;
     const title = page > 1 ? `${hub.metaTitle} (Page ${page}) | ${SITE_NAME}` : `${hub.metaTitle} | ${SITE_NAME}`;
-    const isEmptyCategory = (options.categoryArticleCount ?? 0) === 0;
+    const isEmptyCategory = categoryCount === 0;
 
     return {
       title,
@@ -400,13 +519,16 @@ export function buildRouteHeadMetadata(
 
   if (route.routeType === 'tools') {
     const canonical = `${SITE_URL}/tools`;
+    const isEmptyTools = (options.toolCount ?? 0) === 0;
     const description =
       'Interactive calculators, estimators, and practical analytical tools embedded across published EIRVAN research articles.';
     return {
       title: `Interactive Tools & Calculators | ${SITE_NAME}`,
       description,
       canonicalUrl: canonical,
-      robots: 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1',
+      robots: isEmptyTools
+        ? 'noindex, follow'
+        : 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1',
       ogType: 'website',
       ogImage: DEFAULT_SOCIAL_IMAGE,
       schemas: [
@@ -600,13 +722,15 @@ export function buildRouteHeadMetadata(
 
   if (route.routeType === 'products') {
     const canonical = `${SITE_URL}/store`;
+    const storeCount = options.storeItemCount ?? options.productCount ?? 0;
+    const isEmptyStore = storeCount === 0;
     const description =
       'Browse downloadable ebooks, PDF guides, spreadsheets, templates, worksheets, checklists, and research resource packs published by EIRVAN.';
     return {
       title: `Digital Store — Guides, Templates & Toolkits | ${SITE_NAME}`,
       description,
       canonicalUrl: canonical,
-      robots: 'index, follow, max-snippet:-1, max-image-preview:large',
+      robots: isEmptyStore ? 'noindex, follow' : 'index, follow, max-snippet:-1, max-image-preview:large',
       ogType: 'website',
       ogImage: DEFAULT_SOCIAL_IMAGE,
       schemas: [
@@ -683,6 +807,7 @@ export function buildRouteHeadMetadata(
     const description = product.metaDescription || product.shortDescription;
     const ogImage = toAbsoluteSiteUrl(product.coverImage || DEFAULT_SOCIAL_IMAGE);
     const effectivePrice = getEffectiveProductPrice(product);
+    const isFreeProduct = product.accessType === 'free' || effectivePrice === 0;
 
     return {
       title,
@@ -700,6 +825,7 @@ export function buildRouteHeadMetadata(
           image: [ogImage],
           category: product.category,
           url: canonical,
+          ...(isFreeProduct ? { isAccessibleForFree: true } : {}),
           brand: {
             '@type': 'Brand',
             name: SITE_NAME
@@ -753,10 +879,14 @@ export function updateRouteSEO(
     author?: AuthorProfile | null;
     product?: DigitalProduct | null;
     affiliateProduct?: AffiliateProduct | null;
+    categories?: CategoryHubConfig[];
     totalPages?: number;
     homeArticleCount?: number;
     categoryArticleCount?: number;
     authorArticleCount?: number;
+    toolCount?: number;
+    storeItemCount?: number;
+    productCount?: number;
   } = {}
 ) {
   if (typeof document === 'undefined') return;

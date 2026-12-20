@@ -1,4 +1,4 @@
-import { getFirebaseAuth } from './firebase-config';
+import { getFirebaseAuth, getReaderFirebaseAuth } from './firebase-config';
 import type {
   CheckoutSessionResult,
   DigitalProduct,
@@ -146,8 +146,11 @@ export async function triggerProtectedProductDownload(params: {
 
   const headers: Record<string, string> = {};
   try {
-    const { auth } = await getFirebaseAuth();
-    const user = auth?.currentUser;
+    const [{ auth: readerAuth }, { auth: defaultAuth }] = await Promise.all([
+      getReaderFirebaseAuth(),
+      getFirebaseAuth()
+    ]);
+    const user = readerAuth?.currentUser || defaultAuth?.currentUser;
     if (user) {
       const token = await user.getIdToken();
       if (token) {

@@ -9,6 +9,8 @@ declare(strict_types=1);
  * Returns HTTP 301 for moved previousSlugs, and genuine HTTP 404 (404.html) for non-existent/unreleased slugs.
  */
 
+require_once __DIR__ . '/lib/categories-firestore.php';
+
 const SITE_URL = 'https://eirvan.com';
 const SITE_NAME = 'EIRVAN';
 const DEFAULT_HERO_IMAGE = SITE_URL . '/images/editorial/about-library-1200.webp';
@@ -318,22 +320,9 @@ function normalizeInteractiveTools($rawTools): array
     return $normalized;
 }
 
-function normalizeCategoryInfo(string $rawCategory): array
+function normalizeCategoryInfo(string $rawCategory, array $hubs): array
 {
-    $map = [
-        'technology' => ['name' => 'Technology', 'slug' => 'technology'],
-        'technology & ai' => ['name' => 'Technology', 'slug' => 'technology'],
-        'business' => ['name' => 'Business', 'slug' => 'business'],
-        'global markets & finance' => ['name' => 'Business', 'slug' => 'business'],
-        'lifestyle' => ['name' => 'Lifestyle', 'slug' => 'lifestyle'],
-        'biotech & longevity' => ['name' => 'Lifestyle', 'slug' => 'lifestyle'],
-        'education' => ['name' => 'Education', 'slug' => 'education'],
-        'productivity & mindset' => ['name' => 'Education', 'slug' => 'education'],
-        'future of work' => ['name' => 'Education', 'slug' => 'education'],
-        'news' => ['name' => 'News', 'slug' => 'news'],
-    ];
-    $key = strtolower(trim($rawCategory));
-    return $map[$key] ?? ['name' => 'Technology', 'slug' => 'technology'];
+    return eirvanResolveCategoryForArticle($hubs, $rawCategory);
 }
 
 function isDeadLegacyFlatUploadPath(string $url): bool
@@ -373,7 +362,8 @@ function toAbsoluteSiteUrl(string $urlOrPath): string
 
 function sanitizeArticleHtml(string $html): string
 {
-    $clean = preg_replace('#<script\b[^>]*>[\s\S]*?</script>#i', '', $html);
+    $clean = preg_replace('#<(/?)h1(?=\s|>|/)#i', '<$1h2', $html);
+    $clean = preg_replace('#<script\b[^>]*>[\s\S]*?</script>#i', '', (string)$clean);
     $clean = preg_replace('#<style\b[^>]*>[\s\S]*?</style>#i', '', (string)$clean);
     $clean = preg_replace('#<(?:svg|math)\b[^>]*>[\s\S]*?</(?:svg|math)>#i', '', (string)$clean);
     $clean = preg_replace('#</?(?:iframe|frame|object|embed|base|form|input|button|textarea|select|meta|link|svg|math)\b[^>]*>#i', '', (string)$clean);
@@ -512,7 +502,8 @@ if ($html === false) {
     send404AndExit();
 }
 
-$catInfo = normalizeCategoryInfo((string)($article['category'] ?? 'Technology'));
+$hubs = eirvanFetchFirestoreCategories($cfg);
+$catInfo = normalizeCategoryInfo((string)($article['category'] ?? ''), $hubs);
 $canonicalUrl = (!empty($article['canonicalUrl']) && strpos((string)$article['canonicalUrl'], '/articles/') !== false)
     ? toAbsoluteSiteUrl((string)$article['canonicalUrl'])
     : SITE_URL . '/articles/' . $canonicalSlug;
@@ -554,6 +545,20 @@ $schemaType = !empty($article['articleType'])
     ? (string)$article['articleType']
     : ($catInfo['slug'] === 'news' ? 'NewsArticle' : ($catInfo['slug'] === 'education' ? 'BlogPosting' : 'Article'));
 
+$isCollectiveAuthor = ($authorSlug === 'editorial-desk' || strcasecmp(trim($authorName), 'EIRVAN Editorial Desk') === 0);
+$authorSchema = $isCollectiveAuthor
+    ? [
+        '@type' => 'Organization',
+        'name' => $authorName,
+        'url' => SITE_URL . '/author/' . $authorSlug,
+    ]
+    : [
+        '@type' => 'Person',
+        'name' => $authorName,
+        'jobTitle' => $authorRole,
+        'url' => SITE_URL . '/author/' . $authorSlug,
+    ];
+
 $articleSchema = [
     '@context' => 'https://schema.org',
     '@type' => $schemaType,
@@ -569,12 +574,7 @@ $articleSchema = [
     'articleSection' => $catInfo['name'],
     'wordCount' => $wordCount,
     'inLanguage' => 'en-US',
-    'author' => [
-        '@type' => 'Person',
-        'name' => $authorName,
-        'jobTitle' => $authorRole,
-        'url' => SITE_URL . '/author/' . $authorSlug,
-    ],
+    'author' => $authorSchema,
     'publisher' => [
         '@type' => 'Organization',
         'name' => SITE_NAME,
@@ -723,17 +723,19 @@ if (!empty($enabledToolCards)) {
     $toolsSection = '<section aria-label="Interactive Tools" class="mt-8 space-y-4">' . implode("\n", $enabledToolCards) . '</section>';
 }
 
+$navCatHtml = '';
+foreach ($hubs as $navHub) {
+    $navCatHtml .= '<a href="/category/' . e((string)$navHub['slug']) . '" class="text-stone-600 hover:text-stone-900">' . e((string)($navHub['shortLabel'] ?? $navHub['name'])) . '</a>';
+}
+
 $articleBodyHtml = '<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">'
     . '<header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200">'
     . '<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">'
     . '<a href="/" class="flex items-center gap-2.5 font-serif font-bold text-stone-900 text-xl tracking-tight"><img src="/images/brand/eirvan-icon-192.webp" alt="" width="32" height="32" class="w-8 h-8 rounded-lg object-cover" /><span>EIRVAN</span></a>'
     . '<nav aria-label="Primary Editorial Navigation" class="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium">'
-    . '<a href="/category/technology" class="text-stone-600 hover:text-stone-900">Technology</a>'
-    . '<a href="/category/business" class="text-stone-600 hover:text-stone-900">Business</a>'
-    . '<a href="/category/lifestyle" class="text-stone-600 hover:text-stone-900">Lifestyle</a>'
-    . '<a href="/category/education" class="text-stone-600 hover:text-stone-900">Education</a>'
-    . '<a href="/category/news" class="text-stone-600 hover:text-stone-900">News</a>'
+    . $navCatHtml
     . '<a href="/tools" class="text-stone-600 hover:text-stone-900">Tools</a>'
+    . '<a href="/store" class="text-stone-600 hover:text-stone-900">Store</a>'
     . '<a href="/about" class="text-stone-600 hover:text-stone-900">About</a>'
     . '</nav>'
     . '</div></header>'
@@ -827,6 +829,25 @@ if (preg_match('#<script[^>]*id="__EIRVAN_PUBLIC_CATALOG__"[^>]*>([\s\S]*?)</scr
         $html = preg_replace_callback(
             '#</body>#i',
             static fn() => '  <script id="__EIRVAN_PUBLIC_CATALOG__" type="application/json">' . $newCatalogJson . "</script>\n  </body>",
+            (string)$html,
+            1
+        );
+    }
+}
+
+$categoriesJson = json_encode($hubs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
+if ($categoriesJson !== false) {
+    if (preg_match('#<script[^>]*id="__EIRVAN_PUBLIC_CATEGORIES__"[^>]*>[\s\S]*?</script>#i', (string)$html)) {
+        $html = preg_replace_callback(
+            '#<script[^>]*id="__EIRVAN_PUBLIC_CATEGORIES__"[^>]*>[\s\S]*?</script>#i',
+            static fn() => '<script id="__EIRVAN_PUBLIC_CATEGORIES__" type="application/json">' . $categoriesJson . '</script>',
+            (string)$html,
+            1
+        );
+    } else {
+        $html = preg_replace_callback(
+            '#</body>#i',
+            static fn() => '  <script id="__EIRVAN_PUBLIC_CATEGORIES__" type="application/json">' . $categoriesJson . "</script>\n  </body>",
             (string)$html,
             1
         );

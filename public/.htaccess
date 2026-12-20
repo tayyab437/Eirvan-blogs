@@ -24,6 +24,10 @@ ErrorDocument 404 /404.html
   # Block direct web access to protected digital product files and manifests
   RewriteRule ^protected-products(/.*)?$ - [F,L]
 
+  # Block script/active-content execution or hidden files inside uploads/ while keeping public images/videos 200 & crawlable
+  RewriteRule ^uploads/.*\.(php[0-9]*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs)(\.|$) - [NC,F,L]
+  RewriteRule ^uploads/(.*/)?\. - [F,L]
+
   # Allow direct access to discovery, syndication, and PHP API endpoints
   RewriteRule ^\.well-known/ - [L]
 
@@ -65,7 +69,7 @@ ErrorDocument 404 /404.html
   # Serve dynamic live Tools & Digital Store SSR reflecting Firestore documents
   RewriteRule ^tools/?$ /api/tools-ssr.php [L]
   RewriteRule ^store/?$ /api/product-ssr.php [L]
-  RewriteRule ^store/affiliate/([^/]+)/?$ /index.html [L]
+  RewriteRule ^store/affiliate/([^/]+)/?$ /api/product-ssr.php?type=affiliate&slug=$1 [QSA,L]
   RewriteRule ^store/([^/]+)/?$ /api/product-ssr.php?slug=$1 [QSA,L]
 
   # Serve root index.html and static files directly
@@ -83,6 +87,15 @@ ErrorDocument 404 /404.html
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME}/index.html !-f
   RewriteRule ^articles/([^/]+)/?$ /api/article-ssr.php?slug=$1 [QSA,L]
+
+  # Dynamic PHP SSR fallback for unbuilt/dynamic Firestore categories & pagination (HTTP 200 HTML+SEO if category exists, 404.html if unknown/out-of-range)
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}/index.html !-f
+  RewriteRule ^category/([^/]+)/page/([0-9]+)/?$ /api/category-ssr.php?slug=$1&page=$2 [QSA,L]
+
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}/index.html !-f
+  RewriteRule ^category/([^/]+)/?$ /api/category-ssr.php?slug=$1 [QSA,L]
 
   # SPA fallback strictly for interactive utility/admin routes; unknown paths trigger 404.html
   RewriteRule ^(sponsor|sponsorships|admin|bookmarks|search|checkout|account)(/.*)?$ /index.html [L]

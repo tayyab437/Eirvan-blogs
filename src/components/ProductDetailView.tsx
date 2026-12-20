@@ -51,9 +51,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
       import('firebase/auth'),
       import('../services/firebase-sync'),
     ])
-      .then(async ([{ getFirebaseAuth }, { onAuthStateChanged }, { FirebaseSyncService }]) => {
+      .then(async ([{ getReaderFirebaseAuth }, { onAuthStateChanged }, { FirebaseSyncService }]) => {
         if (!isActive) return;
-        const { auth } = await getFirebaseAuth();
+        const { auth } = await getReaderFirebaseAuth();
         if (!isActive) return;
         unsubAuth = onAuthStateChanged(auth, user => {
           if (unsubOrders) {

@@ -78,9 +78,9 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
       import('firebase/auth'),
       import('../services/firebase-sync'),
     ])
-      .then(async ([{ getFirebaseAuth }, { onAuthStateChanged }, { FirebaseSyncService }]) => {
+      .then(async ([{ getReaderFirebaseAuth }, { onAuthStateChanged }, { FirebaseSyncService }]) => {
         if (!active) return;
-        const { auth } = await getFirebaseAuth();
+        const { auth } = await getReaderFirebaseAuth();
         if (!active) return;
         unsubAuth = onAuthStateChanged(auth, user => {
           if (unsubOrders) {
@@ -122,11 +122,11 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
   const handleGoogleSignIn = async () => {
     setStatusError(null);
     try {
-      const [{ getFirebaseAuth }, { signInWithPopup }] = await Promise.all([
+      const [{ getReaderFirebaseAuth }, { signInWithPopup }] = await Promise.all([
         import('../services/firebase-config'),
         import('firebase/auth'),
       ]);
-      const { auth, googleProvider } = await getFirebaseAuth();
+      const { auth, googleProvider } = await getReaderFirebaseAuth();
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       setStatusError(
@@ -137,11 +137,11 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
 
   const handleSignOut = async () => {
     try {
-      const [{ getFirebaseAuth }, { signOut }] = await Promise.all([
+      const [{ getReaderFirebaseAuth }, { signOut }] = await Promise.all([
         import('../services/firebase-config'),
         import('firebase/auth'),
       ]);
-      const { auth } = await getFirebaseAuth();
+      const { auth } = await getReaderFirebaseAuth();
       await signOut(auth);
     } catch {}
   };

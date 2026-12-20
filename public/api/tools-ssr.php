@@ -10,6 +10,8 @@ declare(strict_types=1);
  * Falls back cleanly to prebuilt ../tools/index.html if Firestore REST is unreachable.
  */
 
+require_once __DIR__ . '/lib/categories-firestore.php';
+
 const TOOLS_SITE_URL = 'https://eirvan.com';
 const TOOLS_SITE_NAME = 'EIRVAN';
 const TOOLS_SOCIAL_IMAGE = TOOLS_SITE_URL . '/images/editorial/about-library-1200.jpg';
@@ -222,22 +224,9 @@ function fetchLivePublishedArticlesForTools(array $cfg): ?array
     return $list;
 }
 
-function normalizeToolsCategory(string $rawCategory): array
+function normalizeToolsCategory(string $rawCategory, array $hubs): array
 {
-    $map = [
-        'technology' => ['name' => 'Technology', 'slug' => 'technology'],
-        'technology & ai' => ['name' => 'Technology', 'slug' => 'technology'],
-        'business' => ['name' => 'Business', 'slug' => 'business'],
-        'global markets & finance' => ['name' => 'Business', 'slug' => 'business'],
-        'lifestyle' => ['name' => 'Lifestyle', 'slug' => 'lifestyle'],
-        'biotech & longevity' => ['name' => 'Lifestyle', 'slug' => 'lifestyle'],
-        'education' => ['name' => 'Education', 'slug' => 'education'],
-        'productivity & mindset' => ['name' => 'Education', 'slug' => 'education'],
-        'future of work' => ['name' => 'Education', 'slug' => 'education'],
-        'news' => ['name' => 'News', 'slug' => 'news'],
-    ];
-    $key = strtolower(trim($rawCategory));
-    return $map[$key] ?? ['name' => 'Technology', 'slug' => 'technology'];
+    return eirvanResolveCategoryForArticle($hubs, $rawCategory);
 }
 
 function normalizeEnabledToolsOnly($rawTools): array
@@ -317,9 +306,9 @@ function normalizeEnabledToolsOnly($rawTools): array
     return $normalized;
 }
 
-function sanitizeSummaryCatalogItem(array $art): array
+function sanitizeSummaryCatalogItem(array $art, array $hubs): array
 {
-    $catInfo = normalizeToolsCategory((string)($art['category'] ?? 'Technology'));
+    $catInfo = normalizeToolsCategory((string)($art['category'] ?? ''), $hubs);
     $enabledTools = normalizeEnabledToolsOnly($art['tools'] ?? []);
     $slug = (string)$art['slug'];
 
@@ -373,6 +362,7 @@ if ($cfg === null) {
     serveStaticToolsFallback();
 }
 
+$hubs = eirvanFetchFirestoreCategories($cfg);
 $liveArticles = fetchLivePublishedArticlesForTools($cfg);
 if ($liveArticles === null) {
     serveStaticToolsFallback();
@@ -395,7 +385,7 @@ $articlesWithTools = 0;
 $catalogForHydration = [];
 
 foreach ($liveArticles as $art) {
-    $summaryItem = sanitizeSummaryCatalogItem($art);
+    $summaryItem = sanitizeSummaryCatalogItem($art, $hubs);
     $catalogForHydration[] = $summaryItem;
     if (!empty($summaryItem['tools'])) {
         $articlesWithTools++;
@@ -413,7 +403,9 @@ foreach ($liveArticles as $art) {
 $canonicalUrl = TOOLS_SITE_URL . '/tools';
 $fullTitle = 'Interactive Tools & Calculators | ' . TOOLS_SITE_NAME;
 $description = 'Interactive calculators, estimators, and practical analytical tools embedded across published EIRVAN research articles.';
-$robotsContent = 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1';
+$robotsContent = count($toolEntries) > 0
+    ? 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1'
+    : 'noindex, follow';
 
 $collectionSchema = [
     '@context' => 'https://schema.org',
@@ -479,7 +471,7 @@ if (!empty($toolEntries)) {
     foreach ($toolEntries as $entry) {
         $tool = $entry['tool'];
         $art = $entry['article'];
-        $catInfo = normalizeToolsCategory((string)$art['category']);
+        $catInfo = normalizeToolsCategory((string)$art['category'], $hubs);
         $articleUrl = '/articles/' . rawurlencode((string)$art['slug']);
         $deepToolUrl = $articleUrl . '#tool-' . rawurlencode((string)$tool['id']);
         $pubTs = strtotime((string)($art['publishedAt'] ?? $art['updatedAt'] ?? '')) ?: time();
@@ -521,16 +513,26 @@ if (!empty($toolEntries)) {
         . '</div>';
 }
 
+$populatedCategoryNav = [];
+foreach ($liveArticles as $art) {
+    $cat = normalizeToolsCategory((string)($art['category'] ?? ''), $hubs);
+    $populatedCategoryNav[$cat['slug']] = $cat['name'];
+}
+$categoryNavLinks = '';
+foreach ($hubs as $navHub) {
+    $cSlug = (string)$navHub['slug'];
+    $cName = (string)($navHub['shortLabel'] ?? $navHub['name']);
+    if (empty($populatedCategoryNav) || isset($populatedCategoryNav[$cSlug])) {
+        $categoryNavLinks .= '<a href="/category/' . eTools($cSlug) . '" class="text-stone-600 hover:text-stone-900">' . eTools($cName) . '</a>';
+    }
+}
+
 $toolsBodyHtml = '<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">'
     . '<header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200">'
     . '<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">'
     . '<a href="/" class="flex items-center gap-2.5 font-serif font-bold text-stone-900 text-xl tracking-tight"><img src="/images/brand/eirvan-icon-192.webp" alt="" width="32" height="32" class="w-8 h-8 rounded-lg object-cover" /><span>EIRVAN</span></a>'
     . '<nav aria-label="Primary Editorial Navigation" class="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium">'
-    . '<a href="/category/technology" class="text-stone-600 hover:text-stone-900">Technology</a>'
-    . '<a href="/category/business" class="text-stone-600 hover:text-stone-900">Business</a>'
-    . '<a href="/category/lifestyle" class="text-stone-600 hover:text-stone-900">Lifestyle</a>'
-    . '<a href="/category/education" class="text-stone-600 hover:text-stone-900">Education</a>'
-    . '<a href="/category/news" class="text-stone-600 hover:text-stone-900">News</a>'
+    . $categoryNavLinks
     . '<a href="/tools" aria-current="page" class="text-blue-900 font-semibold border-b-2 border-blue-900 py-2">Tools</a>'
     . '<a href="/about" class="text-stone-600 hover:text-stone-900">About</a>'
     . '</nav>'
@@ -596,7 +598,29 @@ if ($newCatalogJson !== false) {
     }
 }
 
+$categoriesJson = json_encode($hubs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
+if ($categoriesJson !== false) {
+    if (preg_match('#<script[^>]*id="__EIRVAN_PUBLIC_CATEGORIES__"[^>]*>[\s\S]*?</script>#i', (string)$html)) {
+        $html = preg_replace_callback(
+            '#<script[^>]*id="__EIRVAN_PUBLIC_CATEGORIES__"[^>]*>[\s\S]*?</script>#i',
+            static fn() => '<script id="__EIRVAN_PUBLIC_CATEGORIES__" type="application/json">' . $categoriesJson . '</script>',
+            (string)$html,
+            1
+        );
+    } else {
+        $html = preg_replace_callback(
+            '#</body>#i',
+            static fn() => '  <script id="__EIRVAN_PUBLIC_CATEGORIES__" type="application/json">' . $categoriesJson . "</script>\n  </body>",
+            (string)$html,
+            1
+        );
+    }
+}
+
 http_response_code(200);
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: public, max-age=60, must-revalidate');
+if (empty($toolEntries)) {
+    header('X-Robots-Tag: noindex, follow');
+}
 echo $html;

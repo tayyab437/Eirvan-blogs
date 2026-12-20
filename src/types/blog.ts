@@ -277,15 +277,56 @@ export interface MediaAsset {
   uploadedByEmail: string;
 }
 
-export type AdminAccessRole = 'admin' | 'editor';
+export type AdminAccessRole = 'admin' | 'admin_editor' | 'editor';
+export type CanonicalAdminRole = 'super_admin' | 'admin' | 'admin_editor' | 'editor';
+export type AdminAccessStatus = 'invited' | 'active' | 'revoked';
 
 export interface AdminEmailRecord {
   email: string;
   role: AdminAccessRole;
+  uid?: string;
+  status?: AdminAccessStatus;
+  canPublish?: boolean;
+  canManageMedia?: boolean;
+  canUploadMedia?: boolean;
   name?: string;
   note?: string;
   addedByUid: string;
   addedByEmail: string;
+  activatedAt?: string;
+  revokedAt?: string;
+  revokedByUid?: string;
   createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  email: string;
+  role: CanonicalAdminRole;
+  status: AdminAccessStatus;
+  canPublish: boolean;
+  canManageMedia?: boolean;
+  canUploadMedia?: boolean;
+  name?: string;
+  note?: string;
+  addedByUid: string;
+  addedByEmail: string;
+  activatedAt?: string;
+  revokedAt?: string;
+  revokedByUid?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EditorialReviewerRecord {
+  uid: string;
+  email: string;
+  name: string;
+  role: CanonicalAdminRole;
+  canPublish: boolean;
+  canManageMedia?: boolean;
+  canUploadMedia?: boolean;
+  status: AdminAccessStatus;
   updatedAt: string;
 }

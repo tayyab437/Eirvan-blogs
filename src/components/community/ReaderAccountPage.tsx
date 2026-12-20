@@ -40,6 +40,7 @@ import {
 } from '../../utils/affiliateSecurity';
 import { getArticlePath, type RouteState } from '../../utils/router';
 import {
+  cancelReaderAccountDeletion,
   loginReaderWithEmail,
   loginReaderWithGoogle,
   logoutReader,
@@ -52,6 +53,7 @@ import {
   type ReaderSessionState
 } from '../../services/reader-auth-service';
 import {
+  clearReaderHistory,
   createReaderList,
   deleteReaderList,
   fetchReaderReadingHistory,
@@ -118,6 +120,7 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
   // Reading history
   const [history, setHistory] = useState<ReaderReadingHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyClearing, setHistoryClearing] = useState(false);
 
   // Lists creation & library/history feedback
   const [newListTitle, setNewListTitle] = useState('');
@@ -133,6 +136,11 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
   const [profileMsg, setProfileMsg] = useState('');
 
   const [newsletterSub, setNewsletterSub] = useState<NewsletterSubscriber | null>(null);
+  const [newsletterResultMeta, setNewsletterResultMeta] = useState<{
+    status: 'pending' | 'verified' | 'unsubscribed';
+    emailDelivered: boolean;
+    smtpConfigured: boolean;
+  } | null>(null);
   const [newsletterConsent, setNewsletterConsent] = useState(false);
   const [newsletterBusy, setNewsletterBusy] = useState(false);
   const [newsletterFeedback, setNewsletterFeedback] = useState('');
@@ -162,6 +170,7 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
     if (!readerSession) {
       setHistory([]);
       setNewsletterSub(null);
+      setNewsletterResultMeta(null);
       return;
     }
     setEditName(readerSession.profile.displayName);
@@ -329,12 +338,28 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
   const handleRequestDeletion = async () => {
     if (!readerSession) return;
     setProfileSaving(true);
+    setProfileMsg('');
     try {
       const updated = await requestReaderAccountDeletion(readerSession.user.uid);
       onSessionRefresh({ user: readerSession.user, profile: updated });
       setProfileMsg('Account deletion request recorded for editorial data review.');
     } catch (err: any) {
       setProfileMsg(err?.message || 'Failed to record deletion request.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const handleCancelDeletion = async () => {
+    if (!readerSession) return;
+    setProfileSaving(true);
+    setProfileMsg('');
+    try {
+      const updated = await cancelReaderAccountDeletion(readerSession.user.uid);
+      onSessionRefresh({ user: readerSession.user, profile: updated });
+      setProfileMsg('Account deletion request cancelled.');
+    } catch (err: any) {
+      setProfileMsg(err?.message || 'Failed to cancel deletion request.');
     } finally {
       setProfileSaving(false);
     }
@@ -425,6 +450,27 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
     }
   };
 
+  const handleClearHistory = async () => {
+    if (!readerSession || historyClearing || history.length === 0) return;
+    setHistoryClearing(true);
+    setLibraryFeedback(null);
+    try {
+      const cleared = await clearReaderHistory(readerSession.user.uid);
+      setHistory([]);
+      setLibraryFeedback({
+        type: 'success',
+        text: `Cleared ${cleared} reading history ${cleared === 1 ? 'entry' : 'entries'}.`
+      });
+    } catch (err: any) {
+      setLibraryFeedback({
+        type: 'error',
+        text: err?.message || 'Unable to clear reading history right now.'
+      });
+    } finally {
+      setHistoryClearing(false);
+    }
+  };
+
   const handleNewsletterSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!readerSession?.profile.email) return;
@@ -440,6 +486,13 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
         uid: readerSession.user.uid
       });
       setNewsletterFeedback(res.message);
+      if (res.ok) {
+        setNewsletterResultMeta({
+          status: res.status || 'pending',
+          emailDelivered: Boolean(res.emailDelivered),
+          smtpConfigured: Boolean(res.smtpConfigured)
+        });
+      }
       if (res.ok && readerSession.profile.emailVerified) {
         const refreshed = await fetchReaderNewsletterStatus(
           readerSession.user.uid,
@@ -461,6 +514,7 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
     try {
       const updated = await unsubscribeSignedInReaderNewsletter(readerSession.profile.email);
       setNewsletterSub(updated);
+      setNewsletterResultMeta(null);
       setNewsletterFeedback('Your newsletter subscription has been set to unsubscribed.');
     } catch (err: any) {
       setNewsletterFeedback(err?.message || 'Unable to unsubscribe right now.');
@@ -1181,11 +1235,26 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
                   </button>
                 </div>
               )}
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-serif font-bold text-stone-900">Reading History</h2>
-                <span className="text-xs text-stone-500">
-                  Private per-reader visit log (5-minute cooldown between revisits)
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-serif font-bold text-stone-900">
+                    Reading History &amp; Recently Read
+                  </h2>
+                  <p className="text-xs text-stone-500">
+                    Private per-reader visit log sorted by most recently read (5-minute revisit cooldown)
+                  </p>
+                </div>
+                {history.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearHistory}
+                    disabled={historyClearing}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{historyClearing ? 'Clearing…' : 'Clear History'}</span>
+                  </button>
+                )}
               </div>
 
               {historyLoading ? (
@@ -1319,28 +1388,48 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                  <button
-                    type="submit"
-                    disabled={profileSaving}
-                    className="px-5 py-2.5 rounded-lg bg-blue-900 hover:bg-stone-900 text-white text-xs font-semibold transition-colors"
-                  >
-                    {profileSaving ? 'Saving…' : 'Save Preferences'}
-                  </button>
-
-                  {readerSession.profile.deletionRequested ? (
-                    <span className="text-xs font-semibold text-amber-800">
-                      Account deletion request queued
-                    </span>
-                  ) : (
+                <div className="space-y-3 pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <button
-                      type="button"
+                      type="submit"
                       disabled={profileSaving}
-                      onClick={handleRequestDeletion}
-                      className="text-xs font-semibold text-rose-700 hover:underline"
+                      className="px-5 py-2.5 rounded-lg bg-blue-900 hover:bg-stone-900 text-white text-xs font-semibold transition-colors"
                     >
-                      Request Account Deletion
+                      {profileSaving ? 'Saving…' : 'Save Preferences'}
                     </button>
+
+                    {readerSession.profile.deletionRequested ? (
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="text-xs font-semibold text-amber-800">
+                          Deletion Request Queued
+                          {readerSession.profile.deletionRequestedAt
+                            ? ` (${new Date(readerSession.profile.deletionRequestedAt).toLocaleDateString()})`
+                            : ''}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={profileSaving}
+                          onClick={handleCancelDeletion}
+                          className="text-xs font-semibold text-stone-700 hover:text-stone-900 underline"
+                        >
+                          Cancel Deletion Request
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={profileSaving}
+                        onClick={handleRequestDeletion}
+                        className="text-xs font-semibold text-rose-700 hover:underline"
+                      >
+                        Request Account Deletion
+                      </button>
+                    )}
+                  </div>
+                  {readerSession.profile.deletionRequested && (
+                    <p className="text-[11px] text-stone-500 leading-relaxed">
+                      Admins can purge your saved Firestore profile, bookmarks, lists, and history. Removing the Firebase Authentication sign-in credential itself requires Firebase Console admin review.
+                    </p>
                   )}
                 </div>
               </form>
@@ -1350,30 +1439,67 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
                   Newsletter Dispatch Status
                 </h2>
 
-                <div className="rounded-xl border border-stone-200 bg-[#FAF9F6] p-4 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-stone-500">Subscriber Email</span>
-                    <span className="font-mono text-stone-900">
-                      {readerSession.profile.email || '—'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-stone-500">Current Status</span>
-                    <span className="font-semibold uppercase text-stone-900">
-                      {!readerSession.profile.emailVerified
-                        ? 'Pending Email Verification'
-                        : newsletterSub
-                          ? newsletterSub.status
-                          : 'Not Subscribed'}
-                    </span>
-                  </div>
-                </div>
+                {(() => {
+                  const effectiveNewsletterStatus =
+                    newsletterSub?.status || newsletterResultMeta?.status || null;
+                  const statusLabel =
+                    effectiveNewsletterStatus === 'verified'
+                      ? 'Confirmed Subscription'
+                      : effectiveNewsletterStatus === 'pending'
+                        ? 'Pending Confirmation'
+                        : effectiveNewsletterStatus === 'unsubscribed'
+                          ? 'Unsubscribed'
+                          : 'Not Subscribed';
+                  const statusTone =
+                    effectiveNewsletterStatus === 'verified'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : effectiveNewsletterStatus === 'pending'
+                        ? 'bg-amber-50 text-amber-900 border-amber-200'
+                        : 'bg-stone-100 text-stone-700 border-stone-200';
+                  return (
+                    <>
+                      <div className="rounded-xl border border-stone-200 bg-[#FAF9F6] p-4 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-stone-500">Subscriber Email</span>
+                          <span className="font-mono text-stone-900 truncate">
+                            {readerSession.profile.email || '—'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-stone-500">Account Email</span>
+                          <span className="font-semibold text-stone-800">
+                            {readerSession.profile.emailVerified
+                              ? 'Verified'
+                              : 'Pending Account Verification'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-stone-500">Newsletter Status</span>
+                          <span
+                            className={`px-2 py-0.5 rounded border font-mono text-[11px] uppercase font-semibold ${statusTone}`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+                      </div>
 
-                {!readerSession.profile.emailVerified && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                    Verify your reader account email above to view or unsubscribe synced newsletter preferences. You can still submit a newsletter subscription below.
-                  </div>
-                )}
+                      {!readerSession.profile.emailVerified && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                          Verify your reader account email above to view or unsubscribe synced newsletter records. You can still submit a subscription request below.
+                        </div>
+                      )}
+
+                      {effectiveNewsletterStatus === 'pending' &&
+                        !newsletterResultMeta?.emailDelivered && (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] text-amber-900 leading-relaxed">
+                            {newsletterResultMeta?.smtpConfigured
+                              ? 'Awaiting double opt-in confirmation. Your request is not marked confirmed yet.'
+                              : 'Outbound confirmation emails are not operational while SMTP/ESP is unconfigured on this server; this request remains in Pending Confirmation status until confirmed.'}
+                          </div>
+                        )}
+                    </>
+                  );
+                })()}
 
                 {newsletterFeedback && (
                   <div className="rounded-lg border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-800">
@@ -1408,7 +1534,7 @@ export const ReaderAccountPage: React.FC<ReaderAccountPageProps> = ({
                       disabled={newsletterBusy || !newsletterConsent}
                       className="w-full py-2.5 px-4 rounded-lg bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold transition-colors disabled:opacity-50"
                     >
-                      {newsletterBusy ? 'Recording…' : 'Subscribe with Consent'}
+                      {newsletterBusy ? 'Recording…' : 'Submit Subscription Request'}
                     </button>
                   </form>
                 )}

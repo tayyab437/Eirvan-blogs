@@ -1,6 +1,6 @@
 # EIRVAN
 
-> EIRVAN (eirvan.com) is an independent multi-niche digital publication covering Technology, Business, Lifestyle, Education, and News with cited primary sources.
+> EIRVAN (eirvan.com) publishes practical, evidence-based guides, useful tools, and analytical explainers across editorial desks including Technology, Business, Education, Lifestyle, and News.
 
 ## Canonical Category Hubs
 - [Technology](https://eirvan.com/category/technology): Investigative technical briefings examining neuromorphic architectures, co-packaged optical interconnects, wafer lithography, and sub-milliwatt edge intelligence.
@@ -9,7 +9,12 @@
 - [Education](https://eirvan.com/category/education): Research-backed methodologies on attention conservation, ultradian sprint architecture, mesolimbic motivation calibration, and technical skill acquisition.
 - [News](https://eirvan.com/category/news): Timely news reporting on global semiconductor capacity expansions, market settlement reforms, AI safety governance, and scientific institutional milestones.
 
-## Featured Dispatches
+## Featured Guides & Explainers
+- [Domain Name vs Web Hosting: Differences, How They Work Together, and What You Need to Launch](https://eirvan.com/articles/domain-name-vs-web-hosting): Learn how domain names, web hosting, DNS, registrars and nameservers work together. Compare hosting types, connect a domain safely, protect email records, troubleshoot DNS issues and follow a practical website launch checklist.
+- [IELTS Speaking Band Descriptors: Four Criteria, Band Scores, and How to Prepare](https://eirvan.com/articles/ielts-speaking-band-descriptors): A practical guide to the four equally weighted IELTS Speaking assessment criteria, the differences between Bands 5 and 9, score calculation, common misconceptions and a seven-day practice plan.
+- [Free Online Courses in the UK with Certificates: What's Free, What Costs, and How to Choose](https://eirvan.com/articles/free-online-courses-uk-with-certificates): Many online courses in the UK are free to study, but certificates may cost extra. Compare OpenLearn, FutureLearn, Alison and Reed Courses, understand credential types, check qualification recognition and explore funded learning routes across the UK.
+- [Email Marketing for Small Business: A Step-by-Step Guide from Zero Subscribers to Your First Campaign](https://eirvan.com/articles/email-marketing-for-small-business): A practical beginner's guide to small business email marketing: build a permission-based list, compare email platforms, authenticate your domain, send your first campaign and measure results.
+- [Business Email Hosting: How to Choose the Right Provider for Your Small Business](https://eirvan.com/articles/business-email-hosting): Compare business email hosting options for small businesses, including provider pricing, custom-domain setup, mailbox storage, security, email authentication, migration, and renewal costs.
 - [How to Choose the Best Web Hosting Provider: A Complete Practical Guide](https://eirvan.com/articles/how-to-choose-best-web-hosting-provider): Learn how to compare shared, VPS, dedicated, cloud, and managed WordPress hosting. Evaluate performance, security, support, renewal costs, migration risks, and provider terms with a practical comparison worksheet.
 - [IELTS Band Score Calculator: Calculate Your Overall Band and Check Your Requirements](https://eirvan.com/articles/ielts-band-score-calculator-overall-band-requirements): Calculate estimated IELTS Listening, Reading and overall band scores, understand official rounding, and review English-language requirements for Canada, the UK and Australia.
 - [What Is Spirituality? Meaning, Practices, and How to Begin](https://eirvan.com/articles/what-is-spirituality-meaning-practices-how-to-begin): Explore the meaning of spirituality, how it differs from religion, secular approaches, common spiritual practices, spiritual awakening, and what research says about spirituality and mental health.
@@ -18,7 +23,7 @@
 ## Governance & Trust
 - [Interactive Tools & Calculators](https://eirvan.com/tools)
 - [Digital Store](https://eirvan.com/store)
-- [Advertise &amp; Sponsor](https://eirvan.com/advertise)
+- [Advertise & Sponsor](https://eirvan.com/advertise)
 - [About & Masthead](https://eirvan.com/about)
 - [Editorial Policy](https://eirvan.com/editorial-policy)
 - [Corrections Policy](https://eirvan.com/corrections-policy)

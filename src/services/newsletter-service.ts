@@ -1,4 +1,4 @@
-import { getFirebaseAuth, getFirebaseDB } from './firebase-config';
+import { getFirebaseAuth, getFirebaseDB, getReaderFirebaseDB } from './firebase-config';
 import type {
   NewsletterActionResult,
   NewsletterSource,
@@ -182,7 +182,7 @@ export async function fetchReaderNewsletterStatus(
   if (!uid || !emailCheck.valid) return null;
   try {
     const [db, { doc, getDoc }] = await Promise.all([
-      getFirebaseDB(),
+      getReaderFirebaseDB(),
       import('firebase/firestore')
     ]);
     const id = computeNewsletterSubscriberId(emailCheck.email);
@@ -200,7 +200,7 @@ export async function unsubscribeSignedInReaderNewsletter(
   const emailCheck = validateNewsletterEmail(email);
   if (!emailCheck.valid) return null;
   const [db, { doc, getDoc, updateDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   const id = computeNewsletterSubscriberId(emailCheck.email);

@@ -24,6 +24,9 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({
   const [consentGranted, setConsentGranted] = useState(false);
   const [honeypot, setHoneypot] = useState('');
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [resultStatus, setResultStatus] = useState<'pending' | 'verified' | 'unsubscribed'>('pending');
+  const [emailDelivered, setEmailDelivered] = useState(false);
+  const [smtpConfigured, setSmtpConfigured] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [resultMessage, setResultMessage] = useState('');
   const [selectedTopics, setSelectedTopics] = useState<string[]>([
@@ -36,6 +39,9 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setStatus('idle');
+      setResultStatus('pending');
+      setEmailDelivered(false);
+      setSmtpConfigured(false);
       setEmail('');
       setConsentGranted(false);
       setHoneypot('');
@@ -88,6 +94,9 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({
 
     if (res.ok) {
       StorageService.addSubscriber(email);
+      setResultStatus(res.status || 'pending');
+      setEmailDelivered(Boolean(res.emailDelivered));
+      setSmtpConfigured(Boolean(res.smtpConfigured));
       setResultMessage(res.message);
       setStatus('success');
     } else {
@@ -140,13 +149,33 @@ export const SubscribeModal: React.FC<SubscribeModalProps> = ({
               <div className="w-12 h-12 bg-emerald-50 text-emerald-700 rounded-full flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-7 h-7" aria-hidden="true" />
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-2">
+                <span
+                  className={`inline-block px-2.5 py-0.5 rounded font-mono text-[11px] uppercase font-semibold ${
+                    resultStatus === 'verified'
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      : 'bg-amber-50 text-amber-900 border border-amber-200'
+                  }`}
+                >
+                  {resultStatus === 'verified'
+                    ? 'Confirmed Subscription'
+                    : 'Pending Confirmation'}
+                </span>
                 <h3 className="text-xl font-serif font-bold text-stone-900">
-                  Subscription Recorded
+                  {resultStatus === 'verified'
+                    ? 'Subscription Confirmed'
+                    : 'Subscription Request Recorded'}
                 </h3>
                 <p className="text-xs text-stone-600 max-w-sm mx-auto leading-relaxed">
                   <span className="font-semibold text-stone-900">{email}</span> — {resultMessage}
                 </p>
+                {resultStatus === 'pending' && !emailDelivered && (
+                  <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 max-w-sm mx-auto">
+                    {smtpConfigured
+                      ? 'Awaiting confirmation token verification. This request is not marked confirmed yet.'
+                      : 'No outbound email provider (SMTP/ESP) is configured on this server; confirmation emails are not dispatched yet and your request remains in Pending Confirmation status.'}
+                  </p>
+                )}
               </div>
 
               <div className="p-4 bg-[#FAF9F6] rounded-xl border border-stone-200 text-left text-xs text-stone-600 space-y-2">

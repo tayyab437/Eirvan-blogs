@@ -1,5 +1,5 @@
 import firebaseConfig from '../../firebase-applet-config.json';
-import { getFirebaseDB } from './firebase-config';
+import { getFirebaseDB, getReaderFirebaseDB } from './firebase-config';
 import type {
   ArticleComment,
   CommentModerationStatus,
@@ -179,7 +179,7 @@ export async function fetchMyCommentsForArticle(
   if (!safeUid || !safeArticleId) return [];
   try {
     const [db, { collection, getDocs, query, where, limit }] = await Promise.all([
-      getFirebaseDB(),
+      getReaderFirebaseDB(),
       import('firebase/firestore')
     ]);
     const snap = await getDocs(
@@ -215,7 +215,7 @@ export async function submitArticleComment(params: {
   }
 
   const [db, { doc, setDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
 
@@ -243,7 +243,7 @@ export async function deleteOwnComment(commentId: string): Promise<void> {
   const safeId = sanitizeCommunityId(commentId);
   if (!safeId) return;
   const [db, { doc, deleteDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   await deleteDoc(doc(db, 'articleComments', safeId));
@@ -264,7 +264,7 @@ export async function submitCommentReport(params: {
   }
 
   const [db, { doc, setDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   const id = `rpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;

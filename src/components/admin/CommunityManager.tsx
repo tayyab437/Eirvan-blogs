@@ -25,7 +25,7 @@ import type {
   ReaderProfile
 } from '../../types/community';
 import { DEFAULT_COMMUNITY_SETTINGS } from '../../data/communityDefaults';
-import { buildSubscribersCsv } from '../../utils/communitySecurity';
+import { buildSubscribersCsv, computeCommunityAnalytics } from '../../utils/communitySecurity';
 import {
   deleteCommentAdmin,
   fetchAllCommentsAdmin,
@@ -36,8 +36,9 @@ import {
   saveCommunitySettingsAdmin
 } from '../../services/comments-service';
 import {
-  dismissReaderDeletionRequestAdmin,
+  clearReaderDeletionRequestAdmin,
   fetchAllReaderProfilesAdmin,
+  purgeReaderFirestoreDataAdmin,
   setReaderSuspensionAdmin
 } from '../../services/reader-auth-service';
 import {
@@ -126,6 +127,18 @@ export const CommunityManager: React.FC<CommunityManagerProps> = ({
       unsubscribedCount: subscribers.filter(s => s.status === 'unsubscribed').length
     };
   }, [readers, comments, reports, subscribers]);
+
+  const analytics = useMemo(
+    () =>
+      computeCommunityAnalytics({
+        comments,
+        subscribers,
+        preferredCategoryLists: readers
+          .filter(r => r.status === 'active')
+          .map(r => r.preferredCategories || [])
+      }),
+    [comments, subscribers, readers]
+  );
 
   const filteredComments = useMemo(() => {
     if (commentFilter === 'all') return comments;
@@ -217,14 +230,31 @@ export const CommunityManager: React.FC<CommunityManagerProps> = ({
     }
   };
 
-  const handleClearReaderProfile = async (uid: string) => {
+  const handlePurgeReaderData = async (uid: string) => {
     setActionError('');
     try {
-      await dismissReaderDeletionRequestAdmin(uid);
+      const result = await purgeReaderFirestoreDataAdmin(uid);
       setReaders(prev => prev.filter(r => r.uid !== uid));
-      onNotify?.('Reader profile record cleared.');
+      onNotify?.(
+        `Purged ${result.deletedDocs} Firestore reader document(s). Remove Firebase Auth account in Firebase Console if required.`
+      );
     } catch (err) {
-      reportActionError(err, 'Unable to remove reader profile record.');
+      reportActionError(err, 'Unable to purge reader Firestore data.');
+    }
+  };
+
+  const handleDismissDeletionRequest = async (uid: string) => {
+    setActionError('');
+    try {
+      await clearReaderDeletionRequestAdmin(uid);
+      setReaders(prev =>
+        prev.map(r =>
+          r.uid === uid ? { ...r, deletionRequested: false, deletionRequestedAt: '' } : r
+        )
+      );
+      onNotify?.('Reader deletion request dismissed.');
+    } catch (err) {
+      reportActionError(err, 'Unable to dismiss deletion request.');
     }
   };
 
@@ -341,6 +371,73 @@ export const CommunityManager: React.FC<CommunityManagerProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh Data</span>
           </button>
+        </div>
+      </div>
+
+      {/* Engagement Analytics Breakdown */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white border border-stone-200 rounded-xl p-4 space-y-2">
+          <div className="flex items-center justify-between text-[11px] font-mono uppercase text-stone-500">
+            <span>Top Discussed Articles</span>
+            <span>
+              {analytics.decidedCommentsCount > 0
+                ? `${analytics.commentApprovalRatePct}% approved`
+                : 'No decisions'}
+            </span>
+          </div>
+          {analytics.topDiscussedArticles.length === 0 ? (
+            <p className="text-xs text-stone-500">No article discussions yet.</p>
+          ) : (
+            <ul className="space-y-1 text-xs">
+              {analytics.topDiscussedArticles.map(item => (
+                <li key={item.articleId} className="flex items-center justify-between gap-2">
+                  <span className="truncate text-stone-800 font-medium">{item.articleTitle}</span>
+                  <span className="font-mono text-[11px] text-stone-500 shrink-0">
+                    {item.approvedCount}a / {item.pendingCount}p
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="bg-white border border-stone-200 rounded-xl p-4 space-y-2">
+          <div className="text-[11px] font-mono uppercase text-stone-500">
+            Active Subscribers by Source
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            {analytics.newsletterBySource.map(item => (
+              <div
+                key={item.source}
+                className="flex items-center justify-between px-2.5 py-1.5 rounded bg-[#FAF9F6] border border-stone-100"
+              >
+                <span className="capitalize text-stone-700">{item.source}</span>
+                <span className="font-mono font-semibold text-stone-900 tabular-nums">
+                  {item.count}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-white border border-stone-200 rounded-xl p-4 space-y-2">
+          <div className="text-[11px] font-mono uppercase text-stone-500">
+            Reader Preferred Topics
+          </div>
+          {analytics.topReaderTopics.length === 0 ? (
+            <p className="text-xs text-stone-500">No reader topic preferences saved yet.</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {analytics.topReaderTopics.map(item => (
+                <span
+                  key={item.topic}
+                  className="px-2 py-1 rounded bg-[#FAF9F6] border border-stone-200 text-[11px] text-stone-800 font-medium"
+                >
+                  {item.topic} ({item.readerCount})
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -649,13 +746,22 @@ export const CommunityManager: React.FC<CommunityManagerProps> = ({
                     )}
                   </button>
                   {reader.deletionRequested && (
-                    <button
-                      type="button"
-                      onClick={() => handleClearReaderProfile(reader.uid)}
-                      className="px-3 py-1.5 border border-rose-200 text-rose-700 text-xs font-semibold rounded-lg cursor-pointer"
-                    >
-                      Clear Profile Doc
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handlePurgeReaderData(reader.uid)}
+                        className="px-3 py-1.5 border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold rounded-lg cursor-pointer"
+                      >
+                        Purge Firestore Data
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDismissDeletionRequest(reader.uid)}
+                        className="px-3 py-1.5 border border-stone-200 text-stone-700 hover:bg-stone-50 text-xs font-semibold rounded-lg cursor-pointer"
+                      >
+                        Dismiss Request
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

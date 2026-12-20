@@ -34,8 +34,6 @@ const DIST_DIR = path.join(process.cwd(), 'dist');
 const PUBLIC_DIR = path.join(process.cwd(), 'public');
 const EXPECTED_GSC_TOKEN = '2FXIRjx9IQVyHM4q5jOs7ORKPBpVVwRL3NjSBxP5ZXQ';
 const TRUST_STATIC_ROUTES = [
-  'tools',
-  'store',
   'about',
   'editorial-policy',
   'corrections-policy',
@@ -125,6 +123,9 @@ function simulateHtaccessRequest(
         if (!resolveDistFile(relPath)) condsOk = false;
       } else if (c.includes('%{REQUEST_FILENAME} -d')) {
         if (!resolveDistDir(relPath)) condsOk = false;
+      } else if (c.includes('%{REQUEST_FILENAME}/index.html !-f')) {
+        const cleanDir = relPath.replace(/\/+$/, '');
+        if (resolveDistFile(`${cleanDir}/index.html`)) condsOk = false;
       } else if (c.includes('%{REQUEST_FILENAME}/index.html -f')) {
         const cleanDir = relPath.replace(/\/+$/, '');
         if (!resolveDistFile(`${cleanDir}/index.html`)) condsOk = false;
@@ -316,8 +317,15 @@ async function runSeoVerification() {
     const pFile = path.join(DIST_DIR, staticRoute, 'index.html');
     assert.ok(fs.existsSync(pFile), `Missing static HTML for /${staticRoute}`);
     const html = fs.readFileSync(pFile, 'utf8');
-    assert.ok(html.includes('<meta name="robots" content="index, follow'), `Trust/catalog page /${staticRoute} must remain index, follow`);
-    assert.ok(html.includes(`https://eirvan.com/${staticRoute}`), `Trust/catalog page /${staticRoute} missing canonical`);
+    assert.ok(html.includes('<meta name="robots" content="index, follow'), `Trust page /${staticRoute} must remain index, follow`);
+    assert.ok(html.includes(`https://eirvan.com/${staticRoute}`), `Trust page /${staticRoute} missing canonical`);
+  }
+
+  for (const dirRoute of ['tools', 'store'] as const) {
+    const pFile = path.join(DIST_DIR, dirRoute, 'index.html');
+    assert.ok(fs.existsSync(pFile), `Missing static HTML for /${dirRoute}`);
+    const html = fs.readFileSync(pFile, 'utf8');
+    assert.ok(html.includes(`https://eirvan.com/${dirRoute}`), `Directory page /${dirRoute} missing canonical`);
   }
 
   const notFoundHtml = fs.readFileSync(path.join(DIST_DIR, '404.html'), 'utf8');
@@ -452,10 +460,17 @@ async function runSeoVerification() {
       assert.ok(authHtml.includes('Published Dispatches (0)'));
     }
 
+    const emptyToolsHtml = fs.readFileSync(path.join(tmpEmptyDir, 'tools', 'index.html'), 'utf8');
+    const emptyStoreHtml = fs.readFileSync(path.join(tmpEmptyDir, 'store', 'index.html'), 'utf8');
+    assert.ok(emptyToolsHtml.includes('<meta name="robots" content="noindex, follow"'), 'Case A: empty /tools must emit noindex, follow');
+    assert.ok(emptyStoreHtml.includes('<meta name="robots" content="noindex, follow"'), 'Case A: empty /store must emit noindex, follow');
+
     const emptySitemap = fs.readFileSync(path.join(tmpEmptyDir, 'sitemap.xml'), 'utf8');
     const emptyRss = fs.readFileSync(path.join(tmpEmptyDir, 'rss.xml'), 'utf8');
     const emptyLocs = [...emptySitemap.matchAll(/<loc>(https:\/\/eirvan\.com[^<]*)<\/loc>/g)];
-    assert.equal(emptyLocs.length, TRUST_STATIC_ROUTES.length, 'Case A: 0-article sitemap must list only trust/catalog routes');
+    assert.equal(emptyLocs.length, TRUST_STATIC_ROUTES.length, 'Case A: 0-article/0-tool/0-product sitemap must list only trust routes');
+    assert.equal(emptySitemap.includes('https://eirvan.com/tools</loc>'), false, 'Case A: empty sitemap must exclude /tools');
+    assert.equal(emptySitemap.includes('https://eirvan.com/store</loc>'), false, 'Case A: empty sitemap must exclude /store');
     assert.equal(emptySitemap.includes('/articles/'), false);
     assert.equal(emptyRss.includes('<item>'), false);
 
@@ -672,6 +687,7 @@ async function runSeoVerification() {
 
     const popTools = fs.readFileSync(path.join(tmpPopulatedDir, 'tools', 'index.html'), 'utf8');
     assert.ok(popTools.includes('<link rel="canonical" href="https://eirvan.com/tools"'));
+    assert.ok(popTools.includes('<meta name="robots" content="index, follow'), 'Case B: populated /tools must emit index, follow');
     assert.ok(popTools.includes('Enabled Alpha Calculator'), 'Case B: /tools must display first enabled tool');
     assert.ok(popTools.includes('Enabled Beta Estimator'), 'Case B: /tools must display second enabled tool on same article');
     assert.ok(popTools.includes(`/articles/${approvedOne.slug}#tool-tool-enabled-alpha`), 'Case B: /tools must link directly to tool anchor in article');
@@ -681,6 +697,7 @@ async function runSeoVerification() {
 
     const popStore = fs.readFileSync(path.join(tmpPopulatedDir, 'store', 'index.html'), 'utf8');
     assert.ok(popStore.includes('<link rel="canonical" href="https://eirvan.com/store"'));
+    assert.ok(popStore.includes('<meta name="robots" content="index, follow'), 'Case B: populated /store must emit index, follow');
     assert.ok(popStore.includes('Published Architecture Playbook 2026'), 'Case B: /store must display published digital product');
     assert.equal(fs.existsSync(path.join(tmpPopulatedDir, 'store', 'published-guide-2026', 'index.html')), true, 'Case B: published product detail HTML must exist');
     assert.equal(fs.existsSync(path.join(tmpPopulatedDir, 'store', 'secret-draft-ebook-2026')), false, 'Case B: draft product detail folder must NOT exist');
@@ -743,6 +760,32 @@ async function runSeoVerification() {
   assert.ok(
     buildRouteHeadMetadata({ path: '/category/technology', pathname: '/category/technology', search: '', queryParams: {}, routeType: 'category', param: 'technology', page: 1 }, { categoryArticleCount: 2 }).robots.startsWith('index, follow')
   );
+  const unknownCatHead = buildRouteHeadMetadata(
+    { path: '/category/does-not-exist', pathname: '/category/does-not-exist', search: '', queryParams: {}, routeType: 'category', param: 'does-not-exist', page: 1 },
+    { categoryArticleCount: 0 }
+  );
+  assert.equal(unknownCatHead.robots, 'noindex, nofollow');
+  assert.equal(unknownCatHead.canonicalUrl, 'https://eirvan.com/404.html');
+  assert.equal(unknownCatHead.title, 'Page Not Found (404) | EIRVAN');
+  const outOfRangeCatHead = buildRouteHeadMetadata(
+    { path: '/category/technology/page/99', pathname: '/category/technology/page/99', search: '', queryParams: {}, routeType: 'category', param: 'technology', page: 99 },
+    { categoryArticleCount: 2, totalPages: 1 }
+  );
+  assert.equal(outOfRangeCatHead.robots, 'noindex, nofollow');
+  assert.equal(outOfRangeCatHead.canonicalUrl, 'https://eirvan.com/404.html');
+  const dynamicCustomCatHub = {
+    ...CATEGORY_HUBS[0],
+    id: 'cat-climate-systems',
+    slug: 'climate-systems',
+    name: 'Climate Systems',
+    shortLabel: 'Climate'
+  };
+  const dynamicCustomCatHead = buildRouteHeadMetadata(
+    { path: '/category/climate-systems', pathname: '/category/climate-systems', search: '', queryParams: {}, routeType: 'category', param: 'climate-systems', page: 1 },
+    { categoryArticleCount: 1, totalPages: 1, categories: [...CATEGORY_HUBS, dynamicCustomCatHub] }
+  );
+  assert.equal(dynamicCustomCatHead.canonicalUrl, 'https://eirvan.com/category/climate-systems');
+  assert.ok(dynamicCustomCatHead.robots.startsWith('index, follow'));
   assert.equal(
     buildRouteHeadMetadata({ path: '/author/evelyn-vance', pathname: '/author/evelyn-vance', search: '', queryParams: {}, routeType: 'author', param: 'evelyn-vance' }, { author: AUTHORS[0], authorArticleCount: 0 }).robots,
     'noindex, follow'
@@ -750,25 +793,31 @@ async function runSeoVerification() {
   assert.ok(
     buildRouteHeadMetadata({ path: '/author/evelyn-vance', pathname: '/author/evelyn-vance', search: '', queryParams: {}, routeType: 'author', param: 'evelyn-vance' }, { author: AUTHORS[0], authorArticleCount: 1 }).robots.startsWith('index, follow')
   );
-  const toolsHead = buildRouteHeadMetadata({
-    path: '/tools',
-    pathname: '/tools',
-    search: '',
-    queryParams: {},
-    routeType: 'tools'
-  });
+  const emptyToolsHead = buildRouteHeadMetadata(
+    { path: '/tools', pathname: '/tools', search: '', queryParams: {}, routeType: 'tools' },
+    { toolCount: 0 }
+  );
+  assert.equal(emptyToolsHead.robots, 'noindex, follow');
+
+  const toolsHead = buildRouteHeadMetadata(
+    { path: '/tools', pathname: '/tools', search: '', queryParams: {}, routeType: 'tools' },
+    { toolCount: 1 }
+  );
   assert.equal(toolsHead.canonicalUrl, 'https://eirvan.com/tools');
   assert.ok(toolsHead.robots.startsWith('index, follow'));
   assert.ok(toolsHead.schemas.some((s: any) => s?.['@type'] === 'CollectionPage'));
   assert.ok(toolsHead.schemas.some((s: any) => s?.['@type'] === 'BreadcrumbList'));
 
-  const storeHead = buildRouteHeadMetadata({
-    path: '/store',
-    pathname: '/store',
-    search: '',
-    queryParams: {},
-    routeType: 'products'
-  });
+  const emptyStoreHead = buildRouteHeadMetadata(
+    { path: '/store', pathname: '/store', search: '', queryParams: {}, routeType: 'products' },
+    { storeItemCount: 0 }
+  );
+  assert.equal(emptyStoreHead.robots, 'noindex, follow');
+
+  const storeHead = buildRouteHeadMetadata(
+    { path: '/store', pathname: '/store', search: '', queryParams: {}, routeType: 'products' },
+    { storeItemCount: 1, productCount: 1 }
+  );
   assert.equal(storeHead.canonicalUrl, 'https://eirvan.com/store');
   assert.ok(storeHead.robots.startsWith('index, follow'));
   assert.ok(storeHead.schemas.some((s: any) => s?.['@type'] === 'CollectionPage'));
@@ -812,6 +861,35 @@ async function runSeoVerification() {
   assert.ok(approvedSitemap.includes('https://eirvan.com/category/technology'));
   assert.ok(approvedSitemap.includes('https://eirvan.com/author/evelyn-vance'));
   assert.ok(approvedRss.includes('<item>'), 'Approved catalog must emit RSS items');
+
+  const customSitemap = generateSitemapXml(
+    [
+      ...signedArticles,
+      {
+        ...signedArticles[0],
+        id: 'art-custom-cat-test',
+        slug: 'custom-category-dispatch',
+        category: 'Climate Systems',
+        canonicalUrl: 'https://eirvan.com/articles/custom-category-dispatch'
+      }
+    ],
+    {
+      categories: [
+        ...CATEGORY_HUBS,
+        {
+          ...CATEGORY_HUBS[0],
+          id: 'cat-climate-systems',
+          slug: 'climate-systems',
+          name: 'Climate Systems',
+          shortLabel: 'Climate'
+        }
+      ]
+    }
+  );
+  assert.ok(
+    customSitemap.includes('https://eirvan.com/category/climate-systems</loc>'),
+    'Dynamic custom category with published article must appear in sitemap'
+  );
 
   assert.equal(isIndexableRobotsDirective('index, follow'), true);
   assert.equal(isIndexableRobotsDirective('NOINDEX, FOLLOW'), false);
@@ -905,18 +983,44 @@ async function runSeoVerification() {
   });
 
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'article-ssr.php')), 'dist/api/article-ssr.php must exist for newly published Firestore articles');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'category-ssr.php')), 'dist/api/category-ssr.php must exist for dynamic Firestore categories');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'lib', 'categories-firestore.php')), 'dist/api/lib/categories-firestore.php must exist for PHP SSR category resolution');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'tools-ssr.php')), 'dist/api/tools-ssr.php must exist for live public interactive tools SSR');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'product-ssr.php')), 'dist/api/product-ssr.php must exist for live Digital Store SSR');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'product-upload.php')), 'dist/api/product-upload.php must exist');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'product-download.php')), 'dist/api/product-download.php must exist');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'product-file-delete.php')), 'dist/api/product-file-delete.php must exist');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'lib', 'firebase-auth.php')), 'dist/api/lib/firebase-auth.php must exist');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'lib', 'media-security.php')), 'dist/api/lib/media-security.php must exist');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'list.php')), 'dist/api/list.php must exist');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'upload.php')), 'dist/api/upload.php must exist');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'delete.php')), 'dist/api/delete.php must exist');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'feed-dynamic.php')), 'dist/api/feed-dynamic.php must exist for live sitemaps/RSS');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'sponsorship-track.php')), 'dist/api/sponsorship-track.php must exist for sponsorship click tracking');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'sponsorship-inquiry.php')), 'dist/api/sponsorship-inquiry.php must exist for public partner inquiries');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'firebase-public-config.json')), 'dist/api/firebase-public-config.json must exist for PHP Firestore queries');
+  const distMediaHtaccessPath = path.join(DIST_DIR, 'uploads', 'media', '.htaccess');
+  assert.ok(fs.existsSync(distMediaHtaccessPath), 'dist/uploads/media/.htaccess must exist for script execution protection');
+  const distMediaHtaccess = fs.readFileSync(distMediaHtaccessPath, 'utf8');
+  assert.equal(distMediaHtaccess.toLowerCase().includes('noindex'), false, 'uploads/media/.htaccess must preserve public image search indexing');
 
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/').status, 200);
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/protected-products/files/test/doc.pdf').status, 403);
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/uploads/media/shell.php').status, 403);
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/uploads/media/2026/12/payload.php.jpg').status, 403);
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/uploads/media/.htaccess').status, 403);
+  for (const mediaSampleUrl of [
+    'https://eirvan.com/uploads/media/2026/12/hero-photo.jpg',
+    'https://eirvan.com/uploads/media/2026/12/legacy-photo.jfif',
+    'https://eirvan.com/uploads/media/2026/12/diagram.webp',
+    'https://eirvan.com/uploads/media/2026/12/clip.mp4'
+  ]) {
+    assert.notEqual(
+      simulateHtaccessRequest(htaccess, mediaSampleUrl).status,
+      403,
+      `Public media asset ${mediaSampleUrl} must not be blocked by root .htaccess`
+    );
+  }
   assert.deepEqual(simulateHtaccessRequest(htaccess, 'https://eirvan.com/products'), {
     status: 301,
     location: 'https://eirvan.com/store'
@@ -926,6 +1030,10 @@ async function runSeoVerification() {
     location: 'https://eirvan.com/store/sample-pack'
   });
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/store').servedFile, 'api/product-ssr.php');
+  assert.equal(
+    simulateHtaccessRequest(htaccess, 'https://eirvan.com/store/affiliate/sample-item').servedFile,
+    'api/product-ssr.php?type=affiliate&slug=sample-item'
+  );
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/store/sample-pack').servedFile, 'api/product-ssr.php?slug=sample-pack');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/tools').servedFile, 'api/tools-ssr.php');
   assert.deepEqual(simulateHtaccessRequest(htaccess, 'https://eirvan.com/tools/'), {
@@ -933,6 +1041,18 @@ async function runSeoVerification() {
     location: 'https://eirvan.com/tools'
   });
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/category/technology').servedFile, 'category/technology/index.html');
+  assert.equal(
+    simulateHtaccessRequest(htaccess, 'https://eirvan.com/category/dynamic-custom-desk').servedFile,
+    'api/category-ssr.php?slug=dynamic-custom-desk'
+  );
+  assert.equal(
+    simulateHtaccessRequest(htaccess, 'https://eirvan.com/category/dynamic-custom-desk/page/2').servedFile,
+    'api/category-ssr.php?slug=dynamic-custom-desk&page=2'
+  );
+  assert.deepEqual(simulateHtaccessRequest(htaccess, 'https://eirvan.com/category/dynamic-custom-desk/'), {
+    status: 301,
+    location: 'https://eirvan.com/category/dynamic-custom-desk'
+  });
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/about').servedFile, 'about/index.html');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/advertise').servedFile, 'advertise/index.html');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/sponsor').servedFile, 'index.html');
@@ -941,6 +1061,7 @@ async function runSeoVerification() {
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/sitemap.xml').servedFile, 'api/feed-dynamic.php?type=sitemap');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/rss.xml').servedFile, 'api/feed-dynamic.php?type=rss');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/api/article-ssr.php').servedFile, 'api/article-ssr.php');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/api/category-ssr.php').servedFile, 'api/category-ssr.php');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/api/tools-ssr.php').servedFile, 'api/tools-ssr.php');
   if (distArticleSlugs.length > 0) {
     assert.equal(

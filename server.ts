@@ -18,7 +18,8 @@ import {
   readProtectedManifestSafe,
 } from './src/utils/protectedStorageDev';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const PUBLIC_MEDIA_DIR = path.resolve(__dirname, 'public', 'uploads', 'media');
 const DIST_MEDIA_DIR = path.resolve(__dirname, 'dist', 'uploads', 'media');
 const PROTECTED_PRODUCTS_DIR = path.resolve(__dirname, 'public', 'protected-products');
@@ -40,6 +41,7 @@ const ALLOWED_MEDIA_MIME_TO_EXT: Record<string, { ext: string; mediaType: 'image
 const EXT_TO_MIME: Record<string, { mimeType: string; mediaType: 'image' | 'video' }> = {
   '.jpg': { mimeType: 'image/jpeg', mediaType: 'image' },
   '.jpeg': { mimeType: 'image/jpeg', mediaType: 'image' },
+  '.jfif': { mimeType: 'image/jpeg', mediaType: 'image' },
   '.png': { mimeType: 'image/png', mediaType: 'image' },
   '.webp': { mimeType: 'image/webp', mediaType: 'image' },
   '.avif': { mimeType: 'image/avif', mediaType: 'image' },
@@ -49,6 +51,124 @@ const EXT_TO_MIME: Record<string, { mimeType: string; mediaType: 'image' | 'vide
   '.mov': { mimeType: 'video/quicktime', mediaType: 'video' },
   '.ogv': { mimeType: 'video/ogg', mediaType: 'video' }
 };
+
+function hasCompoundDangerousMediaExt(fileName: string): boolean {
+  return /\.(?:php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|msi|dll|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs|ts|ini|htpasswd|htaccess)\./i.test(
+    fileName
+  );
+}
+
+function hasActiveMediaContentMarkers(buffer: Buffer): boolean {
+  const latin = buffer.toString('latin1');
+  return /(?:<\?php|<\?=|<script\b|<iframe\b|<svg(?:\s|>)|<!DOCTYPE\s+html|<html\b)/i.test(latin);
+}
+
+function validateMediaBufferMagic(buffer: Buffer, mimeType: string): string | null {
+  if (buffer.length === 0) return 'Empty upload payload.';
+  if (hasActiveMediaContentMarkers(buffer)) {
+    return 'Rejected payload containing active script or markup markers.';
+  }
+  switch (mimeType) {
+    case 'image/jpeg':
+      if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff || buffer[3] < 0xc0) {
+        return 'File content does not match JPEG signature.';
+      }
+      return null;
+    case 'image/png':
+      if (
+        buffer.length < 16 ||
+        !buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ||
+        buffer.subarray(12, 16).toString('ascii') !== 'IHDR'
+      ) {
+        return 'File content does not match PNG+IHDR signature.';
+      }
+      return null;
+    case 'image/gif': {
+      const hdr = buffer.subarray(0, 6).toString('ascii');
+      if (buffer.length < 13 || (hdr !== 'GIF87a' && hdr !== 'GIF89a')) {
+        return 'File content does not match GIF signature.';
+      }
+      return null;
+    }
+    case 'image/webp':
+      if (
+        buffer.length < 16 ||
+        buffer.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+        buffer.subarray(8, 12).toString('ascii') !== 'WEBP' ||
+        !['VP8 ', 'VP8L', 'VP8X'].includes(buffer.subarray(12, 16).toString('ascii'))
+      ) {
+        return 'File content does not match WebP RIFF/WEBP signature.';
+      }
+      return null;
+    case 'image/avif': {
+      if (buffer.length < 16 || buffer.subarray(4, 8).toString('ascii') !== 'ftyp') {
+        return 'File content does not match AVIF container signature.';
+      }
+      const ftypSize = buffer.readUInt32BE(0);
+      if (ftypSize < 16 || ftypSize > 512) {
+        return 'AVIF ftyp box size is invalid.';
+      }
+      const majorBrand = buffer.subarray(8, 12).toString('ascii');
+      const compatibleBrands: string[] = [];
+      const brandLimit = Math.min(ftypSize, buffer.length);
+      for (let off = 16; off + 4 <= brandLimit; off += 4) {
+        compatibleBrands.push(buffer.subarray(off, off + 4).toString('ascii'));
+      }
+      const hasAvifBrand =
+        majorBrand === 'avif' ||
+        majorBrand === 'avis' ||
+        compatibleBrands.includes('avif') ||
+        compatibleBrands.includes('avis');
+      if (!hasAvifBrand || !['avif', 'avis', 'mif1', 'msf1'].includes(majorBrand)) {
+        return 'File content does not match AVIF ftyp brand signature.';
+      }
+      if (buffer.length >= ftypSize + 8) {
+        const nextBox = buffer.subarray(ftypSize + 4, ftypSize + 8).toString('ascii');
+        if (!['meta', 'mdat', 'moov', 'free', 'skip', 'uuid', 'iprp', 'pitm'].includes(nextBox)) {
+          return 'AVIF payload does not contain a valid ISO BMFF box after ftyp.';
+        }
+      }
+      return null;
+    }
+    case 'video/mp4': {
+      const brand = buffer.subarray(8, 12).toString('ascii');
+      if (buffer.length < 12 || buffer.subarray(4, 8).toString('ascii') !== 'ftyp' || brand === 'qt  ') {
+        return 'File content does not match MP4 ftyp signature.';
+      }
+      return null;
+    }
+    case 'video/quicktime': {
+      if (buffer.length < 8) return 'File content is too small for MOV.';
+      const boxType = buffer.subarray(4, 8).toString('ascii');
+      if (!['ftyp', 'moov', 'wide', 'mdat', 'free', 'skip', 'pnot'].includes(boxType)) {
+        return 'File content does not match QuickTime MOV signature.';
+      }
+      return null;
+    }
+    case 'video/webm': {
+      if (buffer.length < 16 || !buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) {
+        return 'File content does not match WebM EBML signature.';
+      }
+      const headerSlice = buffer.subarray(0, 128).toString('latin1');
+      const docMatch = /\x42\x82([\x81-\x8F])([^\x00]{4,15})/.exec(headerSlice);
+      if (!docMatch) {
+        return 'EBML container is missing a valid DocType element.';
+      }
+      const docLen = docMatch[1].charCodeAt(0) & 0x7f;
+      if (docMatch[2].slice(0, docLen).toLowerCase() !== 'webm') {
+        return 'EBML DocType is not webm.';
+      }
+      return null;
+    }
+    case 'video/ogg':
+      if (buffer.length < 5 || !buffer.subarray(0, 5).equals(Buffer.from([0x4f, 0x67, 0x67, 0x53, 0x00]))) {
+        return 'File content does not match OGG/OGV signature.';
+      }
+      return null;
+    default:
+      return `Unsupported media MIME type: ${mimeType}`;
+  }
+}
 
 const AUTHORIZED_ADMIN_EMAILS = new Set([
   'ashfaqtayyab318@gmail.com',
@@ -74,57 +194,579 @@ function getAdminFirebaseConfig(): { projectId: string; databaseId: string } | n
   }
 }
 
-async function isEmailInFirestoreAdminWhitelist(
-  projectId: string,
-  databaseId: string,
-  emailLower: string,
-  idToken: string
-): Promise<boolean> {
-  try {
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/adminEmails/${encodeURIComponent(emailLower)}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${idToken}` }
-    });
-    if (!res.ok) return false;
-    const docData = (await res.json()) as { fields?: { email?: { stringValue?: string } } };
-    const storedEmail = docData?.fields?.email?.stringValue?.trim().toLowerCase();
-    return storedEmail === emailLower;
-  } catch {
-    return false;
-  }
+export type StaffCanonicalRole = 'super_admin' | 'admin' | 'admin_editor' | 'editor';
+
+interface VerifiedStaffCaller {
+  uid: string;
+  email: string;
+  canonicalRole: StaffCanonicalRole;
+  canPublish: boolean;
+  canManageMedia: boolean;
+  canUploadMedia: boolean;
 }
 
-async function verifyAdminBearerToken(req: express.Request): Promise<{ uid: string; email: string } | null> {
+export async function resolveStaffAccessFromFirestore(
+  projectId: string,
+  databaseId: string,
+  uid: string,
+  emailLower: string,
+  adminClaim: boolean,
+  idToken: string
+): Promise<{
+  canonicalRole: StaffCanonicalRole;
+  canPublish: boolean;
+  canManageMedia: boolean;
+  canUploadMedia: boolean;
+} | null> {
+  if (emailLower === 'ashfaqtayyab318@gmail.com') {
+    return { canonicalRole: 'super_admin', canPublish: true, canManageMedia: true, canUploadMedia: true };
+  }
+
+  const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents`;
+  const headers = { Authorization: `Bearer ${idToken}`, Accept: 'application/json' };
+
+  const [userRes, emailRes] = await Promise.all([
+    fetch(`${base}/adminUsers/${encodeURIComponent(uid)}`, { headers }).catch(() => null),
+    fetch(`${base}/adminEmails/${encodeURIComponent(emailLower)}`, { headers }).catch(() => null),
+  ]);
+
+  if (!userRes || (userRes.status !== 200 && userRes.status !== 404)) {
+    return null;
+  }
+  if (!emailRes || (emailRes.status !== 200 && emailRes.status !== 404)) {
+    return null;
+  }
+
+  let userFields: Record<string, any> | null = null;
+  if (userRes.status === 200) {
+    const docData = (await userRes.json().catch(() => null)) as { fields?: Record<string, any> } | null;
+    if (!docData?.fields || typeof docData.fields !== 'object') {
+      return null;
+    }
+    userFields = docData.fields;
+  }
+  if (userFields) {
+    const uBoundUid = String(userFields.uid?.stringValue || '').trim();
+    const uEmail = String(userFields.email?.stringValue || '').trim().toLowerCase();
+    const uStatus = String(userFields.status?.stringValue || '').trim().toLowerCase();
+    if (uBoundUid && uBoundUid !== uid) return null;
+    if (uEmail && uEmail !== emailLower) return null;
+    if (uStatus !== 'active') return null;
+  }
+
+  let emailFields: Record<string, any> | null = null;
+  if (emailRes.status === 200) {
+    const docData = (await emailRes.json().catch(() => null)) as { fields?: Record<string, any> } | null;
+    if (!docData?.fields || typeof docData.fields !== 'object') {
+      return null;
+    }
+    emailFields = docData.fields;
+  }
+  if (emailFields) {
+    const storedEmail = String(emailFields.email?.stringValue || '').trim().toLowerCase();
+    const boundUid = String(emailFields.uid?.stringValue || '').trim();
+    const eStatus = String(emailFields.status?.stringValue || 'invited').trim().toLowerCase() || 'invited';
+    if (!storedEmail || storedEmail !== emailLower) return null;
+    if (boundUid && boundUid !== uid) return null;
+    if (eStatus !== 'invited' && eStatus !== 'active') return null;
+  }
+
+  if (userFields) {
+    const uRole = String(userFields.role?.stringValue || '').trim().toLowerCase();
+    if (uRole !== 'super_admin' && uRole !== 'admin' && uRole !== 'admin_editor' && uRole !== 'editor') {
+      return null;
+    }
+    const canManageMedia =
+      uRole !== 'editor'
+        ? true
+        : Boolean(userFields.canManageMedia?.booleanValue);
+    const canUploadMedia =
+      canManageMedia ||
+      (uRole === 'editor' && Boolean(userFields.canUploadMedia?.booleanValue));
+    return {
+      canonicalRole: uRole,
+      canPublish: uRole !== 'editor' ? true : Boolean(userFields.canPublish?.booleanValue),
+      canManageMedia,
+      canUploadMedia,
+    };
+  }
+
+  if (emailFields) {
+    const eRole = String(emailFields.role?.stringValue || '').trim().toLowerCase();
+    if (eRole !== 'admin' && eRole !== 'admin_editor' && eRole !== 'editor') {
+      return null;
+    }
+    const canManageMedia =
+      eRole !== 'editor'
+        ? true
+        : Boolean(emailFields.canManageMedia?.booleanValue);
+    const canUploadMedia =
+      canManageMedia ||
+      (eRole === 'editor' && Boolean(emailFields.canUploadMedia?.booleanValue));
+    return {
+      canonicalRole: eRole,
+      canPublish: eRole === 'editor' ? Boolean(emailFields.canPublish?.booleanValue) : true,
+      canManageMedia,
+      canUploadMedia,
+    };
+  }
+
+  if (adminClaim || AUTHORIZED_ADMIN_EMAILS.has(emailLower)) {
+    return { canonicalRole: 'admin', canPublish: true, canManageMedia: true, canUploadMedia: true };
+  }
+
+  const legacyRes = await fetch(`${base}/admins/${encodeURIComponent(uid)}`, { headers }).catch(() => null);
+  if (!legacyRes || (legacyRes.status !== 200 && legacyRes.status !== 404)) {
+    return null;
+  }
+  if (legacyRes.status === 200) {
+    const docData = (await legacyRes.json().catch(() => null)) as { fields?: Record<string, any> } | null;
+    if (!docData?.fields || typeof docData.fields !== 'object') return null;
+    const storedEmail = String(docData.fields.email?.stringValue || '').trim().toLowerCase();
+    const legacyRole = String(docData.fields.role?.stringValue || 'admin').trim().toLowerCase();
+    const legacyStatus = String(docData.fields.status?.stringValue || '').trim().toLowerCase();
+    if (legacyStatus && legacyStatus !== 'active') return null;
+    if (storedEmail === emailLower) {
+      const canonical: StaffCanonicalRole =
+        legacyRole === 'editor' ? 'editor' : legacyRole === 'admin_editor' ? 'admin_editor' : 'admin';
+      const canManageMedia =
+        canonical !== 'editor'
+          ? true
+          : Boolean(docData.fields.canManageMedia?.booleanValue);
+      const canUploadMedia =
+        canManageMedia ||
+        (canonical === 'editor' && Boolean(docData.fields.canUploadMedia?.booleanValue));
+      return {
+        canonicalRole: canonical,
+        canPublish: canonical !== 'editor' ? true : Boolean(docData.fields.canPublish?.booleanValue),
+        canManageMedia,
+        canUploadMedia,
+      };
+    }
+  }
+
+  return null;
+}
+
+interface StaffVerifierDeps {
+  getConfig?: () => { projectId: string; databaseId: string } | null;
+  verifyIdToken?: (
+    token: string,
+    projectId: string
+  ) => Promise<{ uid: string; email?: string; email_verified?: boolean; admin?: boolean } | null>;
+}
+
+async function verifyStaffBearerToken(
+  req: express.Request,
+  allowedRoles: StaffCanonicalRole[] = ['super_admin', 'admin'],
+  deps: StaffVerifierDeps = {}
+): Promise<VerifiedStaffCaller | null> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) return null;
 
-  const fbConfig = getAdminFirebaseConfig();
+  const fbConfig = (deps.getConfig || getAdminFirebaseConfig)();
   if (!fbConfig) return null;
 
-  const adminApp =
-    getAdminApps().length > 0
-      ? getAdminApp()
-      : initializeAdminApp({ projectId: fbConfig.projectId });
-  const decoded = await getAdminAuth(adminApp).verifyIdToken(token);
+  const decoded = deps.verifyIdToken
+    ? await deps.verifyIdToken(token, fbConfig.projectId)
+    : await (() => {
+        const adminApp =
+          getAdminApps().length > 0
+            ? getAdminApp()
+            : initializeAdminApp({ projectId: fbConfig.projectId });
+        return getAdminAuth(adminApp).verifyIdToken(token);
+      })();
   if (!decoded || !decoded.email || decoded.email_verified !== true) return null;
 
   const emailLower = decoded.email.trim().toLowerCase();
-  const isStaticOrClaimAdmin =
-    decoded.admin === true || AUTHORIZED_ADMIN_EMAILS.has(emailLower);
-
-  if (!isStaticOrClaimAdmin) {
-    const isDynamicAdmin = await isEmailInFirestoreAdminWhitelist(
-      fbConfig.projectId,
-      fbConfig.databaseId,
-      emailLower,
-      token
-    );
-    if (!isDynamicAdmin) return null;
+  const access = await resolveStaffAccessFromFirestore(
+    fbConfig.projectId,
+    fbConfig.databaseId,
+    decoded.uid,
+    emailLower,
+    decoded.admin === true,
+    token
+  );
+  if (!access || !allowedRoles.includes(access.canonicalRole)) {
+    return null;
   }
 
-  return { uid: decoded.uid, email: decoded.email };
+  return {
+    uid: decoded.uid,
+    email: decoded.email,
+    canonicalRole: access.canonicalRole,
+    canPublish: access.canPublish,
+    canManageMedia: access.canManageMedia,
+    canUploadMedia: access.canUploadMedia,
+  };
+}
+
+async function verifyAdminBearerToken(
+  req: express.Request,
+  deps: StaffVerifierDeps = {}
+): Promise<VerifiedStaffCaller | null> {
+  return verifyStaffBearerToken(req, ['super_admin', 'admin'], deps);
+}
+
+export interface MediaRouteDeps extends StaffVerifierDeps {
+  publicMediaDir?: string;
+  distMediaDir?: string;
+}
+
+function normalizeContainmentPath(p: string): string {
+  const normalized = path.resolve(p);
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+function isRealPathInsideBase(realTarget: string, realBase: string): boolean {
+  const baseNorm = normalizeContainmentPath(realBase);
+  const targetNorm = normalizeContainmentPath(realTarget);
+  const baseWithSep = baseNorm.endsWith(path.sep) ? baseNorm : `${baseNorm}${path.sep}`;
+  return targetNorm.startsWith(baseWithSep);
+}
+
+function lstatSafe(targetPath: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+function hasSymlinkedUploadsAncestor(mediaDir: string): boolean {
+  const resolved = path.resolve(mediaDir);
+  if (path.basename(resolved).toLowerCase() === 'media') {
+    const parentUploads = path.dirname(resolved);
+    if (path.basename(parentUploads).toLowerCase() === 'uploads') {
+      const parentStat = lstatSafe(parentUploads);
+      if (parentStat?.isSymbolicLink()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function resolveSafeMediaBaseDir(
+  mediaDir: string,
+  options: { createIfMissing?: boolean } = {}
+): string | null {
+  const resolved = path.resolve(mediaDir);
+  if (hasSymlinkedUploadsAncestor(resolved)) {
+    return null;
+  }
+  const existingStat = lstatSafe(resolved);
+  if (existingStat) {
+    if (existingStat.isSymbolicLink() || !existingStat.isDirectory()) {
+      return null;
+    }
+  } else {
+    if (!options.createIfMissing) {
+      return null;
+    }
+    fs.mkdirSync(resolved, { recursive: true });
+    if (hasSymlinkedUploadsAncestor(resolved)) {
+      return null;
+    }
+  }
+
+  const realDir = fs.realpathSync(resolved);
+  const realStat = lstatSafe(realDir);
+  if (!realStat || realStat.isSymbolicLink() || !realStat.isDirectory()) {
+    return null;
+  }
+
+  const parentDir = path.dirname(resolved);
+  const realParentDir = fs.realpathSync(parentDir);
+  if (normalizeContainmentPath(path.dirname(realDir)) !== normalizeContainmentPath(realParentDir)) {
+    return null;
+  }
+  return realDir;
+}
+
+export function createUploadsSecurityMiddleware(baseUploadsOrMediaDir: string): express.RequestHandler {
+  return (req, res, next) => {
+    const rawReqPath = String(req.path || '');
+    let reqPath = rawReqPath;
+    try {
+      reqPath = decodeURIComponent(rawReqPath);
+    } catch {
+      return res.status(403).json({ error: 'Malformed media request path.' });
+    }
+    if (
+      reqPath.includes('\0') ||
+      /\/\./.test(reqPath) ||
+      /\/\./.test(rawReqPath) ||
+      reqPath.includes('..') ||
+      reqPath.includes('\\') ||
+      /\.(?:php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|msi|dll|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs|ts|ini|htpasswd|htaccess)(?:\.|$)/i.test(
+        reqPath
+      )
+    ) {
+      return res.status(403).json({
+        error: 'Execution or direct access to active scripts or hidden files in /uploads is forbidden.'
+      });
+    }
+
+    const safeBase = resolveSafeMediaBaseDir(baseUploadsOrMediaDir);
+    if (!safeBase) {
+      const stat = lstatSafe(baseUploadsOrMediaDir);
+      if (stat?.isSymbolicLink() || hasSymlinkedUploadsAncestor(baseUploadsOrMediaDir)) {
+        return res.status(403).json({ error: 'Symlinked media storage access is forbidden.' });
+      }
+      return next();
+    }
+
+    const segments = reqPath.replace(/^\/+/, '').split('/').filter(Boolean);
+    let cursor = safeBase;
+    for (const seg of segments) {
+      cursor = path.join(cursor, seg);
+      const segStat = lstatSafe(cursor);
+      if (!segStat) {
+        return next();
+      }
+      if (segStat.isSymbolicLink()) {
+        return res.status(403).json({ error: 'Symbolic link access in /uploads is forbidden.' });
+      }
+    }
+
+    try {
+      const realTarget = fs.realpathSync(cursor);
+      if (segments.length > 0 && !isRealPathInsideBase(realTarget, safeBase)) {
+        return res.status(403).json({ error: 'Media request escaped storage containment boundary.' });
+      }
+    } catch {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    return next();
+  };
+}
+
+export function registerMediaRoutes(app: express.Express, deps: MediaRouteDeps = {}): void {
+  const publicMediaDir = deps.publicMediaDir || PUBLIC_MEDIA_DIR;
+  const distMediaDir = deps.distMediaDir || DIST_MEDIA_DIR;
+  const distRootDir = path.resolve(distMediaDir, '..', '..');
+
+  // Admin-authenticated Media Upload Endpoint (supports images & videos without Firestore 1MB limit)
+  app.post(
+    '/api/media/upload',
+    express.raw({ type: () => true, limit: '55mb' }),
+    async (req, res) => {
+      try {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        const caller = await verifyStaffBearerToken(
+          req,
+          ['super_admin', 'admin', 'admin_editor', 'editor'],
+          deps
+        ).catch(() => null);
+        if (!caller || (caller.canonicalRole === 'editor' && !caller.canManageMedia && !caller.canUploadMedia)) {
+          return res.status(403).json({ error: 'Explicit media permission (canManageMedia or canUploadMedia) is required for editor accounts.' });
+        }
+
+        const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        const rule = ALLOWED_MEDIA_MIME_TO_EXT[mimeType];
+        if (!rule) {
+          return res.status(400).json({ error: `Unsupported media MIME type: ${mimeType || 'unknown'}` });
+        }
+
+        const rawHeaderName = String(req.headers['x-media-filename'] || 'media');
+        let decodedName = 'media';
+        try {
+          decodedName = decodeURIComponent(rawHeaderName);
+        } catch {
+          decodedName = rawHeaderName;
+        }
+        if (decodedName.includes('\0')) {
+          return res.status(400).json({ error: 'Invalid null byte in media filename.' });
+        }
+        const cleanOriginal = path.basename(decodedName.replace(/\\/g, '/')).trim();
+        if (!cleanOriginal || cleanOriginal.startsWith('.') || hasCompoundDangerousMediaExt(cleanOriginal)) {
+          return res.status(400).json({ error: 'Invalid or dangerous media filename rejected.' });
+        }
+        const declaredExt = path.extname(cleanOriginal).toLowerCase();
+        let outputExt = rule.ext;
+        if (declaredExt) {
+          const extRule = EXT_TO_MIME[declaredExt];
+          if (!extRule || extRule.mimeType !== mimeType) {
+            return res.status(400).json({ error: `Filename extension (${declaredExt}) does not match Content-Type (${mimeType}).` });
+          }
+          outputExt = declaredExt;
+        }
+
+        const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (buffer.length === 0) {
+          return res.status(400).json({ error: 'Empty upload payload.' });
+        }
+        if (buffer.length > rule.maxBytes) {
+          return res.status(413).json({
+            error: `File exceeds ${Math.round(rule.maxBytes / (1024 * 1024))} MB limit.`
+          });
+        }
+
+        const magicErr = validateMediaBufferMagic(buffer, mimeType);
+        if (magicErr) {
+          return res.status(400).json({ error: magicErr });
+        }
+
+        const rawBaseName = path.basename(cleanOriginal, path.extname(cleanOriginal));
+        const safeSlug = rawBaseName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 48) || 'media';
+        const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}`;
+        const fileName = `${safeSlug}-${uniqueSuffix}${outputExt}`;
+        const mediaId = `media-${uniqueSuffix}`;
+
+        const safePublicDir = resolveSafeMediaBaseDir(publicMediaDir, { createIfMissing: true });
+        if (!safePublicDir) {
+          return res.status(500).json({ error: 'Invalid media storage symlink configuration.' });
+        }
+        const publicTarget = path.join(safePublicDir, fileName);
+        if (!isRealPathInsideBase(path.resolve(publicTarget), safePublicDir)) {
+          return res.status(400).json({ error: 'Invalid media destination containment path.' });
+        }
+        fs.writeFileSync(publicTarget, buffer, { flag: 'wx', mode: 0o644 });
+
+        if (!deps.publicMediaDir && fs.existsSync(distRootDir)) {
+          const safeDistDir = resolveSafeMediaBaseDir(distMediaDir, { createIfMissing: true });
+          if (safeDistDir) {
+            const distTarget = path.join(safeDistDir, fileName);
+            if (isRealPathInsideBase(path.resolve(distTarget), safeDistDir)) {
+              fs.writeFileSync(distTarget, buffer, { flag: 'wx', mode: 0o644 });
+            }
+          }
+        }
+
+        return res.status(201).json({
+          id: mediaId,
+          name: cleanOriginal.slice(0, 200) || fileName,
+          url: `/uploads/media/${fileName}`,
+          mediaType: rule.mediaType,
+          mimeType,
+          sizeBytes: buffer.length
+        });
+      } catch (err: any) {
+        return res.status(500).json({ error: err?.message || 'Failed to store uploaded media.' });
+      }
+    }
+  );
+
+  app.get('/api/media/list', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const caller = await verifyStaffBearerToken(
+        req,
+        ['super_admin', 'admin', 'admin_editor', 'editor'],
+        deps
+      ).catch(() => null);
+      if (!caller || (caller.canonicalRole === 'editor' && !caller.canManageMedia)) {
+        return res.status(403).json({ error: 'Explicit media management permission (canManageMedia) is required for editor accounts to list media.' });
+      }
+      if (hasSymlinkedUploadsAncestor(publicMediaDir)) {
+        return res.status(500).json({ error: 'Invalid media storage symlink configuration.' });
+      }
+      const dirStat = lstatSafe(publicMediaDir);
+      if (!dirStat) {
+        return res.json({ files: [] });
+      }
+      const safePublicDir = resolveSafeMediaBaseDir(publicMediaDir);
+      if (!safePublicDir) {
+        return res.status(500).json({ error: 'Invalid media storage symlink configuration.' });
+      }
+      const files = fs.readdirSync(safePublicDir)
+        .map(fileName => {
+          if (fileName.startsWith('.') || hasCompoundDangerousMediaExt(fileName)) return null;
+          const ext = path.extname(fileName).toLowerCase();
+          const info = EXT_TO_MIME[ext];
+          if (!info) return null;
+          const fullPath = path.join(safePublicDir, fileName);
+          const lstat = lstatSafe(fullPath);
+          if (!lstat || lstat.isSymbolicLink() || !lstat.isFile()) return null;
+          const realFile = fs.realpathSync(fullPath);
+          if (!isRealPathInsideBase(realFile, safePublicDir)) return null;
+          const stem = path.basename(fileName, ext).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 100);
+          return {
+            id: `disk-${stem}`,
+            name: fileName,
+            url: `/uploads/media/${fileName}`,
+            mediaType: info.mediaType,
+            mimeType: info.mimeType,
+            sizeBytes: lstat.size,
+            createdAt: lstat.mtime.toISOString()
+          };
+        })
+        .filter(Boolean);
+      return res.json({ files });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to list media files.' });
+    }
+  });
+
+  app.delete('/api/media/:filename', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const caller = await verifyAdminBearerToken(req, deps).catch(() => null);
+      if (!caller) {
+        return res.status(403).json({ error: 'Verified full administrator authentication required to delete media.' });
+      }
+      const fileName = String(req.params.filename || '').trim();
+      if (
+        !fileName ||
+        fileName.length > 200 ||
+        fileName.startsWith('.') ||
+        fileName.includes('/') ||
+        fileName.includes('\\') ||
+        fileName.includes('..') ||
+        fileName.includes('%') ||
+        hasCompoundDangerousMediaExt(fileName) ||
+        !/^[^.\x00-\x1F\x7F/\\][^/\x00-\x1F\x7F\\]*\.(?:jpg|jpeg|jfif|png|webp|avif|gif|mp4|webm|mov|ogv)$/i.test(fileName)
+      ) {
+        return res.status(400).json({ error: 'Invalid media filename.' });
+      }
+      const dirsToCheck = deps.publicMediaDir ? [publicMediaDir] : [publicMediaDir, distMediaDir];
+      for (const baseDir of dirsToCheck) {
+        if (hasSymlinkedUploadsAncestor(baseDir)) {
+          return res.status(500).json({ error: 'Invalid media storage symlink configuration.' });
+        }
+        const dirStat = lstatSafe(baseDir);
+        if (!dirStat) continue;
+        const safeBaseDir = resolveSafeMediaBaseDir(baseDir);
+        if (!safeBaseDir) {
+          return res.status(500).json({ error: 'Invalid media storage symlink configuration.' });
+        }
+        const target = path.join(safeBaseDir, fileName);
+        const lstat = lstatSafe(target);
+        if (!lstat) continue;
+        if (lstat.isSymbolicLink()) {
+          return res.status(400).json({ error: 'Refusing to delete symlinked media target.' });
+        }
+        if (!lstat.isFile()) {
+          return res.status(400).json({ error: 'Refusing to delete non-file media target.' });
+        }
+        const realTarget = fs.realpathSync(target);
+        if (!isRealPathInsideBase(realTarget, safeBaseDir)) {
+          return res.status(400).json({ error: 'Resolved media path escaped storage containment boundary.' });
+        }
+        fs.unlinkSync(realTarget);
+      }
+      return res.json({ deleted: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to delete media file.' });
+    }
+  });
 }
 
 function getFullAdminFirebaseConfig(): { projectId: string; databaseId: string; apiKey: string } | null {
@@ -317,127 +959,35 @@ async function createServer() {
     return res.status(403).json({ error: 'Direct access to protected digital product files is forbidden.' });
   });
 
-  // Admin-authenticated Media Upload Endpoint (supports images & videos without Firestore 1MB limit)
-  app.post(
-    '/api/media/upload',
-    express.raw({ type: () => true, limit: '55mb' }),
-    async (req, res) => {
-      try {
-        const caller = await verifyAdminBearerToken(req).catch(() => null);
-        if (!caller) {
-          return res.status(403).json({ error: 'Verified administrator authentication required.' });
-        }
-
-        const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-        const rule = ALLOWED_MEDIA_MIME_TO_EXT[mimeType];
-        if (!rule) {
-          return res.status(400).json({ error: `Unsupported media MIME type: ${mimeType || 'unknown'}` });
-        }
-
-        const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-        if (buffer.length === 0) {
-          return res.status(400).json({ error: 'Empty upload payload.' });
-        }
-        if (buffer.length > rule.maxBytes) {
-          return res.status(413).json({
-            error: `File exceeds ${Math.round(rule.maxBytes / (1024 * 1024))} MB limit.`
-          });
-        }
-
-        const rawHeaderName = String(req.headers['x-media-filename'] || 'media');
-        let decodedName = 'media';
-        try {
-          decodedName = decodeURIComponent(rawHeaderName);
-        } catch {
-          decodedName = rawHeaderName;
-        }
-        const rawBaseName = path.basename(decodedName, path.extname(decodedName));
-        const safeSlug = rawBaseName
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-+|-+$/g, '')
-          .slice(0, 60) || 'media';
-        const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-        const fileName = `${safeSlug}-${uniqueSuffix}${rule.ext}`;
-        const mediaId = `media-${uniqueSuffix}`;
-
-        fs.mkdirSync(PUBLIC_MEDIA_DIR, { recursive: true });
-        fs.writeFileSync(path.join(PUBLIC_MEDIA_DIR, fileName), buffer);
-
-        if (fs.existsSync(path.resolve(__dirname, 'dist'))) {
-          fs.mkdirSync(DIST_MEDIA_DIR, { recursive: true });
-          fs.writeFileSync(path.join(DIST_MEDIA_DIR, fileName), buffer);
-        }
-
-        return res.status(201).json({
-          id: mediaId,
-          name: path.basename(decodedName).slice(0, 200) || fileName,
-          url: `/uploads/media/${fileName}`,
-          mediaType: rule.mediaType,
-          mimeType,
-          sizeBytes: buffer.length
-        });
-      } catch (err: any) {
-        return res.status(500).json({ error: err?.message || 'Failed to store uploaded media.' });
-      }
-    }
-  );
-
-  app.get('/api/media/list', async (req, res) => {
-    try {
-      const caller = await verifyAdminBearerToken(req).catch(() => null);
-      if (!caller) {
-        return res.status(403).json({ error: 'Verified administrator authentication required.' });
-      }
-      if (!fs.existsSync(PUBLIC_MEDIA_DIR)) {
-        return res.json({ files: [] });
-      }
-      const files = fs.readdirSync(PUBLIC_MEDIA_DIR)
-        .map(fileName => {
-          const ext = path.extname(fileName).toLowerCase();
-          const info = EXT_TO_MIME[ext];
-          if (!info) return null;
-          const stat = fs.statSync(path.join(PUBLIC_MEDIA_DIR, fileName));
-          if (!stat.isFile()) return null;
-          const stem = path.basename(fileName, ext).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 100);
-          return {
-            id: `disk-${stem}`,
-            name: fileName,
-            url: `/uploads/media/${fileName}`,
-            mediaType: info.mediaType,
-            mimeType: info.mimeType,
-            sizeBytes: stat.size,
-            createdAt: stat.mtime.toISOString()
-          };
-        })
-        .filter(Boolean);
-      return res.json({ files });
-    } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to list media files.' });
-    }
+  // Match Apache .htaccess rule blocking direct HTTP exposure of server Firebase public config
+  app.use('/api/firebase-public-config.json', (_req, res) => {
+    return res.status(403).json({ error: 'Direct access to server Firebase configuration is forbidden.' });
   });
 
-  app.delete('/api/media/:filename', async (req, res) => {
-    try {
-      const caller = await verifyAdminBearerToken(req).catch(() => null);
-      if (!caller) {
-        return res.status(403).json({ error: 'Verified administrator authentication required.' });
-      }
-      const fileName = String(req.params.filename || '').trim();
-      if (!/^[a-z0-9][a-z0-9._-]{1,160}\.(jpg|jpeg|png|webp|avif|gif|mp4|webm|mov|ogv)$/i.test(fileName)) {
-        return res.status(400).json({ error: 'Invalid media filename.' });
-      }
-      for (const baseDir of [PUBLIC_MEDIA_DIR, DIST_MEDIA_DIR]) {
-        const target = path.join(baseDir, fileName);
-        if (fs.existsSync(target) && fs.statSync(target).isFile()) {
-          fs.unlinkSync(target);
-        }
-      }
-      return res.json({ deleted: true });
-    } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to delete media file.' });
+  // Match Apache uploads/.htaccess rules blocking scripts, active HTML/SVG, compound extensions, dotfiles, and symlinks
+  app.use('/uploads', (req, res, next) => {
+    const reqPath = String(req.path || '');
+    if (reqPath.startsWith('/media/')) {
+      return createUploadsSecurityMiddleware(PUBLIC_MEDIA_DIR)(
+        Object.assign(Object.create(req), { path: reqPath.slice('/media'.length) }),
+        res,
+        next
+      );
     }
+    if (
+      /\/\./.test(reqPath) ||
+      reqPath.includes('..') ||
+      reqPath.includes('\\') ||
+      /\.(?:php\d*|phtml|phar|pht|phps|cgi|pl|py|rb|sh|bash|exe|bat|cmd|asp|aspx|jsp|shtml|html?|xhtml|svg|js|mjs)(?:\.|$)/i.test(
+        reqPath
+      )
+    ) {
+      return res.status(403).json({ error: 'Execution or direct access to active scripts or hidden files in /uploads is forbidden.' });
+    }
+    return next();
   });
+
+  registerMediaRoutes(app);
 
   // Admin-authenticated Digital Product Protected Upload Endpoint (dev parity with /api/product-upload.php)
   app.post(
@@ -445,6 +995,8 @@ async function createServer() {
     express.raw({ type: () => true, limit: '55mb' }),
     async (req, res) => {
       try {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         const caller = await verifyAdminBearerToken(req).catch(() => null);
         if (!caller) {
           return res.status(403).json({ error: 'Verified administrator authentication required.' });
@@ -644,16 +1196,32 @@ async function createServer() {
         return res.status(404).json({ error: 'Protected binary missing from manifest.' });
       }
 
-      const candidatePath = path.join(PROTECTED_FILES_DIR, path.basename(String(mf.storageKey)));
-      if (!fs.existsSync(candidatePath)) {
+      const safeFilesDir = (() => {
+        const stat = lstatSafe(PROTECTED_FILES_DIR);
+        if (!stat) return null;
+        if (stat.isSymbolicLink() || !stat.isDirectory()) return undefined;
+        return fs.realpathSync(PROTECTED_FILES_DIR);
+      })();
+      if (safeFilesDir === undefined) {
+        return res.status(403).json({ error: 'Symbolic link access rejected for protected storage directory.' });
+      }
+      if (!safeFilesDir) {
+        return res.status(404).json({ error: 'Protected storage directory missing.' });
+      }
+
+      const candidatePath = path.join(safeFilesDir, path.basename(String(mf.storageKey)));
+      const candidateStat = lstatSafe(candidatePath);
+      if (!candidateStat) {
         return res.status(404).json({ error: 'Protected file binary missing from storage volume.' });
       }
-      if (fs.lstatSync(candidatePath).isSymbolicLink()) {
+      if (candidateStat.isSymbolicLink()) {
         return res.status(403).json({ error: 'Symbolic link access rejected for protected storage.' });
       }
+      if (!candidateStat.isFile()) {
+        return res.status(403).json({ error: 'Non-file target rejected for protected storage.' });
+      }
       const diskPath = fs.realpathSync(candidatePath);
-      const realFilesDir = fs.realpathSync(PROTECTED_FILES_DIR);
-      if (!diskPath.startsWith(realFilesDir + path.sep)) {
+      if (!isRealPathInsideBase(diskPath, safeFilesDir)) {
         return res.status(403).json({ error: 'Protected file resolves outside storage volume.' });
       }
 
@@ -690,6 +1258,8 @@ async function createServer() {
 
   app.post('/api/products/file-delete', async (req, res) => {
     try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       const caller = await verifyAdminBearerToken(req).catch(() => null);
       if (!caller) {
         return res.status(403).json({ error: 'Verified administrator authentication required.' });
@@ -1654,4 +2224,17 @@ Return ONLY valid JSON matching this schema:
   });
 }
 
-createServer();
+const isDirectExecution = (() => {
+  try {
+    return Boolean(
+      process.argv[1] &&
+        fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename)
+    );
+  } catch {
+    return false;
+  }
+})();
+
+if (isDirectExecution) {
+  createServer();
+}

@@ -1,4 +1,10 @@
-import { getFirebaseAuth, getFirebaseDB, getFirebaseStorage } from './firebase-config';
+import {
+  getFirebaseAuth,
+  getFirebaseDB,
+  getFirebaseStorage,
+  getReaderFirebaseAuth,
+  getReaderFirebaseDB
+} from './firebase-config';
 import {
   Article,
   PublicAdSlot,
@@ -7,6 +13,7 @@ import {
   MediaAsset,
   CategoryHubConfig,
   AdminAccessRole,
+  AdminAccessStatus,
   AdminEmailRecord
 } from '../types/blog';
 import { AuthorProfile } from '../types/author';
@@ -17,17 +24,28 @@ import { toPublicAdSlot } from './storage';
 import {
   validateEditorialApproval,
   invalidateApprovalOnSubstantiveChange,
-  addDynamicAuthorizedReviewerEmail
+  addDynamicAuthorizedReviewerEmail,
+  upsertDynamicAuthorizedReviewerMeta,
+  removeDynamicAuthorizedReviewerMeta
 } from '../utils/editorialApproval';
 import {
+  canAccessMonetization,
+  canDeleteCategoriesAndAuthors,
+  canDeleteMedia,
+  canDeletePublishedArticles,
+  canManageMedia,
+  canPublishArticles,
+  canUploadMedia,
   isSuperAdminEmail,
   isValidAdminEmailFormat,
-  normalizeAdminEmail
+  normalizeAdminEmail,
+  verifyAdminStatus
 } from './auth-service';
 import { normalizeArticleTools } from '../utils/interactiveTools';
 import { normalizeArticleAffiliateSections } from '../utils/affiliateSecurity';
 import { normalizeArticleSponsorship } from '../utils/sponsorshipSecurity';
 import { normalizeArticleAdvertising } from '../utils/advertisingSecurity';
+import { validateAndNormalizeArticleImageUrl } from '../utils/articleImages';
 import type {
   DigitalProduct,
   DigitalProductFile,
@@ -104,12 +122,65 @@ export const FirebaseAdminService = {
     previousArticle?: Article | null,
     options?: { syncPrivateNotes?: boolean }
   ): Promise<void> {
+    let currentAdminUser: Awaited<ReturnType<typeof verifyAdminStatus>> = null;
+    try {
+      const { auth } = await getFirebaseAuth();
+      if (auth?.currentUser) {
+        currentAdminUser = await verifyAdminStatus(auth.currentUser);
+        if (!currentAdminUser) {
+          throw new Error('Editorial Gate Blocked: Active verified staff authorization is required to save articles.');
+        }
+        if (
+          !canPublishArticles(currentAdminUser) &&
+          ['approved', 'scheduled', 'published'].includes(article.status)
+        ) {
+          throw new Error(
+            'Editorial Gate Blocked: Editors without publishing permission can only save drafts or submit stories for review.'
+          );
+        }
+      }
+    } catch (authErr) {
+      if (authErr instanceof Error && authErr.message.startsWith('Editorial Gate Blocked:')) {
+        throw authErr;
+      }
+    }
+
+    const featuredImageCheck = validateAndNormalizeArticleImageUrl(article.featuredImage, {
+      allowEmpty: false
+    });
+    if (!featuredImageCheck.valid) {
+      throw new Error(
+        `Editorial Gate Blocked: Invalid featuredImage URL. ${featuredImageCheck.error}`
+      );
+    }
+    const socialImageCheck = validateAndNormalizeArticleImageUrl(article.socialImage, {
+      allowEmpty: true
+    });
+    if (!socialImageCheck.valid) {
+      throw new Error(
+        `Editorial Gate Blocked: Invalid socialImage URL. ${socialImageCheck.error}`
+      );
+    }
+
+    const canEditMonetization = !currentAdminUser || canAccessMonetization(currentAdminUser);
+    const effectiveAffiliateSource = canEditMonetization
+      ? article.affiliateSections
+      : previousArticle?.affiliateSections;
+    const effectiveSponsorshipSource = canEditMonetization
+      ? article.sponsorship
+      : previousArticle?.sponsorship;
+    const effectiveAdvertisingSource = canEditMonetization
+      ? article.advertising
+      : previousArticle?.advertising;
+
     const normalizedTools = normalizeArticleTools(article.tools);
-    const normalizedAffiliateSections = normalizeArticleAffiliateSections(article.affiliateSections);
-    const normalizedSponsorship = normalizeArticleSponsorship(article.sponsorship);
-    const normalizedAdvertising = normalizeArticleAdvertising(article.advertising);
+    const normalizedAffiliateSections = normalizeArticleAffiliateSections(effectiveAffiliateSource);
+    const normalizedSponsorship = normalizeArticleSponsorship(effectiveSponsorshipSource);
+    const normalizedAdvertising = normalizeArticleAdvertising(effectiveAdvertisingSource);
     const preparedArticle: Article = {
       ...article,
+      featuredImage: featuredImageCheck.normalized,
+      socialImage: socialImageCheck.normalized || undefined,
       ...(normalizedTools.length > 0 ? { tools: normalizedTools } : { tools: undefined }),
       ...(normalizedAffiliateSections.length > 0
         ? { affiliateSections: normalizedAffiliateSections }
@@ -174,6 +245,7 @@ export const FirebaseAdminService = {
       const {
         editorialNotes,
         views: rawViews,
+        socialImage: inputSocialImage,
         tools: inputTools,
         affiliateSections: inputAffiliateSections,
         sponsorship: inputSponsorship,
@@ -184,6 +256,13 @@ export const FirebaseAdminService = {
       const finalAffiliateSections = normalizeArticleAffiliateSections(inputAffiliateSections);
       const finalSponsorship = normalizeArticleSponsorship(inputSponsorship);
       const finalAdvertising = normalizeArticleAdvertising(inputAdvertising);
+      const finalSocialImage =
+        typeof inputSocialImage === 'string' && inputSocialImage.trim().length > 0
+          ? inputSocialImage.trim()
+          : undefined;
+      const hadSocialImagePreviously = Boolean(
+        previousArticle?.socialImage && previousArticle.socialImage.trim().length > 0
+      );
       const hadToolsPreviously = Boolean(previousArticle?.tools && previousArticle.tools.length > 0);
       const hadAffiliateSectionsPreviously = Boolean(
         previousArticle?.affiliateSections && previousArticle.affiliateSections.length > 0
@@ -205,6 +284,11 @@ export const FirebaseAdminService = {
           ...(!previousArticle
             ? { views: typeof rawViews === 'number' && Number.isFinite(rawViews) ? rawViews : 0 }
             : {}),
+          ...(finalSocialImage
+            ? { socialImage: finalSocialImage }
+            : hadSocialImagePreviously
+              ? { socialImage: deleteField() }
+              : {}),
           ...(finalTools.length > 0
             ? { tools: finalTools }
             : hadToolsPreviously
@@ -258,12 +342,41 @@ export const FirebaseAdminService = {
     }
   },
 
-  async deleteArticle(articleId: string): Promise<void> {
+  async deleteArticle(articleId: string, articleStatus?: Article['status']): Promise<void> {
     try {
-      const [db, { doc, deleteDoc }] = await Promise.all([
+      const [db, { doc, getDoc, deleteDoc }] = await Promise.all([
         getFirebaseDB(),
         import('firebase/firestore')
       ]);
+      try {
+        const { auth } = await getFirebaseAuth();
+        if (auth?.currentUser) {
+          const currentAdminUser = await verifyAdminStatus(auth.currentUser);
+          if (!currentAdminUser) {
+            throw new Error(
+              'Editorial Gate Blocked: Active verified staff authorization is required to delete articles.'
+            );
+          }
+          if (!canDeletePublishedArticles(currentAdminUser)) {
+            let resolvedStatus = articleStatus;
+            if (!resolvedStatus) {
+              const snap = await getDoc(doc(db, 'articles', articleId));
+              resolvedStatus = snap.exists()
+                ? (snap.data()?.status as Article['status'] | undefined)
+                : undefined;
+            }
+            if (resolvedStatus && ['approved', 'scheduled', 'published'].includes(resolvedStatus)) {
+              throw new Error(
+                'Editorial Gate Blocked: Only Full Administrators or Super Admin can delete approved, scheduled, or published articles.'
+              );
+            }
+          }
+        }
+      } catch (authErr) {
+        if (authErr instanceof Error && authErr.message.startsWith('Editorial Gate Blocked:')) {
+          throw authErr;
+        }
+      }
       await deleteDoc(doc(db, 'articles', articleId));
       await deleteDoc(doc(db, 'articlePrivate', articleId)).catch(privErr => {
         handleFirestoreError(privErr, 'DELETE', `articlePrivate/${articleId}`);
@@ -471,6 +584,10 @@ export const FirebaseAdminService = {
     if (!currentUser || !currentUser.email || !currentUser.emailVerified) {
       throw new Error('Verified administrator sign-in is required to upload media.');
     }
+    const staffUser = await verifyAdminStatus(currentUser);
+    if (!canUploadMedia(staffUser)) {
+      throw new Error('Explicit media permission (canManageMedia or canUploadMedia) is required to upload media.');
+    }
 
     let dimensions: { width?: number; height?: number } = {};
     if (isImage && typeof window !== 'undefined') {
@@ -583,6 +700,10 @@ export const FirebaseAdminService = {
     if (!currentUser || !currentUser.email || !currentUser.emailVerified) {
       throw new Error('Verified administrator sign-in is required to register media.');
     }
+    const staffUser = await verifyAdminStatus(currentUser);
+    if (!canManageMedia(staffUser)) {
+      throw new Error('Explicit media permission (canManageMedia) is required to register media.');
+    }
 
     const inferredVideo =
       input.mediaType === 'video' || /\.(mp4|webm|mov|ogg)(?:\?.*)?$/i.test(cleanUrl);
@@ -671,6 +792,8 @@ export const FirebaseAdminService = {
       const { auth } = await getFirebaseAuth();
       const currentUser = auth?.currentUser;
       if (!currentUser || !currentUser.emailVerified) return [];
+      const staffUser = await verifyAdminStatus(currentUser);
+      if (!canManageMedia(staffUser)) return [];
       const idToken = await currentUser.getIdToken();
       const res = await fetch('/api/media/list', {
         headers: { Authorization: `Bearer ${idToken}` }
@@ -705,6 +828,20 @@ export const FirebaseAdminService = {
 
   async deleteMediaAsset(asset: MediaAsset): Promise<void> {
     try {
+      const { auth } = await getFirebaseAuth();
+      const currentUser = auth?.currentUser;
+      if (!currentUser || !currentUser.email || !currentUser.emailVerified) {
+        throw new Error(
+          'Media Gate Blocked: Verified full administrator authentication is required to delete media assets.'
+        );
+      }
+      const currentAdminUser = await verifyAdminStatus(currentUser);
+      if (!canDeleteMedia(currentAdminUser)) {
+        throw new Error(
+          'Media Gate Blocked: Only Full Administrators or Super Admin can delete editorial media assets.'
+        );
+      }
+
       const [db, { doc, deleteDoc }] = await Promise.all([
         getFirebaseDB(),
         import('firebase/firestore')
@@ -789,6 +926,21 @@ export const FirebaseAdminService = {
     remainingHubsIfEmpty?: CategoryHubConfig[]
   ): Promise<void> {
     try {
+      try {
+        const { auth } = await getFirebaseAuth();
+        if (auth?.currentUser) {
+          const currentAdminUser = await verifyAdminStatus(auth.currentUser);
+          if (!currentAdminUser || !canDeleteCategoriesAndAuthors(currentAdminUser)) {
+            throw new Error(
+              'Permission Blocked: Only Full Administrators or Super Admin can delete editorial categories.'
+            );
+          }
+        }
+      } catch (authErr) {
+        if (authErr instanceof Error && authErr.message.startsWith('Permission Blocked:')) {
+          throw authErr;
+        }
+      }
       const [db, { collection, doc, getDocs, deleteDoc, writeBatch }] = await Promise.all([
         getFirebaseDB(),
         import('firebase/firestore')
@@ -816,6 +968,21 @@ export const FirebaseAdminService = {
 
   async resetCategoriesToDefaults(): Promise<CategoryHubConfig[]> {
     try {
+      try {
+        const { auth } = await getFirebaseAuth();
+        if (auth?.currentUser) {
+          const currentAdminUser = await verifyAdminStatus(auth.currentUser);
+          if (!currentAdminUser || !canDeleteCategoriesAndAuthors(currentAdminUser)) {
+            throw new Error(
+              'Permission Blocked: Only Full Administrators or Super Admin can restore default categories.'
+            );
+          }
+        }
+      } catch (authErr) {
+        if (authErr instanceof Error && authErr.message.startsWith('Permission Blocked:')) {
+          throw authErr;
+        }
+      }
       const [db, { collection, doc, getDocs, writeBatch }] = await Promise.all([
         getFirebaseDB(),
         import('firebase/firestore')
@@ -889,6 +1056,21 @@ export const FirebaseAdminService = {
     remainingAuthorsIfEmpty?: AuthorProfile[]
   ): Promise<void> {
     try {
+      try {
+        const { auth } = await getFirebaseAuth();
+        if (auth?.currentUser) {
+          const currentAdminUser = await verifyAdminStatus(auth.currentUser);
+          if (!currentAdminUser || !canDeleteCategoriesAndAuthors(currentAdminUser)) {
+            throw new Error(
+              'Permission Blocked: Only Full Administrators or Super Admin can delete editorial authors.'
+            );
+          }
+        }
+      } catch (authErr) {
+        if (authErr instanceof Error && authErr.message.startsWith('Permission Blocked:')) {
+          throw authErr;
+        }
+      }
       const [db, { collection, doc, getDocs, deleteDoc, writeBatch }] = await Promise.all([
         getFirebaseDB(),
         import('firebase/firestore')
@@ -916,6 +1098,21 @@ export const FirebaseAdminService = {
 
   async resetAuthorsToDefaults(): Promise<AuthorProfile[]> {
     try {
+      try {
+        const { auth } = await getFirebaseAuth();
+        if (auth?.currentUser) {
+          const currentAdminUser = await verifyAdminStatus(auth.currentUser);
+          if (!currentAdminUser || !canDeleteCategoriesAndAuthors(currentAdminUser)) {
+            throw new Error(
+              'Permission Blocked: Only Full Administrators or Super Admin can restore default authors.'
+            );
+          }
+        }
+      } catch (authErr) {
+        if (authErr instanceof Error && authErr.message.startsWith('Permission Blocked:')) {
+          throw authErr;
+        }
+      }
       const [db, { collection, doc, getDocs, writeBatch }] = await Promise.all([
         getFirebaseDB(),
         import('firebase/firestore')
@@ -944,6 +1141,9 @@ export const FirebaseAdminService = {
   async addOrUpdateAdminEmail(input: {
     email: string;
     role: AdminAccessRole;
+    canPublish?: boolean;
+    canManageMedia?: boolean;
+    canUploadMedia?: boolean;
     name?: string;
     note?: string;
   }): Promise<AdminEmailRecord> {
@@ -961,7 +1161,15 @@ export const FirebaseAdminService = {
       throw new Error('Only the verified Super Administrator can manage admin access.');
     }
 
-    const role: AdminAccessRole = input.role === 'editor' ? 'editor' : 'admin';
+    const role: AdminAccessRole =
+      input.role === 'editor'
+        ? 'editor'
+        : input.role === 'admin_editor'
+          ? 'admin_editor'
+          : 'admin';
+    const canPublish = role === 'editor' ? Boolean(input.canPublish) : true;
+    const canManageMediaFlag =
+      role === 'editor' ? Boolean(input.canManageMedia || input.canUploadMedia) : true;
     const cleanName = typeof input.name === 'string' ? input.name.trim().slice(0, 120) : '';
     const cleanNote = typeof input.note === 'string' ? input.note.trim().slice(0, 200) : '';
     const nowIso = new Date().toISOString();
@@ -976,24 +1184,82 @@ export const FirebaseAdminService = {
 
       if (existingSnap.exists()) {
         const existingData = existingSnap.data() as Partial<AdminEmailRecord>;
+        const boundUid = typeof existingData.uid === 'string' ? existingData.uid.trim() : '';
+        const nextStatus: AdminAccessStatus =
+          existingData.status === 'revoked'
+            ? 'revoked'
+            : boundUid
+              ? 'active'
+              : 'invited';
         const updatedRecord: AdminEmailRecord = {
           email: normalizedEmail,
           role,
+          canPublish,
+          canManageMedia: canManageMediaFlag,
+          canUploadMedia: canManageMediaFlag,
+          status: nextStatus,
+          ...(boundUid ? { uid: boundUid } : {}),
           ...(cleanName ? { name: cleanName } : {}),
           ...(cleanNote ? { note: cleanNote } : {}),
           addedByUid: String(existingData.addedByUid || currentUser.uid).slice(0, 128),
           addedByEmail: String(existingData.addedByEmail || currentUser.email.toLowerCase()).slice(0, 254),
+          ...(existingData.activatedAt ? { activatedAt: existingData.activatedAt } : {}),
+          ...(existingData.revokedAt ? { revokedAt: existingData.revokedAt } : {}),
+          ...(existingData.revokedByUid ? { revokedByUid: existingData.revokedByUid } : {}),
           createdAt: String(existingData.createdAt || nowIso).slice(0, 64),
           updatedAt: nowIso
         };
         await setDoc(docRef, updatedRecord);
-        addDynamicAuthorizedReviewerEmail(normalizedEmail);
+        if (boundUid) {
+          await setDoc(
+            doc(db, 'adminUsers', boundUid),
+            {
+              uid: boundUid,
+              email: normalizedEmail,
+              role,
+              status: nextStatus,
+              canPublish,
+              canManageMedia: canManageMediaFlag,
+              canUploadMedia: canManageMediaFlag,
+              ...(cleanName ? { name: cleanName } : {}),
+              ...(cleanNote ? { note: cleanNote } : {}),
+              addedByUid: updatedRecord.addedByUid,
+              addedByEmail: updatedRecord.addedByEmail,
+              ...(updatedRecord.activatedAt ? { activatedAt: updatedRecord.activatedAt } : {}),
+              createdAt: updatedRecord.createdAt,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          );
+          await setDoc(
+            doc(db, 'editorialReviewers', boundUid),
+            {
+              uid: boundUid,
+              email: normalizedEmail,
+              name: cleanName || normalizedEmail.split('@')[0],
+              role,
+              canPublish,
+              canManageMedia: canManageMediaFlag,
+              canUploadMedia: canManageMediaFlag,
+              status: nextStatus,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          );
+        }
+        if (nextStatus !== 'revoked' && canPublish) {
+          addDynamicAuthorizedReviewerEmail(normalizedEmail);
+        }
         return updatedRecord;
       }
 
       const newRecord: AdminEmailRecord = {
         email: normalizedEmail,
         role,
+        canPublish,
+        canManageMedia: canManageMediaFlag,
+        canUploadMedia: canManageMediaFlag,
+        status: 'invited',
         ...(cleanName ? { name: cleanName } : {}),
         ...(cleanNote ? { note: cleanNote } : {}),
         addedByUid: currentUser.uid.slice(0, 128),
@@ -1002,10 +1268,99 @@ export const FirebaseAdminService = {
         updatedAt: nowIso
       };
       await setDoc(docRef, newRecord);
-      addDynamicAuthorizedReviewerEmail(normalizedEmail);
+      if (canPublish) {
+        addDynamicAuthorizedReviewerEmail(normalizedEmail);
+      }
       return newRecord;
     } catch (e) {
       handleFirestoreError(e, OperationType.WRITE, `adminEmails/${normalizedEmail}`);
+      throw e;
+    }
+  },
+
+  async setAdminAccessStatus(input: {
+    email: string;
+    status: 'active' | 'revoked';
+  }): Promise<void> {
+    const normalizedEmail = normalizeAdminEmail(input.email);
+    if (!isValidAdminEmailFormat(normalizedEmail)) {
+      throw new Error('Invalid administrator email address.');
+    }
+    if (isSuperAdminEmail(normalizedEmail)) {
+      throw new Error('The primary Super Administrator cannot be revoked.');
+    }
+
+    const { auth } = await getFirebaseAuth();
+    const currentUser = auth?.currentUser;
+    if (!currentUser || !currentUser.email || !currentUser.emailVerified || !isSuperAdminEmail(currentUser.email)) {
+      throw new Error('Only the verified Super Administrator can revoke or restore admin access.');
+    }
+
+    try {
+      const [db, { doc, getDoc, setDoc, deleteField }] = await Promise.all([
+        getFirebaseDB(),
+        import('firebase/firestore')
+      ]);
+      const emailRef = doc(db, 'adminEmails', normalizedEmail);
+      const existingSnap = await getDoc(emailRef);
+      if (!existingSnap.exists()) {
+        throw new Error(`No administrator invitation found for ${normalizedEmail}.`);
+      }
+      const existing = existingSnap.data() as Partial<AdminEmailRecord>;
+      const boundUid = typeof existing.uid === 'string' ? existing.uid.trim() : '';
+      const nowIso = new Date().toISOString();
+      const nextStatus: AdminAccessStatus =
+        input.status === 'revoked' ? 'revoked' : boundUid ? 'active' : 'invited';
+
+      await setDoc(
+        emailRef,
+        {
+          status: nextStatus,
+          ...(nextStatus === 'revoked'
+            ? { revokedAt: nowIso, revokedByUid: currentUser.uid }
+            : { revokedAt: deleteField(), revokedByUid: deleteField() }),
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
+
+      if (boundUid) {
+        await setDoc(
+          doc(db, 'adminUsers', boundUid),
+          {
+            status: nextStatus,
+            ...(nextStatus === 'revoked'
+              ? { revokedAt: nowIso, revokedByUid: currentUser.uid }
+              : { revokedAt: deleteField(), revokedByUid: deleteField() }),
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+        await setDoc(
+          doc(db, 'editorialReviewers', boundUid),
+          {
+            status: nextStatus,
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+      }
+
+      const resolvedRole: AdminAccessRole =
+        existing.role === 'editor'
+          ? 'editor'
+          : existing.role === 'admin_editor'
+            ? 'admin_editor'
+            : 'admin';
+      upsertDynamicAuthorizedReviewerMeta({
+        email: normalizedEmail,
+        uid: boundUid || undefined,
+        role: resolvedRole,
+        canPublish: resolvedRole === 'editor' ? Boolean(existing.canPublish) : true,
+        status: nextStatus
+      });
+    } catch (e) {
+      handleFirestoreError(e, OperationType.UPDATE, `adminEmails/${normalizedEmail}`);
       throw e;
     }
   },
@@ -1026,11 +1381,22 @@ export const FirebaseAdminService = {
     }
 
     try {
-      const [db, { doc, deleteDoc }] = await Promise.all([
+      const [db, { doc, getDoc, deleteDoc }] = await Promise.all([
         getFirebaseDB(),
         import('firebase/firestore')
       ]);
-      await deleteDoc(doc(db, 'adminEmails', normalizedEmail));
+      const emailRef = doc(db, 'adminEmails', normalizedEmail);
+      const snap = await getDoc(emailRef);
+      const boundUid =
+        snap.exists() && typeof snap.data()?.uid === 'string'
+          ? String(snap.data()?.uid).trim()
+          : '';
+      await deleteDoc(emailRef);
+      if (boundUid) {
+        await deleteDoc(doc(db, 'adminUsers', boundUid)).catch(() => {});
+        await deleteDoc(doc(db, 'editorialReviewers', boundUid)).catch(() => {});
+      }
+      removeDynamicAuthorizedReviewerMeta(normalizedEmail, boundUid || undefined);
     } catch (e) {
       handleFirestoreError(e, OperationType.DELETE, `adminEmails/${normalizedEmail}`);
       throw e;
@@ -1295,7 +1661,7 @@ export const FirebaseAdminService = {
     gatewayProvider: string;
     customerName?: string;
   }): Promise<DigitalProductOrder> {
-    const { auth } = await getFirebaseAuth();
+    const { auth } = await getReaderFirebaseAuth();
     const user = auth?.currentUser;
     if (!user || !user.email || !user.emailVerified) {
       throw new Error('Verified Google sign-in is required before creating an order.');
@@ -1329,7 +1695,7 @@ export const FirebaseAdminService = {
 
     try {
       const [db, { doc, setDoc }] = await Promise.all([
-        getFirebaseDB(),
+        getReaderFirebaseDB(),
         import('firebase/firestore')
       ]);
       await setDoc(doc(db, 'digitalProductOrders', orderId), order);

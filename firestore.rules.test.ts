@@ -2200,6 +2200,40 @@ async function testHardenedProductionFirestoreRules() {
     preferredCategories: ['Technology', 'News'],
     updatedAt: '2026-12-11T10:02:00Z'
   }));
+  // Owner can submit and cancel deletion request; other users cannot touch or delete profile
+  await assertSucceeds(updateDoc(doc(ordinaryDb, 'readerProfiles', 'user_123'), {
+    deletionRequested: true,
+    deletionRequestedAt: '2026-12-11T10:03:00Z',
+    updatedAt: '2026-12-11T10:03:00Z'
+  }));
+  await assertSucceeds(updateDoc(doc(ordinaryDb, 'readerProfiles', 'user_123'), {
+    deletionRequested: false,
+    deletionRequestedAt: '',
+    updatedAt: '2026-12-11T10:04:00Z'
+  }));
+  await assertFails(updateDoc(doc(ordinaryOtherDb, 'readerProfiles', 'user_123'), {
+    deletionRequested: true,
+    updatedAt: '2026-12-11T10:04:30Z'
+  }));
+  await assertFails(deleteDoc(doc(ordinaryOtherDb, 'readerProfiles', 'user_123')));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'readerProfiles', 'user_123')));
+  // Owner can submit and cancel deletion request; other users cannot touch or delete profile
+  await assertSucceeds(updateDoc(doc(ordinaryDb, 'readerProfiles', 'user_123'), {
+    deletionRequested: true,
+    deletionRequestedAt: '2026-12-11T10:03:00Z',
+    updatedAt: '2026-12-11T10:03:00Z'
+  }));
+  await assertSucceeds(updateDoc(doc(ordinaryDb, 'readerProfiles', 'user_123'), {
+    deletionRequested: false,
+    deletionRequestedAt: '',
+    updatedAt: '2026-12-11T10:04:00Z'
+  }));
+  await assertFails(updateDoc(doc(ordinaryOtherDb, 'readerProfiles', 'user_123'), {
+    deletionRequested: true,
+    updatedAt: '2026-12-11T10:04:30Z'
+  }));
+  await assertFails(deleteDoc(doc(ordinaryOtherDb, 'readerProfiles', 'user_123')));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'readerProfiles', 'user_123')));
 
   // Community Settings (/communitySettings/global): public read, admin-only write
   const validCommunityCfg = {
@@ -2470,6 +2504,42 @@ async function testHardenedProductionFirestoreRules() {
       updatedAt: '2026-12-11T10:30:00Z'
     })
   );
+  // Reject unauthenticated/spoofed uid attachment
+  await assertFails(
+    setDoc(doc(unauthDb, 'newsletterSubscribers', 'e'.repeat(64)), {
+      id: 'e'.repeat(64),
+      email: 'spoofuid@example.com',
+      emailHash: 'e'.repeat(64),
+      status: 'pending',
+      verified: false,
+      consentGranted: true,
+      source: 'modal',
+      preferredTopics: [],
+      uid: 'user_123',
+      verificationTokenHash: verifyHash,
+      unsubscribeTokenHash: unsubHash,
+      createdAt: '2026-12-11T10:30:00Z',
+      updatedAt: '2026-12-11T10:30:00Z'
+    })
+  );
+  // Reject unauthenticated/spoofed uid attachment
+  await assertFails(
+    setDoc(doc(unauthDb, 'newsletterSubscribers', 'e'.repeat(64)), {
+      id: 'e'.repeat(64),
+      email: 'spoofuid@example.com',
+      emailHash: 'e'.repeat(64),
+      status: 'pending',
+      verified: false,
+      consentGranted: true,
+      source: 'modal',
+      preferredTopics: [],
+      uid: 'user_123',
+      verificationTokenHash: verifyHash,
+      unsubscribeTokenHash: unsubHash,
+      createdAt: '2026-12-11T10:30:00Z',
+      updatedAt: '2026-12-11T10:30:00Z'
+    })
+  );
   // Single-use confirmation requires matching SHA-256 tokenProofHash & rotated verificationTokenHash
   const rotatedVerifyHash = crypto.createHash('sha256').update('consumed_verify_token').digest('hex');
   await assertFails(
@@ -2513,44 +2583,333 @@ async function testHardenedProductionFirestoreRules() {
   await assertSucceeds(deleteDoc(doc(adminDb, 'readerProfiles', 'user_123')));
   await assertSucceeds(deleteDoc(doc(adminDb, 'newsletterSubscribers', subHash)));
 
-  // 11. Email-based Admin Whitelist (/adminEmails): Super Admin manages; user can only verify own email doc
-  const invitedAdminDoc = {
+  // 11. Role Hierarchy, UID Binding, Publish/Monetization Separation & Revocation (/adminEmails, /adminUsers, /editorialReviewers)
+  const invitedEditorDoc = {
     email: 'invited-editor@eirvan.com',
     role: 'editor',
+    status: 'invited',
+    canPublish: false,
     name: 'Invited Editor',
     addedByUid: 'admin_001',
     addedByEmail: 'ashfaqtayyab318@gmail.com',
     createdAt: '2026-12-03T09:00:00Z',
     updatedAt: '2026-12-03T09:00:00Z'
   };
-  await assertSucceeds(setDoc(doc(adminDb, 'adminEmails', 'invited-editor@eirvan.com'), invitedAdminDoc));
+  const invitedPublisherDoc = {
+    email: 'invited-publisher@eirvan.com',
+    role: 'editor',
+    status: 'invited',
+    canPublish: true,
+    canManageMedia: false,
+    name: 'Invited Publisher Editor',
+    addedByUid: 'admin_001',
+    addedByEmail: 'ashfaqtayyab318@gmail.com',
+    createdAt: '2026-12-03T09:00:00Z',
+    updatedAt: '2026-12-03T09:00:00Z'
+  };
+  const invitedMediaEditorDoc = {
+    email: 'invited-media-editor@eirvan.com',
+    role: 'editor',
+    status: 'invited',
+    canPublish: false,
+    canManageMedia: true,
+    name: 'Invited Media Editor',
+    addedByUid: 'admin_001',
+    addedByEmail: 'ashfaqtayyab318@gmail.com',
+    createdAt: '2026-12-03T09:00:00Z',
+    updatedAt: '2026-12-03T09:00:00Z'
+  };
+  const invitedUploadMediaEditorDoc = {
+    email: 'invited-upload-media@eirvan.com',
+    role: 'editor',
+    status: 'invited',
+    canPublish: false,
+    canManageMedia: false,
+    canUploadMedia: true,
+    name: 'Invited Upload-Only Editor',
+    addedByUid: 'admin_001',
+    addedByEmail: 'ashfaqtayyab318@gmail.com',
+    createdAt: '2026-12-03T09:00:00Z',
+    updatedAt: '2026-12-03T09:00:00Z'
+  };
+  const invitedFullAdminDoc = {
+    email: 'invited-admin@eirvan.com',
+    role: 'admin',
+    status: 'invited',
+    canPublish: true,
+    name: 'Invited Full Admin',
+    addedByUid: 'admin_001',
+    addedByEmail: 'ashfaqtayyab318@gmail.com',
+    createdAt: '2026-12-03T09:00:00Z',
+    updatedAt: '2026-12-03T09:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'adminEmails', 'invited-editor@eirvan.com'), invitedEditorDoc));
+  await assertSucceeds(setDoc(doc(adminDb, 'adminEmails', 'invited-publisher@eirvan.com'), invitedPublisherDoc));
+  await assertSucceeds(setDoc(doc(adminDb, 'adminEmails', 'invited-media-editor@eirvan.com'), invitedMediaEditorDoc));
+  await assertSucceeds(setDoc(doc(adminDb, 'adminEmails', 'invited-upload-media@eirvan.com'), invitedUploadMediaEditorDoc));
+  await assertSucceeds(setDoc(doc(adminDb, 'adminEmails', 'invited-admin@eirvan.com'), invitedFullAdminDoc));
   await assertSucceeds(getDocs(collection(adminDb, 'adminEmails')));
-  await assertFails(setDoc(doc(docAdminDb, 'adminEmails', 'rogue@eirvan.com'), { ...invitedAdminDoc, email: 'rogue@eirvan.com' }));
+  await assertFails(setDoc(doc(docAdminDb, 'adminEmails', 'rogue@eirvan.com'), { ...invitedEditorDoc, email: 'rogue@eirvan.com' }));
   await assertFails(getDocs(collection(docAdminDb, 'adminEmails')));
   await assertFails(getDoc(doc(ordinaryDb, 'adminEmails', 'invited-editor@eirvan.com')));
-  const invitedAdminDb = testEnv.authenticatedContext('invited_uid_1', {
+
+  const invitedEditorDb = testEnv.authenticatedContext('invited_uid_1', {
     email: 'invited-editor@eirvan.com',
     email_verified: true
   }).firestore();
-  await assertSucceeds(getDoc(doc(invitedAdminDb, 'adminEmails', 'invited-editor@eirvan.com')));
-  await assertSucceeds(getDoc(doc(invitedAdminDb, 'articles', 'art-draft')));
-  // Invited admin combined article create & update (tools + affiliateSections + sponsorship + advertising + approval) stays within 1,000-expression limit
+  const hijackedEditorUidDb = testEnv.authenticatedContext('hijack_uid_999', {
+    email: 'invited-editor@eirvan.com',
+    email_verified: true
+  }).firestore();
+  const invitedPublisherDb = testEnv.authenticatedContext('invited_pub_uid', {
+    email: 'invited-publisher@eirvan.com',
+    email_verified: true
+  }).firestore();
+  const invitedMediaEditorDb = testEnv.authenticatedContext('invited_media_uid', {
+    email: 'invited-media-editor@eirvan.com',
+    email_verified: true
+  }).firestore();
+  const invitedUploadMediaEditorDb = testEnv.authenticatedContext('invited_upload_media_uid', {
+    email: 'invited-upload-media@eirvan.com',
+    email_verified: true
+  }).firestore();
+  const invitedFullAdminDb = testEnv.authenticatedContext('invited_admin_uid', {
+    email: 'invited-admin@eirvan.com',
+    email_verified: true
+  }).firestore();
+
+  await assertSucceeds(getDoc(doc(invitedEditorDb, 'adminEmails', 'invited-editor@eirvan.com')));
+  await assertSucceeds(getDoc(doc(invitedEditorDb, 'articles', 'art-draft')));
+
+  // Self-escalation attempts fail; one-time UID self-binding succeeds
+  await assertFails(
+    updateDoc(doc(invitedEditorDb, 'adminEmails', 'invited-editor@eirvan.com'), {
+      uid: 'invited_uid_1',
+      status: 'active',
+      role: 'admin',
+      canPublish: true,
+      activatedAt: '2026-12-03T09:05:00Z',
+      updatedAt: '2026-12-03T09:05:00Z'
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(invitedEditorDb, 'adminEmails', 'invited-editor@eirvan.com'), {
+      uid: 'invited_uid_1',
+      status: 'active',
+      activatedAt: '2026-12-03T09:05:00Z',
+      updatedAt: '2026-12-03T09:05:00Z'
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(invitedEditorDb, 'adminUsers', 'invited_uid_1'), {
+      uid: 'invited_uid_1',
+      email: 'invited-editor@eirvan.com',
+      role: 'editor',
+      status: 'active',
+      canPublish: false,
+      name: 'Invited Editor',
+      activatedAt: '2026-12-03T09:05:00Z',
+      createdAt: '2026-12-03T09:00:00Z',
+      updatedAt: '2026-12-03T09:05:00Z'
+    })
+  );
+  // Different UID with same email is immediately blocked once UID is bound
+  await assertFails(getDoc(doc(hijackedEditorUidDb, 'articles', 'art-draft')));
+  await assertFails(setDoc(doc(hijackedEditorUidDb, 'articles', 'art-hijack'), { id: 'art-hijack', title: 'Hijack', status: 'draft' }));
+
+  // Editor WITHOUT canPublish can manage draft/in_review + articlePrivate, but CANNOT publish or touch monetization/analytics/community
+  await assertSucceeds(setDoc(doc(invitedEditorDb, 'articles', 'art-editor-draft'), { id: 'art-editor-draft', title: 'Editor Draft', status: 'draft', tools: [makeToolItem(0)] }));
+  await assertSucceeds(setDoc(doc(invitedEditorDb, 'articlePrivate', 'art-editor-draft'), { articleId: 'art-editor-draft', editorialNotes: 'Draft memo' }));
+  await assertFails(
+    setDoc(doc(invitedEditorDb, 'articles', 'art-editor-pub-denied'), {
+      ...validPublishedPayload,
+      id: 'art-editor-pub-denied',
+      reviewer: { uid: 'invited_uid_1', email: 'invited-editor@eirvan.com', name: 'Invited Editor' },
+      approval: {
+        reviewerUid: 'invited_uid_1',
+        reviewerEmail: 'invited-editor@eirvan.com',
+        reviewerName: 'Invited Editor',
+        role: 'editor',
+        reviewedAt: validPublishedPayload.reviewedAt,
+        reviewedRevisionHash: validPublishedPayload.reviewedRevisionHash
+      }
+    })
+  );
+  await assertFails(
+    setDoc(doc(invitedEditorDb, 'articles', 'art-editor-monetize-denied'), {
+      id: 'art-editor-monetize-denied',
+      title: 'Unauthorized Affiliate Insert',
+      status: 'draft',
+      affiliateSections: [makeAffSectionItem(0)]
+    })
+  );
+  await assertFails(getDocs(collection(invitedEditorDb, 'digitalProductOrders')));
+  await assertFails(getDocs(collection(invitedEditorDb, 'adMetrics')));
+  await assertFails(getDocs(collection(invitedEditorDb, 'analytics')));
+  await assertFails(getDocs(collection(invitedEditorDb, 'newsletterSubscribers')));
+  await assertFails(getDocs(collection(invitedEditorDb, 'readerProfiles')));
+  await assertSucceeds(deleteDoc(doc(invitedEditorDb, 'articlePrivate', 'art-editor-draft')));
+  await assertSucceeds(deleteDoc(doc(invitedEditorDb, 'articles', 'art-editor-draft')));
+
+  // Editor WITH canPublish: true can publish editorial stories + tools, still cannot write article monetization fields
+  await assertSucceeds(
+    setDoc(doc(invitedPublisherDb, 'articles', 'art-editor-pub-ok'), {
+      ...validPublishedPayload,
+      id: 'art-editor-pub-ok',
+      slug: 'art-editor-pub-ok',
+      reviewer: { uid: 'invited_pub_uid', email: 'invited-publisher@eirvan.com', name: 'Invited Publisher Editor' },
+      reviewedAt: '2026-12-10T05:10:00Z',
+      reviewedRevisionHash: '4'.repeat(64),
+      approval: {
+        reviewerUid: 'invited_pub_uid',
+        reviewerEmail: 'invited-publisher@eirvan.com',
+        reviewerName: 'Invited Publisher Editor',
+        role: 'editor',
+        reviewedAt: '2026-12-10T05:10:00Z',
+        reviewedRevisionHash: '4'.repeat(64)
+      },
+      tools: [makeToolItem(0)]
+    })
+  );
+  await assertFails(updateDoc(doc(invitedPublisherDb, 'articles', 'art-editor-pub-ok'), { affiliateSections: [makeAffSectionItem(0)] }));
+  await assertFails(updateDoc(doc(invitedEditorDb, 'articles', 'art-editor-pub-ok'), { status: 'draft' }));
+  await assertFails(updateDoc(doc(invitedEditorDb, 'articles', 'art-editor-pub-ok'), { title: 'Unauthorized Draft-Only Edit', status: 'in_review' }));
+  // Editor WITH canPublish: true but WITHOUT canManageMedia CANNOT access or upload /media
+  await assertFails(getDocs(collection(invitedPublisherDb, 'media')));
+  await assertFails(
+    setDoc(doc(invitedPublisherDb, 'media', 'media-pub-denied'), {
+      id: 'media-pub-denied',
+      name: 'DeniedPubMedia.webp',
+      url: '/uploads/media/denied-pub.webp',
+      mediaType: 'image',
+      mimeType: 'image/webp',
+      sizeBytes: 12000,
+      createdAt: '2026-12-10T05:11:00Z',
+      uploadedByUid: 'invited_pub_uid',
+      uploadedByEmail: 'invited-publisher@eirvan.com'
+    })
+  );
+  // Editor WITH explicit canManageMedia: true CAN list/upload/update /media, CANNOT delete /media, CANNOT publish
+  const validEditorMediaDoc = {
+    id: 'media-ed-allowed-1',
+    name: 'AllowedEdMedia.webp',
+    url: '/uploads/media/ed-allowed.webp',
+    mediaType: 'image',
+    mimeType: 'image/webp',
+    sizeBytes: 12000,
+    createdAt: '2026-12-10T05:11:30Z',
+    uploadedByUid: 'invited_media_uid',
+    uploadedByEmail: 'invited-media-editor@eirvan.com'
+  };
+  await assertSucceeds(setDoc(doc(invitedMediaEditorDb, 'media', 'media-ed-allowed-1'), validEditorMediaDoc));
+  await assertSucceeds(getDoc(doc(invitedMediaEditorDb, 'media', 'media-ed-allowed-1')));
+  await assertSucceeds(getDocs(collection(invitedMediaEditorDb, 'media')));
+  await assertSucceeds(updateDoc(doc(invitedMediaEditorDb, 'media', 'media-ed-allowed-1'), { alt: 'Verified media caption' }));
+  await assertFails(deleteDoc(doc(invitedMediaEditorDb, 'media', 'media-ed-allowed-1')));
+  await assertFails(
+    setDoc(doc(invitedMediaEditorDb, 'articles', 'art-media-ed-pub-denied'), {
+      ...validPublishedPayload,
+      id: 'art-media-ed-pub-denied',
+      reviewer: { uid: 'invited_media_uid', email: 'invited-media-editor@eirvan.com', name: 'Invited Media Editor' },
+      approval: {
+        reviewerUid: 'invited_media_uid',
+        reviewerEmail: 'invited-media-editor@eirvan.com',
+        reviewerName: 'Invited Media Editor',
+        role: 'editor',
+        reviewedAt: validPublishedPayload.reviewedAt,
+        reviewedRevisionHash: validPublishedPayload.reviewedRevisionHash
+      }
+    })
+  );
+  // Editor WITH explicit canUploadMedia: true (canManageMedia: false) CAN upload/create /media, CANNOT list/get/update/delete /media
+  const validUploadOnlyMediaDoc = {
+    id: 'media-ed-upload-only-1',
+    name: 'UploadOnlyEdMedia.webp',
+    url: '/uploads/media/ed-upload-only.webp',
+    mediaType: 'image',
+    mimeType: 'image/webp',
+    sizeBytes: 12000,
+    createdAt: '2026-12-10T05:11:45Z',
+    uploadedByUid: 'invited_upload_media_uid',
+    uploadedByEmail: 'invited-upload-media@eirvan.com'
+  };
+  await assertSucceeds(setDoc(doc(invitedUploadMediaEditorDb, 'media', 'media-ed-upload-only-1'), validUploadOnlyMediaDoc));
+  await assertFails(getDoc(doc(invitedUploadMediaEditorDb, 'media', 'media-ed-upload-only-1')));
+  await assertFails(getDocs(collection(invitedUploadMediaEditorDb, 'media')));
+  await assertFails(updateDoc(doc(invitedUploadMediaEditorDb, 'media', 'media-ed-upload-only-1'), { alt: 'Blocked update' }));
+  await assertFails(deleteDoc(doc(invitedUploadMediaEditorDb, 'media', 'media-ed-upload-only-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'media', 'media-ed-upload-only-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'media', 'media-ed-allowed-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'articles', 'art-editor-pub-ok')));
+
+  // Revocation, suspended & disabled statuses immediately block staff even before token expiry
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'adminEmails', 'invited-publisher@eirvan.com'), {
+      status: 'revoked',
+      revokedAt: '2026-12-10T05:12:00Z',
+      revokedByUid: 'admin_001',
+      updatedAt: '2026-12-10T05:12:00Z'
+    })
+  );
+  await assertFails(getDoc(doc(invitedPublisherDb, 'articles', 'art-draft')));
+  await assertFails(setDoc(doc(invitedPublisherDb, 'articles', 'art-revoked-write'), { id: 'art-revoked-write', title: 'Blocked', status: 'draft' }));
+
+  // Suspended & disabled account statuses fail closed on both /articles and /media
+  await assertSucceeds(
+    setDoc(doc(adminDb, 'adminUsers', 'suspended_uid_1'), {
+      uid: 'suspended_uid_1',
+      email: 'suspended-staff@eirvan.com',
+      role: 'admin',
+      status: 'suspended',
+      canPublish: true,
+      canManageMedia: true,
+      updatedAt: '2026-12-10T05:12:30Z'
+    })
+  );
+  const suspendedStaffDb = testEnv.authenticatedContext('suspended_uid_1', {
+    email: 'suspended-staff@eirvan.com',
+    email_verified: true
+  }).firestore();
+  await assertFails(getDoc(doc(suspendedStaffDb, 'articles', 'art-draft')));
+  await assertFails(getDocs(collection(suspendedStaffDb, 'media')));
+  await assertFails(setDoc(doc(suspendedStaffDb, 'articles', 'art-susp-write'), { id: 'art-susp-write', title: 'Blocked', status: 'draft' }));
+
+  await assertSucceeds(
+    setDoc(doc(adminDb, 'adminUsers', 'disabled_uid_1'), {
+      uid: 'disabled_uid_1',
+      email: 'disabled-staff@eirvan.com',
+      role: 'editor',
+      status: 'disabled',
+      canPublish: false,
+      canManageMedia: true,
+      updatedAt: '2026-12-10T05:12:30Z'
+    })
+  );
+  const disabledStaffDb = testEnv.authenticatedContext('disabled_uid_1', {
+    email: 'disabled-staff@eirvan.com',
+    email_verified: true
+  }).firestore();
+  await assertFails(getDoc(doc(disabledStaffDb, 'articles', 'art-draft')));
+  await assertFails(getDocs(collection(disabledStaffDb, 'media')));
+  await assertFails(setDoc(doc(disabledStaffDb, 'media', 'media-dis-write'), { ...validEditorMediaDoc, id: 'media-dis-write', uploadedByUid: 'disabled_uid_1', uploadedByEmail: 'disabled-staff@eirvan.com' }));
+
+  // Invited Full Admin combined article create & update (tools + affiliateSections + sponsorship + advertising + approval) stays within 1,000-expression limit
   const invitedCombinedPayload = {
     ...validPublishedPayload,
     id: 'art-invited-combined-1',
     slug: 'art-invited-combined-1',
     reviewer: {
-      uid: 'invited_uid_1',
-      email: 'invited-editor@eirvan.com',
-      name: 'Invited Editor'
+      uid: 'invited_admin_uid',
+      email: 'invited-admin@eirvan.com',
+      name: 'Invited Full Admin'
     },
     reviewedAt: '2026-12-10T05:15:00Z',
     reviewedRevisionHash: '5'.repeat(64),
     approval: {
-      reviewerUid: 'invited_uid_1',
-      reviewerEmail: 'invited-editor@eirvan.com',
-      reviewerName: 'Invited Editor',
-      role: 'editor',
+      reviewerUid: 'invited_admin_uid',
+      reviewerEmail: 'invited-admin@eirvan.com',
+      reviewerName: 'Invited Full Admin',
+      role: 'admin',
       reviewedAt: '2026-12-10T05:15:00Z',
       reviewedRevisionHash: '5'.repeat(64)
     },
@@ -2571,9 +2930,9 @@ async function testHardenedProductionFirestoreRules() {
     },
     updatedAt: '2026-12-10T05:15:00Z'
   };
-  await assertSucceeds(setDoc(doc(invitedAdminDb, 'articles', 'art-invited-combined-1'), invitedCombinedPayload));
+  await assertSucceeds(setDoc(doc(invitedFullAdminDb, 'articles', 'art-invited-combined-1'), invitedCombinedPayload));
   await assertSucceeds(
-    updateDoc(doc(invitedAdminDb, 'articles', 'art-invited-combined-1'), {
+    updateDoc(doc(invitedFullAdminDb, 'articles', 'art-invited-combined-1'), {
       ...invitedCombinedPayload,
       reviewedAt: '2026-12-10T05:16:00Z',
       reviewedRevisionHash: '6'.repeat(64),
@@ -2585,8 +2944,330 @@ async function testHardenedProductionFirestoreRules() {
       updatedAt: '2026-12-10T05:16:00Z'
     })
   );
-  await assertSucceeds(deleteDoc(doc(invitedAdminDb, 'articles', 'art-invited-combined-1')));
+  // Full Admin still cannot list or modify adminEmails/adminUsers (Super Admin only)
+  await assertFails(getDocs(collection(invitedFullAdminDb, 'adminEmails')));
+  await assertFails(getDocs(collection(invitedFullAdminDb, 'adminUsers')));
+  await assertSucceeds(deleteDoc(doc(invitedFullAdminDb, 'articles', 'art-invited-combined-1')));
+
+  // Invited Admin Editor (admin_editor): can publish/unpublish/tools/media & create/update categories/authors,
+  // CANNOT delete published articles, CANNOT delete categories/authors, CANNOT access monetization/analytics/community/readers/admin
+  const invitedAdminEditorDoc = {
+    email: 'invited-admin-editor@eirvan.com',
+    role: 'admin_editor',
+    status: 'invited',
+    canPublish: true,
+    name: 'Invited Admin Editor',
+    addedByUid: 'admin_001',
+    addedByEmail: 'ashfaqtayyab318@gmail.com',
+    createdAt: '2026-12-03T09:00:00Z',
+    updatedAt: '2026-12-03T09:00:00Z'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'adminEmails', 'invited-admin-editor@eirvan.com'), invitedAdminEditorDoc));
+
+  const invitedAdminEditorDb = testEnv.authenticatedContext('invited_admin_editor_uid', {
+    email: 'invited-admin-editor@eirvan.com',
+    email_verified: true
+  }).firestore();
+  const hijackAdminEditorDb = testEnv.authenticatedContext('hijack_admin_editor_999', {
+    email: 'invited-admin-editor@eirvan.com',
+    email_verified: true
+  }).firestore();
+
+  // Self-escalation from admin_editor -> admin fails; one-time UID binding & adminUsers/editorialReviewers sync succeed
+  await assertFails(
+    updateDoc(doc(invitedAdminEditorDb, 'adminEmails', 'invited-admin-editor@eirvan.com'), {
+      uid: 'invited_admin_editor_uid',
+      status: 'active',
+      role: 'admin',
+      activatedAt: '2026-12-03T09:05:00Z',
+      updatedAt: '2026-12-03T09:05:00Z'
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(invitedAdminEditorDb, 'adminEmails', 'invited-admin-editor@eirvan.com'), {
+      uid: 'invited_admin_editor_uid',
+      status: 'active',
+      activatedAt: '2026-12-03T09:05:00Z',
+      updatedAt: '2026-12-03T09:05:00Z'
+    })
+  );
+  await assertFails(
+    setDoc(doc(invitedAdminEditorDb, 'adminUsers', 'invited_admin_editor_uid'), {
+      uid: 'invited_admin_editor_uid',
+      email: 'invited-admin-editor@eirvan.com',
+      role: 'admin',
+      status: 'active',
+      canPublish: true,
+      name: 'Invited Admin Editor',
+      activatedAt: '2026-12-03T09:05:00Z',
+      createdAt: '2026-12-03T09:00:00Z',
+      updatedAt: '2026-12-03T09:05:00Z'
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(invitedAdminEditorDb, 'adminUsers', 'invited_admin_editor_uid'), {
+      uid: 'invited_admin_editor_uid',
+      email: 'invited-admin-editor@eirvan.com',
+      role: 'admin_editor',
+      status: 'active',
+      canPublish: true,
+      name: 'Invited Admin Editor',
+      activatedAt: '2026-12-03T09:05:00Z',
+      createdAt: '2026-12-03T09:00:00Z',
+      updatedAt: '2026-12-03T09:05:00Z'
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(invitedAdminEditorDb, 'editorialReviewers', 'invited_admin_editor_uid'), {
+      uid: 'invited_admin_editor_uid',
+      email: 'invited-admin-editor@eirvan.com',
+      role: 'admin_editor',
+      status: 'active',
+      canPublish: true,
+      name: 'Invited Admin Editor',
+      updatedAt: '2026-12-03T09:05:00Z'
+    })
+  );
+  // Standard editor cannot forge admin_editor into editorialReviewers; hijacked UID is blocked
+  await assertFails(
+    setDoc(doc(invitedEditorDb, 'editorialReviewers', 'invited_uid_1'), {
+      uid: 'invited_uid_1',
+      email: 'invited-editor@eirvan.com',
+      role: 'admin_editor',
+      status: 'active',
+      canPublish: true,
+      name: 'Escalated Editor',
+      updatedAt: '2026-12-03T09:05:00Z'
+    })
+  );
+  await assertFails(getDoc(doc(hijackAdminEditorDb, 'articles', 'art-draft')));
+
+  // Allowed editorial workflow for admin_editor
+  await assertSucceeds(
+    setDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-draft'), {
+      id: 'art-admin-editor-draft',
+      title: 'Admin Editor Draft',
+      status: 'draft',
+      tools: [makeToolItem(0)]
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-pub'), {
+      ...validPublishedPayload,
+      id: 'art-admin-editor-pub',
+      slug: 'art-admin-editor-pub',
+      reviewer: { uid: 'invited_admin_editor_uid', email: 'invited-admin-editor@eirvan.com', name: 'Invited Admin Editor' },
+      reviewedAt: '2026-12-10T06:00:00Z',
+      reviewedRevisionHash: '7'.repeat(64),
+      approval: {
+        reviewerUid: 'invited_admin_editor_uid',
+        reviewerEmail: 'invited-admin-editor@eirvan.com',
+        reviewerName: 'Invited Admin Editor',
+        role: 'admin_editor',
+        reviewedAt: '2026-12-10T06:00:00Z',
+        reviewedRevisionHash: '7'.repeat(64)
+      },
+      tools: [makeToolItem(0)]
+    })
+  );
+  // Non-substantive metadata / internal links update + unpublish + media + category/author create & update succeed
+  await assertSucceeds(
+    updateDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-pub'), {
+      relatedArticleIds: ['art-admin-1'],
+      updatedAt: '2026-12-10T06:02:00Z'
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-pub'), {
+      status: 'draft',
+      updatedAt: '2026-12-10T06:03:00Z'
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-pub'), {
+      ...validPublishedPayload,
+      id: 'art-admin-editor-pub',
+      slug: 'art-admin-editor-pub',
+      status: 'published',
+      reviewer: { uid: 'invited_admin_editor_uid', email: 'invited-admin-editor@eirvan.com', name: 'Invited Admin Editor' },
+      reviewedAt: '2026-12-10T06:04:00Z',
+      reviewedRevisionHash: '8'.repeat(64),
+      approval: {
+        reviewerUid: 'invited_admin_editor_uid',
+        reviewerEmail: 'invited-admin-editor@eirvan.com',
+        reviewerName: 'Invited Admin Editor',
+        role: 'admin_editor',
+        reviewedAt: '2026-12-10T06:04:00Z',
+        reviewedRevisionHash: '8'.repeat(64)
+      }
+    })
+  );
+  const validAdminEditorMedia = {
+    id: 'media-admin-editor-1',
+    name: 'Chart.webp',
+    url: '/uploads/media/chart.webp',
+    mediaType: 'image',
+    mimeType: 'image/webp',
+    sizeBytes: 12000,
+    createdAt: '2026-12-10T06:05:00Z',
+    uploadedByUid: 'invited_admin_editor_uid',
+    uploadedByEmail: 'invited-admin-editor@eirvan.com'
+  };
+  const validPubHeroMedia = {
+    id: 'media-pub-hero-1',
+    name: 'PubHero.webp',
+    url: '/uploads/media/pub-hero.webp',
+    mediaType: 'image',
+    mimeType: 'image/webp',
+    sizeBytes: 18500,
+    createdAt: '2026-12-10T06:05:10Z',
+    uploadedByUid: 'admin_001',
+    uploadedByEmail: 'ashfaqtayyab318@gmail.com'
+  };
+  await assertSucceeds(setDoc(doc(adminDb, 'media', 'media-pub-hero-1'), validPubHeroMedia));
+  // 1. admin_editor can upload (/media create), list/browse (/media get/list), update alt, and select existing media in articles
+  await assertSucceeds(setDoc(doc(invitedAdminEditorDb, 'media', 'media-admin-editor-1'), validAdminEditorMedia));
+  await assertSucceeds(getDoc(doc(invitedAdminEditorDb, 'media', 'media-pub-hero-1')));
+  await assertSucceeds(getDocs(collection(invitedAdminEditorDb, 'media')));
+  await assertSucceeds(updateDoc(doc(invitedAdminEditorDb, 'media', 'media-admin-editor-1'), { alt: 'Quarterly benchmark chart' }));
+  await assertSucceeds(
+    updateDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-pub'), {
+      ...validPublishedPayload,
+      id: 'art-admin-editor-pub',
+      slug: 'art-admin-editor-pub',
+      status: 'published',
+      featuredImage: validPubHeroMedia.url,
+      socialImage: validPubHeroMedia.url,
+      imageAlt: 'Published hero graphic',
+      reviewer: { uid: 'invited_admin_editor_uid', email: 'invited-admin-editor@eirvan.com', name: 'Invited Admin Editor' },
+      reviewedAt: '2026-12-10T06:05:30Z',
+      reviewedRevisionHash: '9'.repeat(64),
+      approval: {
+        reviewerUid: 'invited_admin_editor_uid',
+        reviewerEmail: 'invited-admin-editor@eirvan.com',
+        reviewerName: 'Invited Admin Editor',
+        role: 'admin_editor',
+        reviewedAt: '2026-12-10T06:05:30Z',
+        reviewedRevisionHash: '9'.repeat(64)
+      }
+    })
+  );
+  // Unauthorized & ordinary readers fail closed on /media read/list/create
+  await assertFails(getDoc(doc(unauthDb, 'media', 'media-admin-editor-1')));
+  await assertFails(getDocs(collection(unauthDb, 'media')));
+  await assertFails(getDoc(doc(ordinaryDb, 'media', 'media-admin-editor-1')));
+  await assertFails(getDocs(collection(ordinaryDb, 'media')));
+  await assertSucceeds(
+    setDoc(doc(invitedAdminEditorDb, 'categories', 'cat-admin-editor-test'), {
+      ...validCategoryDoc,
+      id: 'cat-admin-editor-test',
+      slug: 'admin-editor-desk'
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(invitedAdminEditorDb, 'categories', 'cat-admin-editor-test'), {
+      name: 'Admin Editor Desk',
+      updatedAt: '2026-12-10T06:06:00Z'
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(invitedAdminEditorDb, 'authors', 'auth-admin-editor-test'), {
+      ...validAuthorDoc,
+      id: 'auth-admin-editor-test',
+      slug: 'admin-editor-author'
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(invitedAdminEditorDb, 'authors', 'auth-admin-editor-test'), {
+      role: 'Senior Desk Editor',
+      updatedAt: '2026-12-10T06:07:00Z'
+    })
+  );
+
+  // Prohibited actions for admin_editor
+  await assertFails(deleteDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-pub')));
+  await assertFails(deleteDoc(doc(invitedAdminEditorDb, 'categories', 'cat-admin-editor-test')));
+  await assertFails(deleteDoc(doc(invitedAdminEditorDb, 'authors', 'auth-admin-editor-test')));
+  await assertFails(deleteDoc(doc(invitedEditorDb, 'categories', 'cat-admin-editor-test')));
+  await assertFails(deleteDoc(doc(invitedEditorDb, 'authors', 'auth-admin-editor-test')));
+  await assertFails(
+    updateDoc(doc(invitedAdminEditorDb, 'categories', 'cat-admin-editor-test'), {
+      name: '   ',
+      updatedAt: '2026-12-10T06:08:00Z'
+    })
+  );
+  await assertFails(
+    updateDoc(doc(invitedAdminEditorDb, 'authors', 'auth-admin-editor-test'), {
+      name: '   ',
+      updatedAt: '2026-12-10T06:08:00Z'
+    })
+  );
+  await assertFails(
+    setDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-monetize'), {
+      id: 'art-admin-editor-monetize',
+      title: 'Blocked Monetization',
+      status: 'draft',
+      affiliateSections: [makeAffSectionItem(0)]
+    })
+  );
+  await assertFails(updateDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-pub'), { sponsorship: { enabled: true } }));
+  await assertFails(updateDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-pub'), { advertising: { excludeAll: true, excludedPlacementIds: [] } }));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'analytics')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'adSlots')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'adMetrics')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'affiliatePartners')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'affiliateLinks')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'sponsorAdvertisers')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'sponsorshipCampaigns')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'advertisingSettings')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'digitalProductOrders')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'digitalProductPrivate')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'comments')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'readerProfiles')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'newsletterSubscribers')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'adminEmails')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'adminUsers')));
+
+  // Draft delete succeeds for admin_editor; media delete (own, unused, OR used by published article) is DENIED for admin_editor & editor;
+  // full admin media delete & published-article/category/author cleanup succeed
+  await assertSucceeds(deleteDoc(doc(invitedAdminEditorDb, 'articles', 'art-admin-editor-draft')));
+  await assertFails(deleteDoc(doc(invitedAdminEditorDb, 'media', 'media-admin-editor-1')));
+  await assertFails(deleteDoc(doc(invitedAdminEditorDb, 'media', 'media-pub-hero-1')));
+  await assertFails(deleteDoc(doc(invitedEditorDb, 'media', 'media-admin-editor-1')));
+  await assertFails(deleteDoc(doc(invitedEditorDb, 'media', 'media-pub-hero-1')));
+  await assertFails(deleteDoc(doc(ordinaryDb, 'media', 'media-admin-editor-1')));
+  await assertFails(deleteDoc(doc(unauthDb, 'media', 'media-admin-editor-1')));
+  await assertSucceeds(deleteDoc(doc(invitedFullAdminDb, 'media', 'media-admin-editor-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'media', 'media-pub-hero-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'articles', 'art-admin-editor-pub')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'categories', 'cat-admin-editor-test')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'authors', 'auth-admin-editor-test')));
+
+  // Revocation immediately blocks admin_editor even before token expiry (articles & media)
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'adminEmails', 'invited-admin-editor@eirvan.com'), {
+      status: 'revoked',
+      revokedAt: '2026-12-10T06:10:00Z',
+      revokedByUid: 'admin_001',
+      updatedAt: '2026-12-10T06:10:00Z'
+    })
+  );
+  await assertFails(getDoc(doc(invitedAdminEditorDb, 'articles', 'art-draft')));
+  await assertFails(getDocs(collection(invitedAdminEditorDb, 'media')));
+  await assertFails(setDoc(doc(invitedAdminEditorDb, 'articles', 'art-ae-revoked'), { id: 'art-ae-revoked', title: 'Revoked', status: 'draft' }));
+  await assertFails(setDoc(doc(invitedAdminEditorDb, 'media', 'media-ae-revoked'), { ...validAdminEditorMedia, id: 'media-ae-revoked' }));
+
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminUsers', 'suspended_uid_1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminUsers', 'disabled_uid_1')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminUsers', 'invited_admin_editor_uid')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'editorialReviewers', 'invited_admin_editor_uid')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminEmails', 'invited-admin-editor@eirvan.com')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminUsers', 'invited_uid_1')));
   await assertSucceeds(deleteDoc(doc(adminDb, 'adminEmails', 'invited-editor@eirvan.com')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminEmails', 'invited-publisher@eirvan.com')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminEmails', 'invited-media-editor@eirvan.com')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminEmails', 'invited-upload-media@eirvan.com')));
+  await assertSucceeds(deleteDoc(doc(adminDb, 'adminEmails', 'invited-admin@eirvan.com')));
 
   // 12. Admins collection client-write denial & existing unmatched document default deny
   await assertFails(getDoc(doc(unauthDb, 'admins', 'staff_99')));

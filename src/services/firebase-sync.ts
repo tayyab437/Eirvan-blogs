@@ -1,4 +1,4 @@
-import { getFirebaseDB } from './firebase-config';
+import { getFirebaseDB, getReaderFirebaseDB } from './firebase-config';
 import {
   Article,
   PublicAdSlot,
@@ -6,7 +6,8 @@ import {
   VisitorAnalytics,
   MediaAsset,
   CategoryHubConfig,
-  AdminEmailRecord
+  AdminEmailRecord,
+  EditorialReviewerRecord
 } from '../types/blog';
 import { AuthorProfile } from '../types/author';
 import type { DigitalProduct, DigitalProductOrder } from '../types/products';
@@ -15,7 +16,10 @@ import { DEFAULT_CATEGORY_HUBS, sanitizeCategoryHub, setActiveCategoryHubs } fro
 import { DEFAULT_AUTHORS, sanitizeAuthorProfile, setActiveAuthors } from '../data/authors';
 import { normalizeDigitalProductRecord } from '../data/products';
 import { StorageService, toPublicAdSlot, normalizeArticleRecord } from './storage';
-import { setDynamicAuthorizedReviewerEmails } from '../utils/editorialApproval';
+import {
+  setDynamicAuthorizedReviewerEmails,
+  setDynamicAuthorizedReviewersMeta
+} from '../utils/editorialApproval';
 
 export enum OperationType {
   CREATE = 'create',
@@ -533,19 +537,57 @@ export const FirebaseSyncService = {
             ? data.email.trim().toLowerCase()
             : docSnap.id.trim().toLowerCase();
           if (!normalized) return;
+          const role =
+            data?.role === 'editor'
+              ? 'editor'
+              : data?.role === 'admin_editor'
+                ? 'admin_editor'
+                : 'admin';
+          const status =
+            data?.status === 'revoked' || data?.status === 'invited' || data?.status === 'active'
+              ? data.status
+              : data?.uid
+                ? 'active'
+                : 'active';
+          const canPublish = role === 'editor' ? Boolean(data?.canPublish) : true;
+          const canManageMedia =
+            role === 'editor'
+              ? Boolean(data?.canManageMedia || data?.canUploadMedia)
+              : true;
           list.push({
             email: normalized,
-            role: data?.role === 'editor' ? 'editor' : 'admin',
+            role,
+            ...(typeof data?.uid === 'string' && data.uid.trim() ? { uid: data.uid.trim() } : {}),
+            status,
+            canPublish,
+            canManageMedia,
+            canUploadMedia: canManageMedia,
             ...(typeof data?.name === 'string' && data.name.trim() ? { name: data.name.trim() } : {}),
             ...(typeof data?.note === 'string' && data.note.trim() ? { note: data.note.trim() } : {}),
             addedByUid: String(data?.addedByUid || ''),
             addedByEmail: String(data?.addedByEmail || ''),
+            ...(typeof data?.activatedAt === 'string' && data.activatedAt ? { activatedAt: data.activatedAt } : {}),
+            ...(typeof data?.revokedAt === 'string' && data.revokedAt ? { revokedAt: data.revokedAt } : {}),
+            ...(typeof data?.revokedByUid === 'string' && data.revokedByUid ? { revokedByUid: data.revokedByUid } : {}),
             createdAt: String(data?.createdAt || ''),
             updatedAt: String(data?.updatedAt || data?.createdAt || '')
           });
         });
         list.sort((a, b) => a.email.localeCompare(b.email));
-        setDynamicAuthorizedReviewerEmails(list.map(item => item.email));
+        setDynamicAuthorizedReviewersMeta(
+          list.map(item => ({
+            email: item.email,
+            uid: item.uid,
+            role: item.role,
+            canPublish: item.canPublish,
+            status: item.status
+          }))
+        );
+        setDynamicAuthorizedReviewerEmails(
+          list
+            .filter(item => item.status !== 'revoked' && item.canPublish !== false)
+            .map(item => item.email)
+        );
         onUpdate(list);
         onStatusChange?.('ready');
       },
@@ -558,6 +600,64 @@ export const FirebaseSyncService = {
           errMsg.includes('permission-denied') ||
           errMsg.includes('Missing or insufficient permissions');
         onStatusChange?.(isPermDenied ? 'permission-denied' : 'unavailable', errMsg);
+      }
+    );
+  },
+
+  async subscribeEditorialReviewers(
+    onUpdate: (reviewers: EditorialReviewerRecord[]) => void
+  ): Promise<() => void> {
+    const [db, { collection, query, limit, onSnapshot }] = await Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
+    return onSnapshot(
+      query(collection(db, 'editorialReviewers'), limit(100)),
+      (snapshot) => {
+        const list: EditorialReviewerRecord[] = [];
+        snapshot.forEach(docSnap => {
+          const data = docSnap.data() as Partial<EditorialReviewerRecord>;
+          const email = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : '';
+          const uid = typeof data?.uid === 'string' && data.uid.trim() ? data.uid.trim() : docSnap.id;
+          if (!email || !uid) return;
+          const role =
+            data?.role === 'super_admin' || data?.role === 'admin_editor' || data?.role === 'editor'
+              ? data.role
+              : 'admin';
+          const status =
+            data?.status === 'revoked' || data?.status === 'invited' ? data.status : 'active';
+          const canPublish = role !== 'editor' ? true : Boolean(data?.canPublish);
+          const canManageMedia =
+            role !== 'editor'
+              ? true
+              : Boolean(data?.canManageMedia);
+          const canUploadMedia =
+            canManageMedia || Boolean(data?.canUploadMedia);
+          list.push({
+            uid,
+            email,
+            name: typeof data?.name === 'string' && data.name.trim() ? data.name.trim() : email.split('@')[0],
+            role,
+            canPublish,
+            canManageMedia,
+            canUploadMedia,
+            status,
+            updatedAt: String(data?.updatedAt || '')
+          });
+        });
+        setDynamicAuthorizedReviewersMeta(
+          list.map(item => ({
+            email: item.email,
+            uid: item.uid,
+            role: item.role,
+            canPublish: item.canPublish,
+            status: item.status
+          }))
+        );
+        onUpdate(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'editorialReviewers');
       }
     );
   },
@@ -626,7 +726,7 @@ export const FirebaseSyncService = {
       return () => {};
     }
     const [db, { collection, query, where, limit, onSnapshot }] = await Promise.all([
-      getFirebaseDB(),
+      getReaderFirebaseDB(),
       import('firebase/firestore')
     ]);
     return onSnapshot(

@@ -34,6 +34,7 @@ export const Footer: React.FC<FooterProps> = ({
   const [honeypot, setHoneypot] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
+  const [subStatus, setSubStatus] = useState<'pending' | 'verified' | 'unsubscribed'>('pending');
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const [feedbackError, setFeedbackError] = useState('');
 
@@ -61,6 +62,7 @@ export const Footer: React.FC<FooterProps> = ({
     if (res.ok) {
       StorageService.addSubscriber(email);
       setSubscribed(true);
+      setSubStatus(res.status || 'pending');
       setFeedbackMessage(res.message);
       setEmail('');
       setConsentGranted(false);
@@ -88,7 +90,7 @@ export const Footer: React.FC<FooterProps> = ({
             </Link>
 
             <p className="text-sm text-stone-600 leading-relaxed max-w-sm">
-              Independent editorial publication examining Technology, Business, Lifestyle, Education, and News with cited primary sources and transparent standards.
+              Practical, evidence-based guides, useful tools, and analytical explainers across Technology, Business, Education, Lifestyle, and News.
             </p>
 
             <div className="text-xs font-mono text-stone-500">
@@ -223,7 +225,7 @@ export const Footer: React.FC<FooterProps> = ({
                   {subscribed ? (
                     <>
                       <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Recorded</span>
+                      <span>{subStatus === 'verified' ? 'Confirmed' : 'Pending'}</span>
                     </>
                   ) : (
                     <>
@@ -247,7 +249,12 @@ export const Footer: React.FC<FooterProps> = ({
               <p className="text-[11px] text-rose-700 font-medium">{feedbackError}</p>
             )}
             {feedbackMessage && (
-              <p className="text-[11px] text-emerald-700 font-medium">{feedbackMessage}</p>
+              <p className="text-[11px] text-amber-900 font-medium">
+                <span className="font-mono uppercase mr-1">
+                  [{subStatus === 'verified' ? 'Confirmed' : 'Pending Confirmation'}]
+                </span>
+                {feedbackMessage}
+              </p>
             )}
           </div>
         </div>

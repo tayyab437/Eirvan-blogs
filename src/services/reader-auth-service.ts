@@ -1,4 +1,8 @@
-import { getFirebaseAuth, getFirebaseDB } from './firebase-config';
+import {
+  getFirebaseDB,
+  getReaderFirebaseAuth,
+  getReaderFirebaseDB
+} from './firebase-config';
 import type { User } from 'firebase/auth';
 import type { ReaderProfile } from '../types/community';
 import {
@@ -47,7 +51,7 @@ export async function ensureReaderProfileDocument(
   overrides?: { displayName?: string; preferredCategories?: string[]; bio?: string }
 ): Promise<ReaderProfile> {
   const [db, { doc, getDoc, setDoc, updateDoc }] = await Promise.all([
-    getFirebaseDB(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
 
@@ -98,7 +102,7 @@ export function subscribeReaderAuth(
   let mounted = true;
   let unsubAuth: (() => void) | null = null;
 
-  Promise.all([getFirebaseAuth(), import('firebase/auth')])
+  Promise.all([getReaderFirebaseAuth(), import('firebase/auth')])
     .then(([{ auth }, { onAuthStateChanged }]) => {
       if (!mounted) return;
       unsubAuth = onAuthStateChanged(auth, async user => {
@@ -159,7 +163,7 @@ export async function registerReaderAccount(params: {
   }
 
   const [{ auth }, { createUserWithEmailAndPassword, sendEmailVerification, updateProfile }] =
-    await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+    await Promise.all([getReaderFirebaseAuth(), import('firebase/auth')]);
 
   const cred = await createUserWithEmailAndPassword(auth, email, params.password);
   const cleanName = normalizeReaderDisplayName(params.displayName, email);
@@ -179,7 +183,7 @@ export async function loginReaderWithEmail(
   password: string
 ): Promise<ReaderSessionState> {
   const [{ auth }, { signInWithEmailAndPassword }] = await Promise.all([
-    getFirebaseAuth(),
+    getReaderFirebaseAuth(),
     import('firebase/auth')
   ]);
   const cred = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
@@ -190,7 +194,7 @@ export async function loginReaderWithEmail(
 
 export async function loginReaderWithGoogle(): Promise<ReaderSessionState> {
   const [{ auth, googleProvider }, { signInWithPopup }] = await Promise.all([
-    getFirebaseAuth(),
+    getReaderFirebaseAuth(),
     import('firebase/auth')
   ]);
   const cred = await signInWithPopup(auth, googleProvider);
@@ -203,7 +207,7 @@ export async function logoutReader(): Promise<void> {
   setReaderSessionHint(false);
   try {
     const [{ auth }, { signOut }] = await Promise.all([
-      getFirebaseAuth(),
+      getReaderFirebaseAuth(),
       import('firebase/auth')
     ]);
     await signOut(auth);
@@ -218,7 +222,7 @@ export async function sendReaderPasswordReset(email: string): Promise<void> {
     throw new Error('Enter your registered email address first.');
   }
   const [{ auth }, { sendPasswordResetEmail }] = await Promise.all([
-    getFirebaseAuth(),
+    getReaderFirebaseAuth(),
     import('firebase/auth')
   ]);
   await sendPasswordResetEmail(auth, cleanEmail);
@@ -226,7 +230,7 @@ export async function sendReaderPasswordReset(email: string): Promise<void> {
 
 export async function resendReaderVerificationEmail(): Promise<void> {
   const [{ auth }, { sendEmailVerification }] = await Promise.all([
-    getFirebaseAuth(),
+    getReaderFirebaseAuth(),
     import('firebase/auth')
   ]);
   if (!auth.currentUser) {
@@ -236,7 +240,7 @@ export async function resendReaderVerificationEmail(): Promise<void> {
 }
 
 export async function refreshReaderVerificationStatus(): Promise<ReaderProfile | null> {
-  const { auth } = await getFirebaseAuth();
+  const { auth } = await getReaderFirebaseAuth();
   if (!auth.currentUser) return null;
   await auth.currentUser.reload();
   return ensureReaderProfileDocument(auth.currentUser);
@@ -247,8 +251,8 @@ export async function updateReaderProfilePreferences(
   updates: { displayName: string; bio?: string; preferredCategories: string[] }
 ): Promise<ReaderProfile> {
   const [{ auth }, db, { doc, getDoc, updateDoc }, { updateProfile }] = await Promise.all([
-    getFirebaseAuth(),
-    getFirebaseDB(),
+    getReaderFirebaseAuth(),
+    getReaderFirebaseDB(),
     import('firebase/firestore'),
     import('firebase/auth')
   ]);
@@ -267,6 +271,9 @@ export async function updateReaderProfilePreferences(
     displayName: cleanName,
     bio: cleanBio,
     preferredCategories: cleanCats,
+    ...(auth.currentUser && auth.currentUser.uid === uid
+      ? { emailVerified: Boolean(auth.currentUser.emailVerified) }
+      : {}),
     updatedAt: nowIso
   });
 
@@ -275,8 +282,9 @@ export async function updateReaderProfilePreferences(
 }
 
 export async function requestReaderAccountDeletion(uid: string): Promise<ReaderProfile> {
-  const [db, { doc, getDoc, updateDoc }] = await Promise.all([
-    getFirebaseDB(),
+  const [{ auth }, db, { doc, getDoc, updateDoc }] = await Promise.all([
+    getReaderFirebaseAuth(),
+    getReaderFirebaseDB(),
     import('firebase/firestore')
   ]);
   const nowIso = new Date().toISOString();
@@ -284,6 +292,29 @@ export async function requestReaderAccountDeletion(uid: string): Promise<ReaderP
   await updateDoc(ref, {
     deletionRequested: true,
     deletionRequestedAt: nowIso,
+    ...(auth.currentUser && auth.currentUser.uid === uid
+      ? { emailVerified: Boolean(auth.currentUser.emailVerified) }
+      : {}),
+    updatedAt: nowIso
+  });
+  const snap = await getDoc(ref);
+  return mapDocToReaderProfile(uid, snap.data() || {});
+}
+
+export async function cancelReaderAccountDeletion(uid: string): Promise<ReaderProfile> {
+  const [{ auth }, db, { doc, getDoc, updateDoc }] = await Promise.all([
+    getReaderFirebaseAuth(),
+    getReaderFirebaseDB(),
+    import('firebase/firestore')
+  ]);
+  const nowIso = new Date().toISOString();
+  const ref = doc(db, 'readerProfiles', uid);
+  await updateDoc(ref, {
+    deletionRequested: false,
+    deletionRequestedAt: '',
+    ...(auth.currentUser && auth.currentUser.uid === uid
+      ? { emailVerified: Boolean(auth.currentUser.emailVerified) }
+      : {}),
     updatedAt: nowIso
   });
   const snap = await getDoc(ref);
@@ -326,10 +357,47 @@ export async function setReaderSuspensionAdmin(
   });
 }
 
-export async function dismissReaderDeletionRequestAdmin(uid: string): Promise<void> {
-  const [db, { doc, deleteDoc }] = await Promise.all([
+export async function clearReaderDeletionRequestAdmin(uid: string): Promise<void> {
+  const [db, { doc, updateDoc }] = await Promise.all([
     getFirebaseDB(),
     import('firebase/firestore')
   ]);
-  await deleteDoc(doc(db, 'readerProfiles', uid));
+  await updateDoc(doc(db, 'readerProfiles', uid), {
+    deletionRequested: false,
+    deletionRequestedAt: '',
+    updatedAt: new Date().toISOString()
+  });
 }
+
+export async function purgeReaderFirestoreDataAdmin(
+  uid: string
+): Promise<{ deletedDocs: number }> {
+  const [db, { collection, deleteDoc, doc, getDocs, limit, query, where, writeBatch }] =
+    await Promise.all([getFirebaseDB(), import('firebase/firestore')]);
+
+  let deletedDocs = 0;
+  const userCollections = ['readerBookmarks', 'readerLists', 'readerReadingHistory'] as const;
+
+  for (const colName of userCollections) {
+    for (let pass = 0; pass < 10; pass++) {
+      const snap = await getDocs(
+        query(collection(db, colName), where('uid', '==', uid), limit(200))
+      );
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      snap.docs.forEach(d => batch.delete(d.ref));
+      await batch.commit();
+      deletedDocs += snap.size;
+      if (snap.size < 200) break;
+    }
+  }
+
+  await deleteDoc(doc(db, 'readerProfiles', uid));
+  deletedDocs += 1;
+  return { deletedDocs };
+}
+
+export async function dismissReaderDeletionRequestAdmin(uid: string): Promise<void> {
+  await purgeReaderFirestoreDataAdmin(uid);
+}
+
