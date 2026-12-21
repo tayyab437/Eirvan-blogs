@@ -115,7 +115,7 @@ export const CategoryHubPage: React.FC<CategoryHubPageProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedCluster('all')}
-                className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap min-h-[40px] ${
+                className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap min-h-[44px] ${
                   selectedCluster === 'all'
                     ? 'bg-stone-900 text-white border-stone-900'
                     : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
@@ -128,7 +128,7 @@ export const CategoryHubPage: React.FC<CategoryHubPageProps> = ({
                   key={cluster}
                   type="button"
                   onClick={() => setSelectedCluster(cluster)}
-                  className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap min-h-[40px] ${
+                  className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap min-h-[44px] ${
                     selectedCluster === cluster
                       ? 'bg-blue-900 text-white border-blue-900'
                       : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
@@ -170,7 +170,7 @@ export const CategoryHubPage: React.FC<CategoryHubPageProps> = ({
                       <span>Previous Page</span>
                     </Link>
                   ) : (
-                    <span className="text-stone-400">Page 1 of {totalPages}</span>
+                    <span className="text-stone-600">Page 1 of {totalPages}</span>
                   )}
                 </div>
 

@@ -23,7 +23,7 @@ import { triggerProtectedProductDownload } from '../services/payment-gateway';
 import { formatFileBytes } from '../utils/digitalProductSecurity';
 import { Link } from '../utils/router';
 
-interface ProductsViewProps {
+export interface ProductsViewProps {
   products: DigitalProduct[];
   isLoading?: boolean;
   onSelectProduct: (product: DigitalProduct) => void;

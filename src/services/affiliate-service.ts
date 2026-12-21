@@ -469,6 +469,12 @@ export const AffiliateService = {
       import('firebase/firestore')
     ]);
     await setDoc(doc(db, 'affiliateSettings', 'global'), stripUndefined(normalized));
+    void import('./firestore-rest')
+      .then(m => {
+        m.invalidatePublicFirestoreRestCache('affiliateSettings/');
+        m.invalidatePublicFirestoreRestCache('bundle:affiliate');
+      })
+      .catch(() => {});
     return normalized;
   }
 };

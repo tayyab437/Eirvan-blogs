@@ -502,3 +502,308 @@ function eirvanResolveCategoryForArticle(array $hubs, string $rawCategory): arra
     $fallback = $hubs[0] ?? ['name' => 'Technology', 'slug' => 'technology'];
     return ['name' => (string)$fallback['name'], 'slug' => (string)$fallback['slug']];
 }
+
+function eirvanNormalizeUtf8(string $input): string
+{
+    if ($input === '') {
+        return '';
+    }
+    if (strncmp($input, "\xEF\xBB\xBF", 3) === 0) {
+        $input = substr($input, 3);
+    }
+    $clean = (string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $input);
+    if (preg_match('//u', $clean) !== 1) {
+        if (function_exists('mb_convert_encoding')) {
+            $clean = (string)mb_convert_encoding($clean, 'UTF-8', 'Windows-1252');
+        }
+    } elseif (function_exists('mb_convert_encoding')) {
+        // Lossless repair for double-encoded UTF-8 mojibake (e.g. "â€”" -> "—") without altering genuine UTF-8
+        foreach (['Windows-1252', 'ISO-8859-1'] as $legacyEncoding) {
+            $candidate = @mb_convert_encoding($clean, $legacyEncoding, 'UTF-8');
+            if (
+                is_string($candidate) &&
+                $candidate !== '' &&
+                strlen($candidate) < strlen($clean) &&
+                preg_match('//u', $candidate) === 1 &&
+                preg_match('/[\xC2-\xF4][\x80-\xBF]{1,3}/', $candidate) === 1 &&
+                @mb_convert_encoding($candidate, 'UTF-8', $legacyEncoding) === $clean
+            ) {
+                $clean = $candidate;
+                break;
+            }
+        }
+    }
+    return (string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $clean);
+}
+
+function eirvanRemediatedExternalImageMap(): array
+{
+    return [
+        'ANd9GcQGYt0nlzWwf5CijP5hjPkjwiPEvpyqcZ4_bsyxnJPy0A' => [
+            'url' => 'https://eirvan.com/images/articles/spirituality-mindfulness-1200.webp',
+            'alt' => 'Morning sunlight filtering through tall evergreen trees along a quiet misty forest trail representing reflection and mindfulness',
+        ],
+    ];
+}
+
+function eirvanNormalizePublicArticleImageUrl(string $rawUrl, string $fallbackUrl = 'https://eirvan.com/images/editorial/about-library-1200.jpg'): string
+{
+    $trimmed = trim($rawUrl);
+    if ($trimmed === '' || preg_match('#^(?:https?://(?:www\.)?eirvan\.com)?/uploads/media/[^/]+$#i', $trimmed)) {
+        return $fallbackUrl;
+    }
+    if (strpos($trimmed, '/src/assets/images/') === 0) {
+        if (strpos($trimmed, 'about_editorial_masthead') !== false) {
+            return 'https://eirvan.com/images/editorial/about-masthead-800.webp';
+        }
+        return $fallbackUrl;
+    }
+    if (preg_match('#^https?://encrypted-tbn\d*\.gstatic\.com/images\?(?:[^#]*&)?q=tbn:([^&#]+)#i', $trimmed, $m)) {
+        $map = eirvanRemediatedExternalImageMap();
+        if (isset($map[$m[1]]['url'])) {
+            return $map[$m[1]]['url'];
+        }
+    }
+    if (strpos($trimmed, 'http://') === 0 || strpos($trimmed, 'https://') === 0) {
+        return $trimmed;
+    }
+    if (strpos($trimmed, '//') === 0) {
+        return 'https:' . $trimmed;
+    }
+    return 'https://eirvan.com' . (strpos($trimmed, '/') === 0 ? $trimmed : '/' . $trimmed);
+}
+
+function eirvanNormalizePublicArticleAlt(string $rawAlt, string $rawFeaturedImage, string $articleTitle): string
+{
+    $cleanAlt = trim($rawAlt);
+    $cleanTitle = trim($articleTitle);
+    $trimmedUrl = trim($rawFeaturedImage);
+    if (preg_match('#^https?://encrypted-tbn\d*\.gstatic\.com/images\?(?:[^#]*&)?q=tbn:([^&#]+)#i', $trimmedUrl, $m)) {
+        $map = eirvanRemediatedExternalImageMap();
+        if (isset($map[$m[1]]['alt'])) {
+            if ($cleanAlt === '' || ($cleanTitle !== '' && strcasecmp($cleanAlt, $cleanTitle) === 0)) {
+                return $map[$m[1]]['alt'];
+            }
+        }
+    }
+    return $cleanAlt !== '' ? $cleanAlt : $cleanTitle;
+}
+
+function eirvanDeriveAuthorSlug(array $art): string
+{
+    $rawSlug = trim((string)($art['author']['slug'] ?? ''));
+    if ($rawSlug !== '') {
+        $clean = trim((string)preg_replace('/[^a-z0-9-]+/i', '-', strtolower($rawSlug)), '-');
+        if ($clean !== '') {
+            return $clean;
+        }
+    }
+    $rawName = trim((string)($art['author']['name'] ?? 'EIRVAN Editorial Desk'));
+    $stripped = preg_replace('/^(?:dr|mr|ms|mrs)\.?\s+/i', '', $rawName) ?? $rawName;
+    if (stripos($stripped, 'eirvan editorial desk') !== false || stripos($stripped, 'editorial desk') !== false) {
+        return 'editorial-desk';
+    }
+    $slug = trim((string)preg_replace('/[^a-z0-9]+/i', '-', strtolower($stripped)), '-');
+    return $slug !== '' ? $slug : 'editorial-desk';
+}
+
+function eirvanDefaultAuthors(): array
+{
+    return [
+        [
+            'id' => 'auth-001',
+            'slug' => 'evelyn-vance',
+            'name' => 'Evelyn Vance',
+            'role' => 'Technology & Infrastructure Contributor',
+            'department' => 'Technology Desk',
+            'institution' => 'EIRVAN Technology Desk',
+            'avatar' => '/images/authors/evelyn-vance-400.webp',
+            'bio' => 'Evelyn Vance contributes practical analysis on hosting architecture, cloud reliability, developer workflows, and computing hardware for the EIRVAN Technology desk.',
+            'shortBio' => 'Covers hosting infrastructure, software systems, and computing architecture.',
+            'location' => 'London',
+            'expertise' => ['Web Infrastructure', 'Cloud Systems', 'Software Architecture', 'Hardware'],
+            'education' => 'EIRVAN Technology Desk',
+            'socialLinks' => ['website' => 'https://eirvan.com/author/evelyn-vance'],
+            'verified' => true,
+            'order' => 0,
+        ],
+        [
+            'id' => 'auth-002',
+            'slug' => 'marcus-sterling',
+            'name' => 'Marcus Sterling',
+            'role' => 'Business & Operations Contributor',
+            'department' => 'Business Desk',
+            'institution' => 'EIRVAN Business Desk',
+            'avatar' => '/images/authors/marcus-sterling-400.webp',
+            'bio' => 'Marcus Sterling covers business strategy, digital commerce operations, pricing models, and market structure explainers for EIRVAN Business.',
+            'shortBio' => 'Covers digital business strategy, operations, and market infrastructure.',
+            'location' => 'London',
+            'expertise' => ['Business Operations', 'Digital Strategy', 'Pricing Models', 'Market Analysis'],
+            'education' => 'EIRVAN Business Desk',
+            'socialLinks' => ['website' => 'https://eirvan.com/author/marcus-sterling'],
+            'verified' => true,
+            'order' => 1,
+        ],
+        [
+            'id' => 'auth-003',
+            'slug' => 'clara-thorne',
+            'name' => 'Clara Thorne',
+            'role' => 'Education & Learning Systems Contributor',
+            'department' => 'Education Desk',
+            'institution' => 'EIRVAN Education Desk',
+            'avatar' => '/images/authors/clara-thorne-400.webp',
+            'bio' => 'Clara Thorne writes study planning guides, assessment explainers, and accredited online learning resources for the EIRVAN Education desk.',
+            'shortBio' => 'Covers exam frameworks, accredited online learning, and structured study guides.',
+            'location' => 'Cambridge',
+            'expertise' => ['Study Frameworks', 'Language Testing', 'Accredited Learning', 'Focus Systems'],
+            'education' => 'EIRVAN Education Desk',
+            'socialLinks' => ['website' => 'https://eirvan.com/author/clara-thorne'],
+            'verified' => true,
+            'order' => 2,
+        ],
+        [
+            'id' => 'auth-004',
+            'slug' => 'aris-thorne',
+            'name' => 'Aris Thorne',
+            'role' => 'Lifestyle & Wellbeing Contributor',
+            'department' => 'Lifestyle Desk',
+            'institution' => 'EIRVAN Lifestyle Desk',
+            'avatar' => '/images/authors/aris-thorne-400.webp',
+            'bio' => 'Aris Thorne covers evidence-informed habits, mindfulness practices, sleep routines, and mental wellbeing explainers for EIRVAN Lifestyle.',
+            'shortBio' => 'Covers mindfulness research, daily habits, and evidence-informed wellbeing.',
+            'location' => 'Boston',
+            'expertise' => ['Mindfulness Practices', 'Wellbeing Evidence', 'Sleep & Recovery', 'Daily Routines'],
+            'education' => 'EIRVAN Lifestyle Desk',
+            'socialLinks' => ['website' => 'https://eirvan.com/author/aris-thorne'],
+            'verified' => true,
+            'order' => 3,
+        ],
+        [
+            'id' => 'auth-005',
+            'slug' => 'elena-rostova',
+            'name' => 'Elena Rostova',
+            'role' => 'Policy & Systems Contributor',
+            'department' => 'News & Education Desk',
+            'institution' => 'EIRVAN Policy & Standards Desk',
+            'avatar' => '/images/authors/elena-rostova-400.webp',
+            'bio' => 'Elena Rostova contributes briefings on digital policy, online education standards, and workplace systems across the EIRVAN News and Education desks.',
+            'shortBio' => 'Covers platform policy, education standards, and operational systems.',
+            'location' => 'Geneva',
+            'expertise' => ['Digital Policy', 'Education Standards', 'Work Systems', 'Briefings'],
+            'education' => 'EIRVAN Editorial Masthead',
+            'socialLinks' => ['website' => 'https://eirvan.com/author/elena-rostova'],
+            'verified' => true,
+            'order' => 4,
+        ],
+        [
+            'id' => 'auth-006',
+            'slug' => 'editorial-desk',
+            'name' => 'EIRVAN Editorial Desk',
+            'role' => 'Staff Reporting & Editorial Standards Collective',
+            'department' => 'All Five Desks',
+            'institution' => 'EIRVAN Publication',
+            'avatar' => '/images/brand/eirvan-icon-192.webp',
+            'bio' => 'The EIRVAN Editorial Desk produces, updates, and fact-checks our core practical guides, interactive calculators, and analytical explainers under published editorial and corrections standards.',
+            'shortBio' => 'Collective editorial team producing and reviewing EIRVAN guides, tools, and explainers.',
+            'location' => 'International',
+            'expertise' => ['Editorial Verification', 'Practical Guides', 'Analytical Explainers', 'Interactive Tools'],
+            'education' => 'EIRVAN Editorial Charter & Review Standards',
+            'socialLinks' => [
+                'twitter' => 'https://x.com/eirvan',
+                'linkedin' => 'https://linkedin.com/company/eirvan',
+                'website' => 'https://eirvan.com/about',
+            ],
+            'verified' => true,
+            'order' => 5,
+        ],
+    ];
+}
+
+function eirvanFetchFirestoreAuthors(array $cfg): array
+{
+    $baseListUrl = sprintf(
+        'https://firestore.googleapis.com/v1/projects/%s/databases/%s/documents/authors?key=%s&pageSize=100',
+        rawurlencode($cfg['projectId']),
+        rawurlencode($cfg['firestoreDatabaseId']),
+        rawurlencode($cfg['apiKey'])
+    );
+    $resp = eirvanHttpRequest('GET', $baseListUrl, ['Accept: application/json'], null, 4);
+    if ($resp['status'] < 200 || $resp['status'] >= 300 || $resp['body'] === '') {
+        return eirvanDefaultAuthors();
+    }
+    $decoded = json_decode($resp['body'], true);
+    if (!is_array($decoded) || empty($decoded['documents']) || !is_array($decoded['documents'])) {
+        return eirvanDefaultAuthors();
+    }
+
+    $authors = [];
+    $seenSlugs = [];
+    foreach ($decoded['documents'] as $idx => $doc) {
+        if (empty($doc['fields']) || !is_array($doc['fields'])) {
+            continue;
+        }
+        $raw = [];
+        foreach ($doc['fields'] as $k => $v) {
+            $raw[(string)$k] = eirvanDecodeCategoryFsVal($v);
+        }
+        $name = isset($raw['name']) && is_string($raw['name']) ? substr(trim($raw['name']), 0, 120) : '';
+        $slugSource = isset($raw['slug']) && is_string($raw['slug']) && trim($raw['slug']) !== '' ? $raw['slug'] : $name;
+        $slug = eirvanSlugifyCategory($slugSource);
+        if ($name === '' || $slug === '' || isset($seenSlugs[$slug])) {
+            continue;
+        }
+        $seenSlugs[$slug] = true;
+        $rawId = isset($raw['id']) && is_string($raw['id']) ? trim((string)preg_replace('/[^a-zA-Z0-9_-]/', '-', $raw['id'])) : '';
+        if ($rawId === '' && !empty($doc['name']) && is_string($doc['name'])) {
+            $parts = explode('/', $doc['name']);
+            $rawId = (string)end($parts);
+        }
+        $authors[] = [
+            'id' => substr($rawId !== '' ? $rawId : 'auth-' . $slug, 0, 128),
+            'slug' => $slug,
+            'name' => $name,
+            'role' => substr(trim((string)($raw['role'] ?? 'Contributing Analyst')), 0, 160),
+            'department' => substr(trim((string)($raw['department'] ?? 'Editorial Desk')), 0, 120),
+            'institution' => !empty($raw['institution']) ? substr(trim((string)$raw['institution']), 0, 160) : null,
+            'avatar' => substr(trim((string)($raw['avatar'] ?? '/images/brand/eirvan-icon-192.webp')), 0, 1000),
+            'bio' => substr(trim((string)($raw['bio'] ?? $raw['shortBio'] ?? ($name . ' contributes primary-sourced reporting to EIRVAN.'))), 0, 3000),
+            'shortBio' => substr(trim((string)($raw['shortBio'] ?? $raw['bio'] ?? ($name . ' contributes primary-sourced reporting to EIRVAN.'))), 0, 500),
+            'location' => substr(trim((string)($raw['location'] ?? 'Remote')), 0, 160),
+            'expertise' => is_array($raw['expertise'] ?? null) && !empty($raw['expertise']) ? array_values($raw['expertise']) : ['Primary-Source Reporting'],
+            'education' => substr(trim((string)($raw['education'] ?? 'EIRVAN Editorial Masthead')), 0, 300),
+            'socialLinks' => is_array($raw['socialLinks'] ?? null) ? $raw['socialLinks'] : [],
+            'verified' => array_key_exists('verified', $raw) ? (bool)$raw['verified'] : true,
+            'order' => isset($raw['order']) && is_numeric($raw['order']) ? (int)$raw['order'] : (int)$idx,
+        ];
+    }
+
+    if (empty($authors)) {
+        return eirvanDefaultAuthors();
+    }
+
+    usort($authors, static function (array $a, array $b): int {
+        $oa = (int)($a['order'] ?? 999);
+        $ob = (int)($b['order'] ?? 999);
+        if ($oa !== $ob) {
+            return $oa <=> $ob;
+        }
+        return strcmp((string)$a['name'], (string)$b['name']);
+    });
+
+    return $authors;
+}
+
+function eirvanFindAuthorBySlug(array $authors, string $slug): ?array
+{
+    $clean = strtolower(trim($slug, "/ \t\n\r\0\x0B"));
+    if ($clean === '') {
+        return null;
+    }
+    foreach ($authors as $author) {
+        if (strcasecmp((string)$author['slug'], $clean) === 0) {
+            return $author;
+        }
+    }
+    return null;
+}
+

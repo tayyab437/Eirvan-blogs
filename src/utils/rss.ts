@@ -3,14 +3,27 @@ import { getCategoryHubByName } from '../data/categories';
 import { getArticlePath } from './router';
 import { SITE_URL, getOptimizedImageUrl, isPublicIndexableArticle, toAbsoluteSiteUrl } from './seo';
 
+function sanitizeXmlText(input: string): string {
+  if (!input) return '';
+  return String(input)
+    .replace(/^\uFEFF/, '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+}
+
 function escapeXml(unsafe: string): string {
-  if (!unsafe) return '';
-  return unsafe
+  const clean = sanitizeXmlText(unsafe);
+  if (!clean) return '';
+  return clean
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function wrapCdata(unsafe: string): string {
+  const clean = sanitizeXmlText(unsafe).replace(/]]>/g, ']]]]><![CDATA[>');
+  return `<![CDATA[${clean}]]>`;
 }
 
 /**
@@ -49,11 +62,11 @@ export function generateRSSFeed(articles: Article[], siteUrl = SITE_URL): string
       <link>${escapeXml(articleUrl)}</link>
       <guid isPermaLink="true">${escapeXml(articleUrl)}</guid>
       <pubDate>${pubDate}</pubDate>
-      <dc:creator><![CDATA[${authorName}]]></dc:creator>
+      <dc:creator>${wrapCdata(authorName)}</dc:creator>
       <category>${escapeXml(category)}</category>
 ${tagElements}
-      <description><![CDATA[${article.summary || article.metaDescription || ''}]]></description>
-      <content:encoded><![CDATA[${article.contentHtml || article.summary || ''}]]></content:encoded>
+      <description>${wrapCdata(article.summary || article.metaDescription || '')}</description>
+      <content:encoded>${wrapCdata(article.contentHtml || article.summary || '')}</content:encoded>
 ${enclosure}
     </item>`;
     })

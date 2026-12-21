@@ -89,24 +89,139 @@ function mapArticleComment(id: string, data: Record<string, any>): ArticleCommen
   };
 }
 
+const COMMUNITY_SETTINGS_CACHE_KEY = 'communitySettings/global';
+const COMMUNITY_SETTINGS_POSITIVE_TTL_MS = 60_000;
+const COMMUNITY_SETTINGS_MISSING_TTL_MS = 5 * 60_000;
+const COMMUNITY_SETTINGS_DENIED_TTL_MS = 60_000;
+let cachedCommunitySettings: { value: CommunitySettings; expiresAt: number } | null = null;
+let deniedCommunitySettings: { expiresAt: number; authScope: 'anon' | 'auth' } | null = null;
+let currentCommunityAuthScope: 'anon' | 'auth' = 'anon';
+let inflightCommunitySettings: Promise<CommunitySettings> | null = null;
+
+export function clearCommunitySettingsCache(opts?: { onlyDenied?: boolean }): void {
+  deniedCommunitySettings = null;
+  if (opts?.onlyDenied) return;
+  cachedCommunitySettings = null;
+  inflightCommunitySettings = null;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(`eirvan_fs_neg:${COMMUNITY_SETTINGS_CACHE_KEY}`);
+    }
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
+}
+
+export function setCommunitySettingsAuthScope(isAuthenticated: boolean): void {
+  const nextScope: 'anon' | 'auth' = isAuthenticated ? 'auth' : 'anon';
+  if (nextScope === currentCommunityAuthScope) return;
+  currentCommunityAuthScope = nextScope;
+  clearCommunitySettingsCache({ onlyDenied: true });
+}
+
+function isCommunitySettingsNegativelyCached(): boolean {
+  const now = Date.now();
+  if (deniedCommunitySettings) {
+    if (
+      deniedCommunitySettings.authScope === currentCommunityAuthScope &&
+      now < deniedCommunitySettings.expiresAt
+    ) {
+      return true;
+    }
+    deniedCommunitySettings = null;
+  }
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return false;
+    const raw = window.sessionStorage.getItem(`eirvan_fs_neg:${COMMUNITY_SETTINGS_CACHE_KEY}`);
+    if (!raw) return false;
+    if (!raw.startsWith('{')) {
+      // Purge legacy numeric entries that didn't distinguish 403 vs 404
+      window.sessionStorage.removeItem(`eirvan_fs_neg:${COMMUNITY_SETTINGS_CACHE_KEY}`);
+      return false;
+    }
+    const parsed = JSON.parse(raw) as { status?: number; expiresAt?: number };
+    if (parsed.status !== 404 || typeof parsed.expiresAt !== 'number' || now >= parsed.expiresAt) {
+      window.sessionStorage.removeItem(`eirvan_fs_neg:${COMMUNITY_SETTINGS_CACHE_KEY}`);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function markCommunitySettingsNegativeCache(status: number): void {
+  if (status === 403) {
+    deniedCommunitySettings = {
+      expiresAt: Date.now() + COMMUNITY_SETTINGS_DENIED_TTL_MS,
+      authScope: currentCommunityAuthScope
+    };
+    return;
+  }
+  if (status !== 404) return;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(
+        `eirvan_fs_neg:${COMMUNITY_SETTINGS_CACHE_KEY}`,
+        JSON.stringify({ status: 404, expiresAt: Date.now() + COMMUNITY_SETTINGS_MISSING_TTL_MS })
+      );
+    }
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
+}
+
 /**
  * Fetches global community settings via Firestore REST so public articles do not open WebChannel streams.
+ * Uses 60s positive cache, 5-minute 404 negative cache, auth-scoped 60s memory-only 403 cache,
+ * and never caches 500 or network errors.
  */
 export async function fetchCommunitySettings(): Promise<CommunitySettings> {
-  try {
-    const res = await fetch(
-      `${getRestBaseUrl()}/communitySettings/global?key=${encodeURIComponent(
-        firebaseConfig.apiKey
-      )}`,
-      { cache: 'no-store' }
-    );
-    if (!res.ok) return { ...DEFAULT_COMMUNITY_SETTINGS };
-    const docJson = await res.json();
-    if (!docJson?.fields) return { ...DEFAULT_COMMUNITY_SETTINGS };
-    return normalizeCommunitySettings(decodeRestDoc(docJson));
-  } catch {
+  if (cachedCommunitySettings && Date.now() < cachedCommunitySettings.expiresAt) {
+    return cachedCommunitySettings.value;
+  }
+  if (isCommunitySettingsNegativelyCached()) {
     return { ...DEFAULT_COMMUNITY_SETTINGS };
   }
+  if (inflightCommunitySettings) {
+    return inflightCommunitySettings;
+  }
+
+  let activePromise: Promise<CommunitySettings> | null = null;
+  activePromise = (async () => {
+    try {
+      const res = await fetch(
+        `${getRestBaseUrl()}/communitySettings/global?key=${encodeURIComponent(
+          firebaseConfig.apiKey
+        )}`
+      );
+      if (!res.ok) {
+        if (res.status === 403 || res.status === 404) {
+          markCommunitySettingsNegativeCache(res.status);
+        }
+        // Never cache 500 or transient error responses so subsequent calls can retry immediately
+        return { ...DEFAULT_COMMUNITY_SETTINGS };
+      }
+      const docJson = await res.json();
+      const normalized = docJson?.fields
+        ? normalizeCommunitySettings(decodeRestDoc(docJson))
+        : { ...DEFAULT_COMMUNITY_SETTINGS };
+      cachedCommunitySettings = {
+        value: normalized,
+        expiresAt: Date.now() + COMMUNITY_SETTINGS_POSITIVE_TTL_MS
+      };
+      return normalized;
+    } catch {
+      return { ...DEFAULT_COMMUNITY_SETTINGS };
+    } finally {
+      if (inflightCommunitySettings === activePromise) {
+        inflightCommunitySettings = null;
+      }
+    }
+  })();
+
+  inflightCommunitySettings = activePromise;
+  return activePromise;
 }
 
 /**
@@ -390,5 +505,6 @@ export async function saveCommunitySettingsAdmin(
     import('firebase/firestore')
   ]);
   await setDoc(doc(db, 'communitySettings', 'global'), normalized);
+  clearCommunitySettingsCache();
   return normalized;
 }

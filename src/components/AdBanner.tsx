@@ -54,7 +54,7 @@ export const AdBanner: React.FC<AdBannerProps> = ({ slot, className = '' }) => {
         aria-label="Sponsored recommendation"
         className={`ad-slot-container w-full max-w-6xl mx-auto my-4 px-4 sm:px-6 lg:px-8 ${className}`}
       >
-        <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-stone-500 mb-1.5 font-mono px-1">
+        <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-stone-700 dark:text-stone-300 mb-1.5 font-mono font-semibold px-1">
           <span>{slot.badgeLabel || 'Sponsored'}</span>
           <span>{slot.sponsorName}</span>
         </div>
@@ -92,7 +92,7 @@ export const AdBanner: React.FC<AdBannerProps> = ({ slot, className = '' }) => {
         aria-label="Sponsored briefing"
         className={`ad-slot-container my-10 p-6 rounded-xl border border-stone-200 bg-[#FAF9F6] ${className}`}
       >
-        <div className="flex items-center justify-between text-[11px] text-stone-500 uppercase tracking-wider mb-2 font-mono">
+        <div className="flex items-center justify-between text-[11px] text-stone-700 dark:text-stone-300 uppercase tracking-wider mb-2 font-mono font-semibold">
           <span>{slot.badgeLabel || 'Sponsored Partner'}</span>
           <span>{slot.sponsorName}</span>
         </div>
@@ -128,7 +128,7 @@ export const AdBanner: React.FC<AdBannerProps> = ({ slot, className = '' }) => {
       aria-label="Sponsored placement"
       className={`ad-slot-container w-full max-w-[340px] mx-auto my-6 ${className}`}
     >
-      <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-stone-500 mb-1.5 font-mono px-1">
+      <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-stone-700 dark:text-stone-300 mb-1.5 font-mono font-semibold px-1">
         <span>{slot.badgeLabel || 'Sponsored'}</span>
         <span>{slot.dimensions || '300 × 250'}</span>
       </div>
@@ -140,7 +140,7 @@ export const AdBanner: React.FC<AdBannerProps> = ({ slot, className = '' }) => {
         className="group rounded-2xl border border-stone-200 bg-white p-6 flex flex-col justify-between h-[260px] hover:border-blue-900 transition-colors"
       >
         <div>
-          <span className="text-xs font-mono text-stone-500 block">
+          <span className="text-xs font-mono font-medium text-stone-700 dark:text-stone-300 block">
             {slot.sponsorName}
           </span>
           <h3 className="text-base font-serif font-bold text-stone-900 mt-2 line-clamp-2 group-hover:text-blue-900 transition-colors">

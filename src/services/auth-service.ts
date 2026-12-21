@@ -221,173 +221,319 @@ function buildVerifiedAdminUser(params: {
   };
 }
 
+export interface AdminVerificationOptions {
+  allowSessionCache?: boolean;
+}
+
+export interface AdminVerificationFirestoreAdapter {
+  db: unknown;
+  doc: (db: any, ...pathSegments: string[]) => any;
+  getDoc: (ref: any) => Promise<any>;
+  setDoc: (ref: any, data: any, options?: any) => Promise<void>;
+}
+
+const ADMIN_VERIFY_CACHE_TTL_MS = 30_000;
+const adminVerificationCache = new Map<
+  string,
+  { result: AdminVerificationResult; expiresAt: number }
+>();
+const inflightAdminVerification = new Map<string, Promise<AdminVerificationResult>>();
+
+function getAdminVerificationCacheKey(user: User): string {
+  const email = normalizeAdminEmail(user.email);
+  return `${user.uid}:${email}:${user.emailVerified ? 1 : 0}`;
+}
+
+export function invalidateAdminVerificationCache(uidOrEmail?: string): void {
+  if (!uidOrEmail) {
+    adminVerificationCache.clear();
+    inflightAdminVerification.clear();
+    return;
+  }
+  const needle = uidOrEmail.trim().toLowerCase();
+  for (const key of adminVerificationCache.keys()) {
+    if (key.toLowerCase().includes(needle)) {
+      adminVerificationCache.delete(key);
+    }
+  }
+  for (const key of inflightAdminVerification.keys()) {
+    if (key.toLowerCase().includes(needle)) {
+      inflightAdminVerification.delete(key);
+    }
+  }
+}
+
 /**
  * Checks whether an authenticated user is an authorized administrator with denial diagnostics.
  * Enforces verified email, immutable UID binding, revocation checks, and canonical roles.
+ * Independent Firestore identity lookups execute in parallel while preserving strict precedence.
  */
-export async function verifyAdminStatusDetailed(user: User | null): Promise<AdminVerificationResult> {
+export async function verifyAdminStatusDetailedWithAdapter(
+  user: User | null,
+  options: AdminVerificationOptions = {},
+  adapterLoader?: () => Promise<AdminVerificationFirestoreAdapter>
+): Promise<AdminVerificationResult> {
   if (!user || !user.email) {
     return { admin: null, denialReason: 'unauthenticated' };
   }
   if (!user.emailVerified) {
     return { admin: null, denialReason: 'unverified_email' };
   }
+  const verifiedEmail = user.email;
 
-  const normalizedEmail = normalizeAdminEmail(user.email);
-  const superAdmin = isSuperAdminEmail(normalizedEmail);
-
-  // 1. Firestore UID-bound & invite records check (runs BEFORE fallback claims/allowlists so revocation always wins)
-  try {
-    const [db, { doc, getDoc, setDoc }] = await Promise.all([
-      getFirebaseDB(),
-      import('firebase/firestore')
-    ]);
-
-    const adminUserRef = doc(db, 'adminUsers', user.uid);
-    const adminUserSnap = await getDoc(adminUserRef);
-    const adminUserData = adminUserSnap.exists() ? adminUserSnap.data() : null;
-
-    if (!superAdmin && adminUserData) {
-      const boundStatus = typeof adminUserData.status === 'string' ? adminUserData.status.trim().toLowerCase() : 'active';
-      if (boundStatus === 'revoked') {
-        return { admin: null, denialReason: 'revoked' };
-      }
-      if (boundStatus !== 'active') {
-        return { admin: null, denialReason: 'unauthorized' };
-      }
-      if (typeof adminUserData.uid === 'string' && adminUserData.uid !== user.uid) {
-        return { admin: null, denialReason: 'uid_mismatch' };
-      }
-      if (
-        typeof adminUserData.email === 'string' &&
-        normalizeAdminEmail(adminUserData.email) !== normalizedEmail
-      ) {
-        return { admin: null, denialReason: 'uid_mismatch' };
-      }
+  const cacheKey = getAdminVerificationCacheKey(user);
+  if (options.allowSessionCache) {
+    const cached = adminVerificationCache.get(cacheKey);
+    if (cached && cached.result.admin && Date.now() < cached.expiresAt) {
+      return cached.result;
     }
+    if (cached) {
+      adminVerificationCache.delete(cacheKey);
+    }
+  }
 
-    let emailDocData: Record<string, unknown> | null = null;
-    if (isValidAdminEmailFormat(normalizedEmail)) {
-      const emailRef = doc(db, 'adminEmails', normalizedEmail);
-      const emailSnap = await getDoc(emailRef);
-      if (emailSnap.exists()) {
-        emailDocData = emailSnap.data() as Record<string, unknown>;
-        const storedEmail = normalizeAdminEmail(
-          typeof emailDocData.email === 'string' ? emailDocData.email : ''
-        );
-        if (storedEmail !== normalizedEmail) {
-          return { admin: null, denialReason: 'unauthorized' };
-        }
-        const emailStatus =
-          typeof emailDocData.status === 'string' ? emailDocData.status.trim().toLowerCase() : 'active';
-        if (!superAdmin && emailStatus === 'revoked') {
+  const inflightKey = `${cacheKey}:${options.allowSessionCache ? 'cached' : 'fresh'}`;
+  if (!adapterLoader) {
+    const pending = inflightAdminVerification.get(inflightKey);
+    if (pending) {
+      return pending;
+    }
+  }
+
+  const runVerification = async (): Promise<AdminVerificationResult> => {
+    const normalizedEmail = normalizeAdminEmail(verifiedEmail);
+    const superAdmin = isSuperAdminEmail(normalizedEmail);
+
+    // 1. Firestore UID-bound & invite records check (runs BEFORE fallback claims/allowlists so revocation always wins)
+    try {
+      const adapter: AdminVerificationFirestoreAdapter = adapterLoader
+        ? await adapterLoader()
+        : await Promise.all([getFirebaseDB(), import('firebase/firestore')]).then(
+            ([db, { doc, getDoc, setDoc }]) => ({
+              db,
+              doc,
+              getDoc,
+              setDoc
+            })
+          );
+
+      const { db, doc, getDoc, setDoc } = adapter;
+      const adminUserRef = doc(db, 'adminUsers', user.uid);
+      const hasValidEmail = isValidAdminEmailFormat(normalizedEmail);
+      const emailRef = hasValidEmail ? doc(db, 'adminEmails', normalizedEmail) : null;
+      const legacyAdminRef = doc(db, 'admins', user.uid);
+
+      // Issue independent identity reads in parallel (~1 RTT instead of 3 sequential RTTs),
+      // while checking settled results strictly in canonical precedence order.
+      const [adminUserSettled, emailSettled, legacyAdminSettled] = await Promise.allSettled([
+        getDoc(adminUserRef),
+        emailRef ? getDoc(emailRef) : Promise.resolve(null),
+        getDoc(legacyAdminRef)
+      ]);
+
+      if (adminUserSettled.status === 'rejected') {
+        throw adminUserSettled.reason;
+      }
+
+      const adminUserSnap = adminUserSettled.value;
+      const adminUserData = adminUserSnap.exists() ? adminUserSnap.data() : null;
+
+      if (!superAdmin && adminUserData) {
+        const boundStatus = typeof adminUserData.status === 'string' ? adminUserData.status.trim().toLowerCase() : 'active';
+        if (boundStatus === 'revoked') {
           return { admin: null, denialReason: 'revoked' };
         }
-        if (!superAdmin && emailStatus !== 'active' && emailStatus !== 'invited') {
+        if (boundStatus !== 'active') {
           return { admin: null, denialReason: 'unauthorized' };
         }
-        const boundUid = typeof emailDocData.uid === 'string' ? emailDocData.uid.trim() : '';
-        if (!superAdmin && boundUid && boundUid !== user.uid) {
+        if (typeof adminUserData.uid === 'string' && adminUserData.uid !== user.uid) {
           return { admin: null, denialReason: 'uid_mismatch' };
         }
+        if (
+          typeof adminUserData.email === 'string' &&
+          normalizeAdminEmail(adminUserData.email) !== normalizedEmail
+        ) {
+          return { admin: null, denialReason: 'uid_mismatch' };
+        }
+      }
 
+      let emailDocData: Record<string, unknown> | null = null;
+      if (emailRef) {
+        if (emailSettled.status === 'rejected') {
+          throw emailSettled.reason;
+        }
+        const emailSnap = emailSettled.value;
+        if (emailSnap && emailSnap.exists()) {
+          emailDocData = emailSnap.data() as Record<string, unknown>;
+          const storedEmail = normalizeAdminEmail(
+            typeof emailDocData.email === 'string' ? emailDocData.email : ''
+          );
+          if (storedEmail !== normalizedEmail) {
+            return { admin: null, denialReason: 'unauthorized' };
+          }
+          const emailStatus =
+            typeof emailDocData.status === 'string' ? emailDocData.status.trim().toLowerCase() : 'active';
+          if (!superAdmin && emailStatus === 'revoked') {
+            return { admin: null, denialReason: 'revoked' };
+          }
+          if (!superAdmin && emailStatus !== 'active' && emailStatus !== 'invited') {
+            return { admin: null, denialReason: 'unauthorized' };
+          }
+          const boundUid = typeof emailDocData.uid === 'string' ? emailDocData.uid.trim() : '';
+          if (!superAdmin && boundUid && boundUid !== user.uid) {
+            return { admin: null, denialReason: 'uid_mismatch' };
+          }
+
+          const canonicalRole = normalizeCanonicalAdminRole(
+            typeof emailDocData.role === 'string' ? emailDocData.role : 'admin',
+            normalizedEmail
+          );
+          const canPublish =
+            canonicalRole === 'super_admin' ||
+            canonicalRole === 'admin' ||
+            canonicalRole === 'admin_editor' ||
+            emailDocData.canPublish === true;
+          const canManageMediaFlag =
+            canonicalRole !== 'editor' ||
+            emailDocData.canManageMedia === true ||
+            Boolean(adminUserData && adminUserData.canManageMedia === true);
+          const canUploadMediaFlag =
+            canManageMediaFlag ||
+            emailDocData.canUploadMedia === true ||
+            Boolean(adminUserData && adminUserData.canUploadMedia === true);
+          const customName =
+            typeof emailDocData.name === 'string' && emailDocData.name.trim()
+              ? emailDocData.name.trim()
+              : null;
+          const resolvedName = customName || user.displayName || verifiedEmail.split('@')[0];
+
+          // Bind UID and provision /adminUsers/{uid} + /editorialReviewers/{uid} on first verified login
+          if (!boundUid || emailStatus === 'invited' || !adminUserData) {
+            const nowIso = new Date().toISOString();
+            try {
+              const writes: Promise<void>[] = [];
+              if (!boundUid || emailStatus === 'invited') {
+                writes.push(
+                  setDoc(
+                    emailRef,
+                    {
+                      uid: user.uid,
+                      status: 'active',
+                      activatedAt: emailDocData.activatedAt || nowIso,
+                      updatedAt: nowIso
+                    },
+                    { merge: true }
+                  )
+                );
+              }
+              writes.push(
+                setDoc(
+                  adminUserRef,
+                  {
+                    uid: user.uid,
+                    email: normalizedEmail,
+                    role: canonicalRole,
+                    status: 'active',
+                    canPublish,
+                    ...(typeof emailDocData.canManageMedia === 'boolean'
+                      ? { canManageMedia: emailDocData.canManageMedia }
+                      : {}),
+                    ...(typeof emailDocData.canUploadMedia === 'boolean'
+                      ? { canUploadMedia: emailDocData.canUploadMedia }
+                      : {}),
+                    ...(customName ? { name: customName } : {}),
+                    addedByUid:
+                      typeof emailDocData.addedByUid === 'string' && emailDocData.addedByUid
+                        ? emailDocData.addedByUid
+                        : user.uid,
+                    addedByEmail:
+                      typeof emailDocData.addedByEmail === 'string' && emailDocData.addedByEmail
+                        ? emailDocData.addedByEmail
+                        : normalizedEmail,
+                    activatedAt: emailDocData.activatedAt || nowIso,
+                    createdAt:
+                      typeof emailDocData.createdAt === 'string' && emailDocData.createdAt
+                        ? emailDocData.createdAt
+                        : nowIso,
+                    updatedAt: nowIso
+                  },
+                  { merge: true }
+                ),
+                setDoc(
+                  doc(db, 'editorialReviewers', user.uid),
+                  {
+                    uid: user.uid,
+                    email: normalizedEmail,
+                    name: resolvedName,
+                    role: canonicalRole,
+                    canPublish,
+                    status: 'active',
+                    updatedAt: nowIso
+                  },
+                  { merge: true }
+                )
+              );
+              await Promise.all(writes);
+            } catch (activationErr) {
+              console.warn('Admin UID activation sync notice:', activationErr);
+            }
+          }
+
+          if (canPublish) {
+            addDynamicAuthorizedReviewerEmail(normalizedEmail);
+          }
+          return {
+            admin: buildVerifiedAdminUser({
+              uid: user.uid,
+              email: verifiedEmail,
+              displayName: resolvedName,
+              roleLabel:
+                canonicalRole === 'super_admin'
+                  ? 'Super Administrator'
+                  : canonicalRole === 'admin_editor'
+                    ? 'Admin Editor'
+                    : canonicalRole === 'editor'
+                      ? 'Editorial Reviewer'
+                      : 'Authorized Administrator',
+              canonicalRole,
+              canPublish,
+              canManageMedia: canManageMediaFlag,
+              canUploadMedia: canUploadMediaFlag,
+              uidBound: true,
+              verifiedInAdmins: true
+            })
+          };
+        }
+      }
+
+      if (adminUserData) {
         const canonicalRole = normalizeCanonicalAdminRole(
-          typeof emailDocData.role === 'string' ? emailDocData.role : 'admin',
+          typeof adminUserData.role === 'string' ? adminUserData.role : 'admin',
           normalizedEmail
         );
         const canPublish =
           canonicalRole === 'super_admin' ||
           canonicalRole === 'admin' ||
           canonicalRole === 'admin_editor' ||
-          emailDocData.canPublish === true;
+          adminUserData.canPublish === true;
         const canManageMediaFlag =
           canonicalRole !== 'editor' ||
-          emailDocData.canManageMedia === true ||
-          Boolean(adminUserData && adminUserData.canManageMedia === true);
+          adminUserData.canManageMedia === true;
         const canUploadMediaFlag =
           canManageMediaFlag ||
-          emailDocData.canUploadMedia === true ||
-          Boolean(adminUserData && adminUserData.canUploadMedia === true);
+          adminUserData.canUploadMedia === true;
         const customName =
-          typeof emailDocData.name === 'string' && emailDocData.name.trim()
-            ? emailDocData.name.trim()
+          typeof adminUserData.name === 'string' && adminUserData.name.trim()
+            ? adminUserData.name.trim()
             : null;
-        const resolvedName = customName || user.displayName || user.email.split('@')[0];
-
-        // Bind UID and provision /adminUsers/{uid} + /editorialReviewers/{uid} on first verified login
-        if (!boundUid || emailStatus === 'invited' || !adminUserData) {
-          const nowIso = new Date().toISOString();
-          try {
-            if (!boundUid || emailStatus === 'invited') {
-              await setDoc(
-                emailRef,
-                {
-                  uid: user.uid,
-                  status: 'active',
-                  activatedAt: emailDocData.activatedAt || nowIso,
-                  updatedAt: nowIso
-                },
-                { merge: true }
-              );
-            }
-            await setDoc(
-              adminUserRef,
-              {
-                uid: user.uid,
-                email: normalizedEmail,
-                role: canonicalRole,
-                status: 'active',
-                canPublish,
-                ...(typeof emailDocData.canManageMedia === 'boolean'
-                  ? { canManageMedia: emailDocData.canManageMedia }
-                  : {}),
-                ...(typeof emailDocData.canUploadMedia === 'boolean'
-                  ? { canUploadMedia: emailDocData.canUploadMedia }
-                  : {}),
-                ...(customName ? { name: customName } : {}),
-                addedByUid:
-                  typeof emailDocData.addedByUid === 'string' && emailDocData.addedByUid
-                    ? emailDocData.addedByUid
-                    : user.uid,
-                addedByEmail:
-                  typeof emailDocData.addedByEmail === 'string' && emailDocData.addedByEmail
-                    ? emailDocData.addedByEmail
-                    : normalizedEmail,
-                activatedAt: emailDocData.activatedAt || nowIso,
-                createdAt:
-                  typeof emailDocData.createdAt === 'string' && emailDocData.createdAt
-                    ? emailDocData.createdAt
-                    : nowIso,
-                updatedAt: nowIso
-              },
-              { merge: true }
-            );
-            await setDoc(
-              doc(db, 'editorialReviewers', user.uid),
-              {
-                uid: user.uid,
-                email: normalizedEmail,
-                name: resolvedName,
-                role: canonicalRole,
-                canPublish,
-                status: 'active',
-                updatedAt: nowIso
-              },
-              { merge: true }
-            );
-          } catch (activationErr) {
-            console.warn('Admin UID activation sync notice:', activationErr);
-          }
-        }
-
         if (canPublish) {
           addDynamicAuthorizedReviewerEmail(normalizedEmail);
         }
         return {
           admin: buildVerifiedAdminUser({
             uid: user.uid,
-            email: user.email,
-            displayName: resolvedName,
+            email: verifiedEmail,
+            displayName: customName || user.displayName,
             roleLabel:
               canonicalRole === 'super_admin'
                 ? 'Super Administrator'
@@ -405,126 +551,41 @@ export async function verifyAdminStatusDetailed(user: User | null): Promise<Admi
           })
         };
       }
-    }
 
-    if (adminUserData) {
-      const canonicalRole = normalizeCanonicalAdminRole(
-        typeof adminUserData.role === 'string' ? adminUserData.role : 'admin',
-        normalizedEmail
-      );
-      const canPublish =
-        canonicalRole === 'super_admin' ||
-        canonicalRole === 'admin' ||
-        canonicalRole === 'admin_editor' ||
-        adminUserData.canPublish === true;
-      const canManageMediaFlag =
-        canonicalRole !== 'editor' ||
-        adminUserData.canManageMedia === true;
-      const canUploadMediaFlag =
-        canManageMediaFlag ||
-        adminUserData.canUploadMedia === true;
-      const customName =
-        typeof adminUserData.name === 'string' && adminUserData.name.trim()
-          ? adminUserData.name.trim()
-          : null;
-      if (canPublish) {
-        addDynamicAuthorizedReviewerEmail(normalizedEmail);
+      if (legacyAdminSettled.status === 'rejected') {
+        throw legacyAdminSettled.reason;
       }
-      return {
-        admin: buildVerifiedAdminUser({
-          uid: user.uid,
-          email: user.email,
-          displayName: customName || user.displayName,
-          roleLabel:
-            canonicalRole === 'super_admin'
-              ? 'Super Administrator'
-              : canonicalRole === 'admin_editor'
-                ? 'Admin Editor'
-                : canonicalRole === 'editor'
-                  ? 'Editorial Reviewer'
-                  : 'Authorized Administrator',
-          canonicalRole,
-          canPublish,
-          canManageMedia: canManageMediaFlag,
-          canUploadMedia: canUploadMediaFlag,
-          uidBound: true,
-          verifiedInAdmins: true
-        })
-      };
-    }
-
-    const legacyAdminSnap = await getDoc(doc(db, 'admins', user.uid));
-    if (legacyAdminSnap.exists()) {
-      const data = legacyAdminSnap.data();
-      const legacyStatus = typeof data?.status === 'string' ? data.status.trim().toLowerCase() : 'active';
-      if (!superAdmin && legacyStatus !== 'active') {
-        return { admin: null, denialReason: legacyStatus === 'revoked' ? 'revoked' : 'unauthorized' };
-      }
-      if (
-        typeof data?.email === 'string' &&
-        normalizeAdminEmail(data.email) !== normalizedEmail
-      ) {
-        return { admin: null, denialReason: 'uid_mismatch' };
-      }
-      const docRole = typeof data?.role === 'string' ? data.role : 'Verified Administrator';
-      const canonicalRole = normalizeCanonicalAdminRole(docRole, normalizedEmail);
-      const canPublish = canonicalRole !== 'editor' || data?.canPublish === true;
-      const canManageMediaFlag =
-        canonicalRole !== 'editor' ||
-        data?.canManageMedia === true;
-      const canUploadMediaFlag =
-        canManageMediaFlag ||
-        data?.canUploadMedia === true;
-      if (canPublish) {
-        addDynamicAuthorizedReviewerEmail(normalizedEmail);
-      }
-      return {
-        admin: buildVerifiedAdminUser({
-          uid: user.uid,
-          email: user.email,
-          displayName: user.displayName,
-          roleLabel: superAdmin ? 'Super Administrator' : docRole,
-          canonicalRole,
-          canPublish,
-          canManageMedia: canManageMediaFlag,
-          canUploadMedia: canUploadMediaFlag,
-          uidBound: true,
-          verifiedInAdmins: true
-        })
-      };
-    }
-  } catch (err) {
-    console.warn('Admin status Firestore check notice:', err);
-    if (!superAdmin) {
-      return { admin: null, denialReason: 'unauthorized' };
-    }
-  }
-
-  // 2. Firebase Auth custom admin claim (trusted identity token claim)
-  try {
-    if (typeof user.getIdTokenResult === 'function') {
-      const tokenResult = await user.getIdTokenResult();
-      if (tokenResult?.claims?.admin === true) {
-        const claimRole = typeof tokenResult.claims.role === 'string' ? tokenResult.claims.role : '';
-        const canonicalRole = normalizeCanonicalAdminRole(claimRole, normalizedEmail);
-        const canPublish = canonicalRole !== 'editor' || tokenResult.claims.canPublish === true;
+      const legacyAdminSnap = legacyAdminSettled.value;
+      if (legacyAdminSnap.exists()) {
+        const data = legacyAdminSnap.data();
+        const legacyStatus = typeof data?.status === 'string' ? data.status.trim().toLowerCase() : 'active';
+        if (!superAdmin && legacyStatus !== 'active') {
+          return { admin: null, denialReason: legacyStatus === 'revoked' ? 'revoked' : 'unauthorized' };
+        }
+        if (
+          typeof data?.email === 'string' &&
+          normalizeAdminEmail(data.email) !== normalizedEmail
+        ) {
+          return { admin: null, denialReason: 'uid_mismatch' };
+        }
+        const docRole = typeof data?.role === 'string' ? data.role : 'Verified Administrator';
+        const canonicalRole = normalizeCanonicalAdminRole(docRole, normalizedEmail);
+        const canPublish = canonicalRole !== 'editor' || data?.canPublish === true;
         const canManageMediaFlag =
           canonicalRole !== 'editor' ||
-          tokenResult.claims.canManageMedia === true;
+          data?.canManageMedia === true;
         const canUploadMediaFlag =
           canManageMediaFlag ||
-          tokenResult.claims.canUploadMedia === true;
+          data?.canUploadMedia === true;
         if (canPublish) {
           addDynamicAuthorizedReviewerEmail(normalizedEmail);
         }
         return {
           admin: buildVerifiedAdminUser({
             uid: user.uid,
-            email: user.email,
+            email: verifiedEmail,
             displayName: user.displayName,
-            roleLabel: superAdmin
-              ? 'Super Administrator'
-              : claimRole || 'Claim Administrator',
+            roleLabel: superAdmin ? 'Super Administrator' : docRole,
             canonicalRole,
             canPublish,
             canManageMedia: canManageMediaFlag,
@@ -534,39 +595,117 @@ export async function verifyAdminStatusDetailed(user: User | null): Promise<Admi
           })
         };
       }
+    } catch (err) {
+      console.warn('Admin status Firestore check notice:', err);
+      if (!superAdmin) {
+        return { admin: null, denialReason: 'unauthorized' };
+      }
     }
-  } catch (err) {
-    console.warn('Admin claim check notice:', err);
+
+    // 2. Firebase Auth custom admin claim (trusted identity token claim)
+    try {
+      if (typeof user.getIdTokenResult === 'function') {
+        const tokenResult = await user.getIdTokenResult();
+        if (tokenResult?.claims?.admin === true) {
+          const claimRole = typeof tokenResult.claims.role === 'string' ? tokenResult.claims.role : '';
+          const canonicalRole = normalizeCanonicalAdminRole(claimRole, normalizedEmail);
+          const canPublish = canonicalRole !== 'editor' || tokenResult.claims.canPublish === true;
+          const canManageMediaFlag =
+            canonicalRole !== 'editor' ||
+            tokenResult.claims.canManageMedia === true;
+          const canUploadMediaFlag =
+            canManageMediaFlag ||
+            tokenResult.claims.canUploadMedia === true;
+          if (canPublish) {
+            addDynamicAuthorizedReviewerEmail(normalizedEmail);
+          }
+          return {
+            admin: buildVerifiedAdminUser({
+              uid: user.uid,
+              email: verifiedEmail,
+              displayName: user.displayName,
+              roleLabel: superAdmin
+                ? 'Super Administrator'
+                : claimRole || 'Claim Administrator',
+              canonicalRole,
+              canPublish,
+              canManageMedia: canManageMediaFlag,
+              canUploadMedia: canUploadMediaFlag,
+              uidBound: true,
+              verifiedInAdmins: true
+            })
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('Admin claim check notice:', err);
+    }
+
+    // 3. Static allowlist match (Super Admin and configured canonical administrators)
+    if (isAuthorizedAdminEmail(verifiedEmail)) {
+      const canonicalRole: CanonicalAdminRole = superAdmin ? 'super_admin' : 'admin';
+      addDynamicAuthorizedReviewerEmail(normalizedEmail);
+      return {
+        admin: buildVerifiedAdminUser({
+          uid: user.uid,
+          email: verifiedEmail,
+          displayName: user.displayName,
+          roleLabel: superAdmin ? 'Super Administrator' : 'Authorized Administrator',
+          canonicalRole,
+          canPublish: true,
+          canManageMedia: true,
+          uidBound: superAdmin,
+          verifiedInAdmins: superAdmin
+        })
+      };
+    }
+
+    return { admin: null, denialReason: 'unauthorized' };
+  };
+
+  if (adapterLoader && !options.allowSessionCache) {
+    return runVerification();
   }
 
-  // 3. Static allowlist match (Super Admin and configured canonical administrators)
-  if (isAuthorizedAdminEmail(user.email)) {
-    const canonicalRole: CanonicalAdminRole = superAdmin ? 'super_admin' : 'admin';
-    addDynamicAuthorizedReviewerEmail(normalizedEmail);
-    return {
-      admin: buildVerifiedAdminUser({
-        uid: user.uid,
-        email: user.email,
-        displayName: user.displayName,
-        roleLabel: superAdmin ? 'Super Administrator' : 'Authorized Administrator',
-        canonicalRole,
-        canPublish: true,
-        canManageMedia: true,
-        uidBound: superAdmin,
-        verifiedInAdmins: superAdmin
-      })
-    };
-  }
+  let taskPromise: Promise<AdminVerificationResult>;
+  taskPromise = runVerification()
+    .then(result => {
+      if (result.admin) {
+        adminVerificationCache.set(cacheKey, {
+          result,
+          expiresAt: Date.now() + ADMIN_VERIFY_CACHE_TTL_MS
+        });
+      } else {
+        adminVerificationCache.delete(cacheKey);
+      }
+      return result;
+    })
+    .finally(() => {
+      if (inflightAdminVerification.get(inflightKey) === taskPromise) {
+        inflightAdminVerification.delete(inflightKey);
+      }
+    });
 
-  return { admin: null, denialReason: 'unauthorized' };
+  inflightAdminVerification.set(inflightKey, taskPromise);
+  return taskPromise;
+}
+
+export async function verifyAdminStatusDetailed(
+  user: User | null,
+  options?: AdminVerificationOptions
+): Promise<AdminVerificationResult> {
+  return verifyAdminStatusDetailedWithAdapter(user, options);
 }
 
 /**
  * Checks whether an authenticated user is an authorized administrator
  * by UID-bound Firestore records, email whitelist, or Firebase custom claims.
  */
-export async function verifyAdminStatus(user: User | null): Promise<AdminUser | null> {
-  const result = await verifyAdminStatusDetailed(user);
+export async function verifyAdminStatus(
+  user: User | null,
+  options?: AdminVerificationOptions
+): Promise<AdminUser | null> {
+  const result = await verifyAdminStatusDetailed(user, options);
   return result.admin;
 }
 
@@ -588,6 +727,7 @@ export function subscribeAdminAuth(
         if (!isMounted) return;
 
         if (!firebaseUser) {
+          invalidateAdminVerificationCache();
           localStorage.removeItem('cp_admin_auth');
           onStateChange(null, false);
           return;
@@ -609,6 +749,7 @@ export function subscribeAdminAuth(
           onStateChange(adminUser, false);
         } else {
           // Authenticated as regular non-admin user; deny admin privileges
+          invalidateAdminVerificationCache(firebaseUser.uid);
           localStorage.removeItem('cp_admin_auth');
           onStateChange(null, false);
         }
@@ -628,6 +769,7 @@ export function subscribeAdminAuth(
  * Clears authenticated session from Firebase Auth and removes any local storage residues.
  */
 export async function logoutAdmin(): Promise<void> {
+  invalidateAdminVerificationCache();
   localStorage.removeItem('cp_admin_auth');
   try {
     const [{ auth }, { signOut }] = await Promise.all([

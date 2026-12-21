@@ -10,14 +10,17 @@ import { parseRoute, getArticlePath } from './src/utils/router.js';
 import {
   buildRouteHeadMetadata,
   generateArticleSchema,
+  getOptimizedImageUrl,
   getWebSiteSchema,
   isIndexableRobotsDirective,
   isPublicIndexableArticle,
-  isPublicPublishedArticle
+  isPublicPublishedArticle,
+  remediateLegacyExternalImageUrl
 } from './src/utils/seo.js';
 import { auditArticleSEO } from './src/utils/seoAudit.js';
 import { generateSitemapXml } from './src/utils/sitemap.js';
 import { generateRSSFeed } from './src/utils/rss.js';
+import { validateAndNormalizeArticleImageUrl } from './src/utils/articleImages.js';
 import { FirebaseAdminService } from './src/services/firebase-admin.js';
 import { normalizeArticleRecord } from './src/services/storage.js';
 import { reconcileArticleCatalog } from './src/utils/reconcileCatalog.js';
@@ -464,6 +467,11 @@ async function runSeoVerification() {
     const emptyStoreHtml = fs.readFileSync(path.join(tmpEmptyDir, 'store', 'index.html'), 'utf8');
     assert.ok(emptyToolsHtml.includes('<meta name="robots" content="noindex, follow"'), 'Case A: empty /tools must emit noindex, follow');
     assert.ok(emptyStoreHtml.includes('<meta name="robots" content="noindex, follow"'), 'Case A: empty /store must emit noindex, follow');
+    assert.equal(emptyStoreHtml.includes('Loading store...'), false, 'Case A: static /store/index.html must never ship Suspense loading fallback');
+    assert.ok(
+      emptyStoreHtml.includes('EIRVAN Digital Store') && emptyStoreHtml.includes('<h1'),
+      'Case A: static /store/index.html must ship synchronous <h1> storefront shell'
+    );
 
     const emptySitemap = fs.readFileSync(path.join(tmpEmptyDir, 'sitemap.xml'), 'utf8');
     const emptyRss = fs.readFileSync(path.join(tmpEmptyDir, 'rss.xml'), 'utf8');
@@ -984,6 +992,7 @@ async function runSeoVerification() {
 
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'article-ssr.php')), 'dist/api/article-ssr.php must exist for newly published Firestore articles');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'category-ssr.php')), 'dist/api/category-ssr.php must exist for dynamic Firestore categories');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'author-ssr.php')), 'dist/api/author-ssr.php must exist for dynamic Firestore author fallback');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'lib', 'categories-firestore.php')), 'dist/api/lib/categories-firestore.php must exist for PHP SSR category resolution');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'tools-ssr.php')), 'dist/api/tools-ssr.php must exist for live public interactive tools SSR');
   assert.ok(fs.existsSync(path.join(DIST_DIR, 'api', 'product-ssr.php')), 'dist/api/product-ssr.php must exist for live Digital Store SSR');
@@ -1062,6 +1071,11 @@ async function runSeoVerification() {
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/rss.xml').servedFile, 'api/feed-dynamic.php?type=rss');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/api/article-ssr.php').servedFile, 'api/article-ssr.php');
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/api/category-ssr.php').servedFile, 'api/category-ssr.php');
+  assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/api/author-ssr.php').servedFile, 'api/author-ssr.php');
+  assert.equal(
+    simulateHtaccessRequest(htaccess, 'https://eirvan.com/author/dynamic-contributor-profile').servedFile,
+    'api/author-ssr.php?slug=dynamic-contributor-profile'
+  );
   assert.equal(simulateHtaccessRequest(htaccess, 'https://eirvan.com/api/tools-ssr.php').servedFile, 'api/tools-ssr.php');
   if (distArticleSlugs.length > 0) {
     assert.equal(
@@ -1300,8 +1314,170 @@ async function runSeoVerification() {
   });
   assert.equal(newerSignedRemote.approval?.reviewerEmail, 'ashfaqtayyab318@gmail.com');
 
-  console.log('[PASS] 7. Editorial approval security, forged-payload rejection, substantive invalidation, and reconciliation verified.\n');
-  console.log('ALL 7 PHASE 3D PUBLIC RELEASE ISOLATION & GOVERNANCE CHECKS PASSED.');
+  console.log('[PASS] 7. Editorial approval security, forged-payload rejection, substantive invalidation, and reconciliation verified.');
+
+  // 8. R5 SEO & SSR Remediation Verification (RSS UTF-8, Store SSR/Static, Author SSR, Sitemap <lastmod>, External Image Remediation, --affected Build)
+  // 8a. RSS Unicode, C0 control-char stripping, CDATA splitting & PHP mojibake normalizer
+  const unicodeSample = {
+    ...signed0,
+    title: 'Long-Form — Typographic Quotes “Alpha” & ‘Beta’ · €420\u0007',
+    summary: 'Em-dash — en-dash – ellipsis… CDATA closer ]]> test\u0000'
+  };
+  const unicodeRss = generateRSSFeed([unicodeSample]);
+  assert.ok(unicodeRss.includes('encoding="UTF-8"'), 'RSS XML header must declare UTF-8');
+  assert.ok(unicodeRss.includes('Long-Form — Typographic Quotes “Alpha” &amp; ‘Beta’ · €420'), 'RSS must preserve genuine UTF-8 punctuation');
+  assert.equal(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(unicodeRss), false, 'RSS must strip invalid XML C0 control chars');
+  assert.equal(unicodeRss.includes('\u00E2\u20AC\u201D'), false, 'RSS must never emit Windows-1252 mojibake sequences');
+
+  const feedPhp = fs.readFileSync(path.join(PUBLIC_DIR, 'api', 'feed-dynamic.php'), 'utf8');
+  const sharedPhp = fs.readFileSync(path.join(PUBLIC_DIR, 'api', 'lib', 'categories-firestore.php'), 'utf8');
+  const productSsrPhp = fs.readFileSync(path.join(PUBLIC_DIR, 'api', 'product-ssr.php'), 'utf8');
+  const authorSsrPhp = fs.readFileSync(path.join(PUBLIC_DIR, 'api', 'author-ssr.php'), 'utf8');
+  assert.ok(sharedPhp.includes('function eirvanNormalizeUtf8'), 'categories-firestore.php must define eirvanNormalizeUtf8()');
+  assert.ok(
+    feedPhp.includes('eirvanNormalizeUtf8(') && feedPhp.includes('ENT_XML1'),
+    'feed-dynamic.php must normalize UTF-8 / mojibake and escape via ENT_XML1'
+  );
+  assert.ok(
+    feedPhp.includes('eirvanMaxLastMod(') && !feedPhp.includes("<lastmod>{$today}</lastmod>"),
+    'feed-dynamic.php must derive bucket <lastmod> from true max(updatedAt, publishedAt), not artificial $today'
+  );
+  assert.ok(
+    feedPhp.includes('for ($p = 2; $p <= $totalHomePages; $p++)') &&
+      feedPhp.includes('for ($p = 2; $p <= $totalCatPages; $p++)') &&
+      !/for\s*\([^)]*;\s*p\+\+\s*\)/.test(feedPhp),
+    'feed-dynamic.php pagination loops must use valid $p++ variable sigils for PHP 8.5'
+  );
+  assert.ok(
+    !/(?<!if\s*\(\s*PHP_VERSION_ID\s*<\s*80000\s*\)\s*\{\s*)curl_close\s*\(/.test(feedPhp) &&
+      feedPhp.includes('if (PHP_VERSION_ID < 80000)'),
+    'feed-dynamic.php must guard curl_close() behind PHP_VERSION_ID < 80000 for clean PHP 8.5 execution'
+  );
+  assert.ok(
+    productSsrPhp.includes('__EIRVAN_SSR_ROOT_START__') &&
+      productSsrPhp.includes('Digital Store Catalog Is Preparing First Releases') &&
+      productSsrPhp.includes('X-Robots-Tag: noindex, follow') &&
+      productSsrPhp.includes('404.html'),
+    'product-ssr.php must wrap storefront/detail pages in the styled index.html template, handle 0-item noindex, and emit 404.html'
+  );
+  assert.ok(
+    authorSsrPhp.includes('eirvanFindAuthorBySlug(') &&
+      authorSsrPhp.includes('X-Robots-Tag: noindex, follow') &&
+      authorSsrPhp.includes('404.html'),
+    'author-ssr.php must serve ProfilePage SSR for valid Firestore authors and true 404 for unknown slugs'
+  );
+
+  // 8b. Static dist/store/index.html rendered storefront check (not Suspense fallback)
+  const distStoreHtml = fs.readFileSync(path.join(DIST_DIR, 'store', 'index.html'), 'utf8');
+  assert.equal(distStoreHtml.includes('Loading store...'), false, 'dist/store/index.html must never contain Loading store... Suspense fallback');
+  assert.ok(distStoreHtml.includes('id="eirvan-inline-css"'), 'dist/store/index.html must include compiled inline CSS');
+  assert.ok(distStoreHtml.includes('<h1'), 'dist/store/index.html must contain semantic <h1> heading');
+
+  // 8c. Sitemap bucket <lastmod> exactness (must reflect max article/product timestamp, not build Date)
+  const fixedOlderOne = {
+    ...signed0,
+    publishedAt: '2026-02-10T08:00:00Z',
+    updatedAt: '2026-02-12T10:30:00Z'
+  };
+  const fixedOlderTwo = {
+    ...signTestArticle(SEED_ARTICLES[8]),
+    publishedAt: '2026-03-01T09:00:00Z',
+    updatedAt: '2026-03-05T15:45:00Z'
+  };
+  const fixedSitemap = generateSitemapXml([fixedOlderOne, fixedOlderTwo], { pageSize: 6 });
+  const homeUrlBlock = fixedSitemap.match(/<url>\s*<loc>https:\/\/eirvan\.com\/<\/loc>[\s\S]*?<\/url>/)?.[0] || '';
+  assert.ok(
+    homeUrlBlock.includes('<lastmod>2026-03-05T15:45:00.000Z</lastmod>'),
+    'Homepage <lastmod> must equal max(updatedAt, publishedAt) of indexable articles, not today date'
+  );
+
+  // 8d. Legacy external Google thumbnail image remediation (without loosening editor validation)
+  const legacyGstaticUrl = 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQGYt0nlzWwf5CijP5hjPkjwiPEvpyqcZ4_bsyxnJPy0A&s=10';
+  const remediatedInfo = remediateLegacyExternalImageUrl(
+    legacyGstaticUrl,
+    'What Is Spirituality Meaning Practices and How to Begin',
+    'What Is Spirituality Meaning Practices and How to Begin'
+  );
+  assert.equal(remediatedInfo.remediated, true);
+  assert.equal(remediatedInfo.url, '/images/articles/spirituality-mindfulness-1200.webp');
+  assert.notEqual(
+    remediatedInfo.alt,
+    'What Is Spirituality Meaning Practices and How to Begin',
+    'Remediated image alt must upgrade away from plain title duplication'
+  );
+  assert.equal(
+    getOptimizedImageUrl(legacyGstaticUrl, 800),
+    'https://eirvan.com/images/articles/spirituality-mindfulness-800.webp',
+    'getOptimizedImageUrl must map remediated legacy external URL to responsive self-hosted width variant'
+  );
+  assert.equal(
+    validateAndNormalizeArticleImageUrl(legacyGstaticUrl).valid,
+    false,
+    'Strict editor/publisher image validator must still reject external URLs'
+  );
+
+  // 8e. Targeted incremental (--affected) build mode updates only changed articles & cleans removed ones
+  const tmpIncDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eirvan-seo-inc-'));
+  const tmpIncCache = path.join(os.tmpdir(), `eirvan-seo-cache-${Date.now()}.json`);
+  try {
+    const incTemplate = fs
+      .readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8')
+      .replace(/<!-- __EIRVAN_SSR_ROOT_START__ -->[\s\S]*?<!-- __EIRVAN_SSR_ROOT_END__ -->/, '<div id="root"></div>');
+    const incArtA = signTestArticle({ ...SEED_ARTICLES[0], updatedAt: '2026-11-14T10:00:00Z' });
+    const incArtB = signTestArticle({ ...SEED_ARTICLES[8], updatedAt: '2026-11-14T11:00:00Z' });
+
+    const firstRun = await generateStaticSeoSite({
+      outDir: tmpIncDir,
+      templateHtml: incTemplate,
+      articles: [incArtA, incArtB],
+      syncPublicDir: false,
+      cacheFilePath: tmpIncCache
+    });
+    assert.equal(firstRun.modeExecuted, 'full');
+    assert.equal(firstRun.regeneratedArticleSlugs.length, 2);
+
+    // Edit incArtA title/summary while leaving incArtB identical -> incremental run must skip incArtB
+    const editedArtA = signTestArticle({
+      ...SEED_ARTICLES[0],
+      title: 'Quantum Neuromorphic Silicon Updated Title',
+      summary: 'Updated concise summary for targeted incremental build test.',
+      updatedAt: '2026-12-01T12:00:00Z'
+    });
+    const secondRun = await generateStaticSeoSite({
+      outDir: tmpIncDir,
+      templateHtml: incTemplate,
+      articles: [editedArtA, incArtB],
+      syncPublicDir: false,
+      mode: 'affected',
+      cacheFilePath: tmpIncCache
+    });
+    assert.equal(secondRun.modeExecuted, 'affected');
+    assert.deepEqual(secondRun.regeneratedArticleSlugs, [incArtA.slug]);
+    assert.deepEqual(secondRun.skippedArticleSlugs, [incArtB.slug]);
+    assert.ok(
+      fs.readFileSync(path.join(tmpIncDir, 'articles', incArtA.slug, 'index.html'), 'utf8').includes('Quantum Neuromorphic Silicon Updated Title'),
+      'Incremental build must update modified article HTML'
+    );
+
+    // Archive incArtB -> incremental run must remove deleted/unpublished article HTML directory
+    const thirdRun = await generateStaticSeoSite({
+      outDir: tmpIncDir,
+      templateHtml: incTemplate,
+      articles: [editedArtA],
+      syncPublicDir: false,
+      mode: 'affected',
+      cacheFilePath: tmpIncCache
+    });
+    assert.equal(thirdRun.modeExecuted, 'affected');
+    assert.deepEqual(thirdRun.removedArticleSlugs, [incArtB.slug]);
+    assert.equal(fs.existsSync(path.join(tmpIncDir, 'articles', incArtB.slug)), false, 'Incremental build must remove deleted/archived article route');
+  } finally {
+    fs.rmSync(tmpIncDir, { recursive: true, force: true });
+    fs.rmSync(tmpIncCache, { force: true });
+  }
+
+  console.log('[PASS] 8. R5 SEO & SSR remediations (RSS UTF-8, Store SSR, Author SSR, Sitemap <lastmod>, External Image Remediation, --affected Build) verified.\n');
+  console.log('ALL 8 PHASE 3D & R5 SEO REMEDIATION CHECKS PASSED.');
 }
 
 runSeoVerification().catch(err => {

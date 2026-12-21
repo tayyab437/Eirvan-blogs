@@ -159,6 +159,11 @@ function buildCategorySummaryItem(array $art, array $hubs): array
 {
     $catInfo = eirvanResolveCategoryForArticle($hubs, (string)($art['category'] ?? 'Technology'));
     $slug = (string)$art['slug'];
+    $rawFeatured = (string)($art['featuredImage'] ?? '');
+    $normFeatured = eirvanNormalizePublicArticleImageUrl($rawFeatured, CAT_DEFAULT_SOCIAL_IMAGE);
+    $rawSocial = (string)($art['socialImage'] ?? $rawFeatured);
+    $normSocial = eirvanNormalizePublicArticleImageUrl($rawSocial, $normFeatured);
+    $normAlt = eirvanNormalizePublicArticleAlt((string)($art['imageAlt'] ?? ''), $rawFeatured, (string)$art['title']);
 
     $item = [
         'id' => (string)$art['id'],
@@ -169,9 +174,9 @@ function buildCategorySummaryItem(array $art, array $hubs): array
         'contentHtml' => '',
         'category' => $catInfo['name'],
         'tags' => is_array($art['tags'] ?? null) ? $art['tags'] : [],
-        'featuredImage' => (string)($art['featuredImage'] ?? ''),
-        'socialImage' => (string)($art['socialImage'] ?? $art['featuredImage'] ?? ''),
-        'imageAlt' => (string)($art['imageAlt'] ?? $art['title']),
+        'featuredImage' => $normFeatured,
+        'socialImage' => $normSocial,
+        'imageAlt' => $normAlt,
         'author' => is_array($art['author'] ?? null) ? $art['author'] : ['name' => 'EIRVAN Editorial Desk', 'role' => 'Editorial Staff'],
         'reviewer' => $art['reviewer'] ?? null,
         'humanReviewed' => (bool)($art['humanReviewed'] ?? false),

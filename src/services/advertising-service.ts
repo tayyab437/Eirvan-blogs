@@ -373,6 +373,12 @@ export const AdvertisingService = {
     });
     const [db, { doc, setDoc }] = await Promise.all([getFirebaseDB(), import('firebase/firestore')]);
     await setDoc(doc(db, 'advertisingSettings', 'global'), stripUndefined(clean));
+    void import('./firestore-rest')
+      .then(m => {
+        m.invalidatePublicFirestoreRestCache('advertisingSettings/');
+        m.invalidatePublicFirestoreRestCache('bundle:advertising');
+      })
+      .catch(() => {});
     return clean;
   },
 

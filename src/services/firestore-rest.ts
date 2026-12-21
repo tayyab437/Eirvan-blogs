@@ -5,8 +5,229 @@ import { DEFAULT_CATEGORY_HUBS, sanitizeCategoryHub } from '../data/categories';
 import { DEFAULT_AUTHORS, sanitizeAuthorProfile } from '../data/authors';
 import { PUBLIC_SEED_ARTICLES } from '../data/publicCatalog';
 import { normalizeArticleRecord } from './storage';
+import { startPerfSpan } from '../utils/perfMonitor';
 
 const REST_TIMEOUT_MS = 4500;
+const POSITIVE_CACHE_TTL_MS = 60_000;
+const ARTICLE_DETAIL_CACHE_TTL_MS = 45_000;
+const TAXONOMY_CACHE_TTL_MS = 5 * 60_000;
+const MISSING_DOC_NEGATIVE_TTL_MS = 5 * 60_000;
+const DENIED_NEGATIVE_TTL_MS = 60_000;
+const NEG_STORAGE_PREFIX = 'eirvan_fs_neg:';
+
+export const ARTICLE_SUMMARY_FIELD_PATHS = [
+  'id',
+  'slug',
+  'previousSlugs',
+  'title',
+  'metaTitle',
+  'metaDescription',
+  'canonicalUrl',
+  'category',
+  'topicCluster',
+  'tags',
+  'author',
+  'reviewer',
+  'publishedAt',
+  'updatedAt',
+  'scheduledAt',
+  'readTimeMinutes',
+  'featuredImage',
+  'socialImage',
+  'imageAlt',
+  'summary',
+  'sources',
+  'relatedArticleIds',
+  'focusTopic',
+  'secondaryTopics',
+  'searchIntent',
+  'articleType',
+  'robotsDirective',
+  'aiAssisted',
+  'humanReviewed',
+  'reviewedAt',
+  'reviewedRevisionHash',
+  'approval',
+  'tools',
+  'affiliateSections',
+  'sponsorship',
+  'advertising',
+  'isFeatured',
+  'isTrending',
+  'status',
+  'targetKeywords',
+  'views',
+  'reactions',
+  'isBookmarked'
+] as const;
+
+type RestAuthScope = 'anon' | 'auth';
+
+interface NegativeCacheEntry {
+  expiresAt: number;
+  status: 403 | 404;
+  authScope: RestAuthScope;
+}
+
+let currentAuthScope: RestAuthScope = 'anon';
+const positiveRestCache = new Map<string, { value: unknown; expiresAt: number }>();
+const inflightRestRequests = new Map<string, Promise<unknown>>();
+const memoryNegativeCache = new Map<string, NegativeCacheEntry>();
+
+function removeSessionStorageNegByPrefix(prefix?: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const storageKey = window.sessionStorage.key(i);
+      if (!storageKey || !storageKey.startsWith(NEG_STORAGE_PREFIX)) continue;
+      const logicalKey = storageKey.slice(NEG_STORAGE_PREFIX.length);
+      if (!prefix || logicalKey.startsWith(prefix)) {
+        toRemove.push(storageKey);
+      }
+    }
+    for (const k of toRemove) {
+      window.sessionStorage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
+}
+
+export function getFirestoreRestAuthScope(): RestAuthScope {
+  return currentAuthScope;
+}
+
+export function setFirestoreRestAuthScope(isAuthenticated: boolean): void {
+  const nextScope: RestAuthScope = isAuthenticated ? 'auth' : 'anon';
+  if (nextScope === currentAuthScope) return;
+  currentAuthScope = nextScope;
+  // Clear all 403 entries and any auth-scoped positive/negative caches immediately on auth transition
+  for (const [key, entry] of memoryNegativeCache.entries()) {
+    if (entry.status === 403 || entry.authScope !== nextScope) {
+      memoryNegativeCache.delete(key);
+    }
+  }
+  removeSessionStorageNegByPrefix();
+  inflightRestRequests.clear();
+}
+
+export function isFirestoreRestNegativeCached(key: string): boolean {
+  const now = Date.now();
+  const memEntry = memoryNegativeCache.get(key);
+  if (memEntry !== undefined) {
+    if (memEntry.status === 403 && memEntry.authScope !== currentAuthScope) {
+      memoryNegativeCache.delete(key);
+    } else if (now < memEntry.expiresAt) {
+      return true;
+    } else {
+      memoryNegativeCache.delete(key);
+    }
+  }
+  // Only 404 (missing public optional doc) is restored from sessionStorage; 403 is strictly memory-only and auth-scoped
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return false;
+    const raw = window.sessionStorage.getItem(`${NEG_STORAGE_PREFIX}${key}`);
+    if (!raw) return false;
+    let parsed: NegativeCacheEntry | null = null;
+    if (raw.startsWith('{')) {
+      const json = JSON.parse(raw) as Partial<NegativeCacheEntry>;
+      if (json && json.status === 404 && typeof json.expiresAt === 'number') {
+        parsed = { expiresAt: json.expiresAt, status: 404, authScope: 'anon' };
+      }
+    } else {
+      // Legacy numeric entries cannot be trusted to distinguish 403 vs 404; purge them
+      window.sessionStorage.removeItem(`${NEG_STORAGE_PREFIX}${key}`);
+      return false;
+    }
+    if (!parsed || !Number.isFinite(parsed.expiresAt) || now >= parsed.expiresAt) {
+      window.sessionStorage.removeItem(`${NEG_STORAGE_PREFIX}${key}`);
+      return false;
+    }
+    memoryNegativeCache.set(key, parsed);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function markFirestoreRestNegativeCache(
+  key: string,
+  status: number,
+  ttlMs?: number
+): void {
+  if (status !== 403 && status !== 404) return;
+  const resolvedTtl =
+    ttlMs ?? (status === 404 ? MISSING_DOC_NEGATIVE_TTL_MS : DENIED_NEGATIVE_TTL_MS);
+  const entry: NegativeCacheEntry = {
+    expiresAt: Date.now() + resolvedTtl,
+    status,
+    authScope: currentAuthScope
+  };
+  memoryNegativeCache.set(key, entry);
+  // Persist ONLY 404 missing optional docs to sessionStorage; never persist auth-dependent 403 responses
+  if (status === 404) {
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.setItem(`${NEG_STORAGE_PREFIX}${key}`, JSON.stringify(entry));
+      }
+    } catch {
+      // Ignore storage quota/privacy restrictions
+    }
+  }
+}
+
+export function invalidatePublicFirestoreRestCache(prefix?: string): void {
+  if (!prefix) {
+    positiveRestCache.clear();
+    memoryNegativeCache.clear();
+    inflightRestRequests.clear();
+    removeSessionStorageNegByPrefix();
+    return;
+  }
+  for (const key of positiveRestCache.keys()) {
+    if (key.startsWith(prefix)) positiveRestCache.delete(key);
+  }
+  for (const key of memoryNegativeCache.keys()) {
+    if (key.startsWith(prefix)) memoryNegativeCache.delete(key);
+  }
+  for (const key of inflightRestRequests.keys()) {
+    if (key.startsWith(prefix)) inflightRestRequests.delete(key);
+  }
+  removeSessionStorageNegByPrefix(prefix);
+}
+
+function getPositiveCache<T>(key: string): T | undefined {
+  const entry = positiveRestCache.get(key);
+  if (!entry) return undefined;
+  if (Date.now() >= entry.expiresAt) {
+    positiveRestCache.delete(key);
+    return undefined;
+  }
+  return entry.value as T;
+}
+
+function setPositiveCache<T>(key: string, value: T, ttlMs = POSITIVE_CACHE_TTL_MS): void {
+  positiveRestCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
+async function runDeduplicatedRest<T>(key: string, loader: () => Promise<T>): Promise<T> {
+  const existing = inflightRestRequests.get(key);
+  if (existing) {
+    const done = startPerfSpan(`dedup.${key}`);
+    done({ deduped: true, phase: 'deduped' });
+    return existing as Promise<T>;
+  }
+  let created: Promise<T>;
+  created = loader().finally(() => {
+    // Only remove if this promise is still the active entry (guards against invalidation + concurrent refetch)
+    if (inflightRestRequests.get(key) === created) {
+      inflightRestRequests.delete(key);
+    }
+  });
+  inflightRestRequests.set(key, created);
+  return created;
+}
 
 function getFirestoreRestBase(): string {
   const projectId = encodeURIComponent(firebaseConfig.projectId);
@@ -69,110 +290,157 @@ async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = RES
 }
 
 export async function fetchPublishedArticlesRest(): Promise<Article[] | null> {
-  try {
-    const base = getFirestoreRestBase();
-    const apiKey = encodeURIComponent(firebaseConfig.apiKey);
-    const res = await fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: 'articles' }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'status' },
-              op: 'EQUAL',
-              value: { stringValue: 'published' }
+  const cacheKey = 'articles:published';
+  const cached = getPositiveCache<Article[]>(cacheKey);
+  if (cached) {
+    const done = startPerfSpan('rest.articles.list');
+    done({ cached: true, count: cached.length });
+    return cached;
+  }
+  return runDeduplicatedRest(cacheKey, async () => {
+    const done = startPerfSpan('rest.articles.list');
+    try {
+      const base = getFirestoreRestBase();
+      const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+      const res = await fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            select: {
+              fields: ARTICLE_SUMMARY_FIELD_PATHS.map(fieldPath => ({ fieldPath }))
+            },
+            from: [{ collectionId: 'articles' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'status' },
+                op: 'EQUAL',
+                value: { stringValue: 'published' }
+              }
             }
           }
-        }
-      })
-    });
+        })
+      });
 
-    if (!res.ok) return null;
-    const rows = (await res.json()) as Array<{ document?: Record<string, any> }>;
-    if (!Array.isArray(rows)) return null;
-
-    const list: Article[] = [];
-    for (const row of rows) {
-      if (!row?.document) continue;
-      const raw = decodeFirestoreDoc(row.document) as unknown as Article;
-      if (raw && raw.id) {
-        list.push(normalizeArticleRecord(raw));
+      if (!res.ok) {
+        done({ ok: false, status: res.status });
+        return null;
       }
-    }
+      const rows = (await res.json()) as Array<{ document?: Record<string, any> }>;
+      if (!Array.isArray(rows)) {
+        done({ ok: false });
+        return null;
+      }
 
-    if (list.length === 0) return PUBLIC_SEED_ARTICLES;
-    list.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
-    return list;
-  } catch {
-    return null;
-  }
+      const list: Article[] = [];
+      for (const row of rows) {
+        if (!row?.document) continue;
+        const raw = decodeFirestoreDoc(row.document) as unknown as Article;
+        if (raw && raw.id) {
+          list.push(normalizeArticleRecord(raw));
+        }
+      }
+
+      const result = list.length === 0
+        ? PUBLIC_SEED_ARTICLES
+        : list.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+      setPositiveCache(cacheKey, result, POSITIVE_CACHE_TTL_MS);
+      done({ ok: true, count: result.length });
+      return result;
+    } catch {
+      done({ ok: false });
+      return null;
+    }
+  });
 }
 
 export async function fetchArticleBySlugRest(slug: string): Promise<Article | null> {
   const cleanSlug = (slug || '').trim().replace(/^\/+|\/+$/g, '');
   if (!cleanSlug) return null;
 
-  const base = getFirestoreRestBase();
-  const apiKey = encodeURIComponent(firebaseConfig.apiKey);
-
-  const runTypedQuery = async (fieldPath: 'slug' | 'previousSlugs', op: 'EQUAL' | 'ARRAY_CONTAINS'): Promise<Article | null> => {
-    const res = await fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: 'articles' }],
-          where: {
-            compositeFilter: {
-              op: 'AND',
-              filters: [
-                {
-                  fieldFilter: {
-                    field: { fieldPath: 'status' },
-                    op: 'EQUAL',
-                    value: { stringValue: 'published' }
-                  }
-                },
-                {
-                  fieldFilter: {
-                    field: { fieldPath },
-                    op,
-                    value: { stringValue: cleanSlug }
-                  }
-                }
-              ]
-            }
-          },
-          limit: 5
-        }
-      })
-    });
-    if (!res.ok) return null;
-    const rows = (await res.json()) as Array<{ document?: Record<string, any> }>;
-    if (!Array.isArray(rows)) return null;
-    for (const row of rows) {
-      if (!row?.document) continue;
-      const raw = decodeFirestoreDoc(row.document) as unknown as Article;
-      if (raw && raw.id && raw.status === 'published') {
-        return normalizeArticleRecord(raw);
-      }
-    }
-    return null;
-  };
-
-  try {
-    const bySlug = await runTypedQuery('slug', 'EQUAL');
-    if (bySlug) return bySlug;
-
-    const byPrevSlug = await runTypedQuery('previousSlugs', 'ARRAY_CONTAINS');
-    if (byPrevSlug) return byPrevSlug;
-
-    return null;
-  } catch {
-    return null;
+  const cacheKey = `articles:slug:${cleanSlug.toLowerCase()}`;
+  const cached = getPositiveCache<Article>(cacheKey);
+  if (cached) {
+    const done = startPerfSpan('rest.articles.detail');
+    done({ cached: true, count: 1 });
+    return cached;
   }
+
+  return runDeduplicatedRest(cacheKey, async () => {
+    const done = startPerfSpan('rest.articles.detail');
+    const base = getFirestoreRestBase();
+    const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+
+    const runTypedQuery = async (
+      fieldPath: 'slug' | 'previousSlugs',
+      op: 'EQUAL' | 'ARRAY_CONTAINS'
+    ): Promise<{ article: Article | null; failed: boolean }> => {
+      const res = await fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'articles' }],
+            where: {
+              compositeFilter: {
+                op: 'AND',
+                filters: [
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'status' },
+                      op: 'EQUAL',
+                      value: { stringValue: 'published' }
+                    }
+                  },
+                  {
+                    fieldFilter: {
+                      field: { fieldPath },
+                      op,
+                      value: { stringValue: cleanSlug }
+                    }
+                  }
+                ]
+              }
+            },
+            limit: 5
+          }
+        })
+      });
+      if (!res.ok) return { article: null, failed: true };
+      const rows = (await res.json()) as Array<{ document?: Record<string, any> }>;
+      if (!Array.isArray(rows)) return { article: null, failed: true };
+      for (const row of rows) {
+        if (!row?.document) continue;
+        const raw = decodeFirestoreDoc(row.document) as unknown as Article;
+        if (raw && raw.id && raw.status === 'published') {
+          return { article: normalizeArticleRecord(raw), failed: false };
+        }
+      }
+      return { article: null, failed: false };
+    };
+
+    try {
+      const bySlug = await runTypedQuery('slug', 'EQUAL');
+      if (bySlug.article) {
+        setPositiveCache(cacheKey, bySlug.article, ARTICLE_DETAIL_CACHE_TTL_MS);
+        done({ ok: true, count: 1 });
+        return bySlug.article;
+      }
+
+      const byPrevSlug = await runTypedQuery('previousSlugs', 'ARRAY_CONTAINS');
+      if (byPrevSlug.article) {
+        setPositiveCache(cacheKey, byPrevSlug.article, ARTICLE_DETAIL_CACHE_TTL_MS);
+        done({ ok: true, count: 1 });
+        return byPrevSlug.article;
+      }
+
+      done({ ok: !bySlug.failed && !byPrevSlug.failed, count: 0 });
+      return null;
+    } catch {
+      done({ ok: false });
+      return null;
+    }
+  });
 }
 
 export async function fetchArticleByIdRest(articleId: string): Promise<Article | null> {
@@ -195,37 +463,75 @@ export async function fetchArticleByIdRest(articleId: string): Promise<Article |
 }
 
 export async function fetchCategoriesRest(): Promise<CategoryHubConfig[] | null> {
-  try {
-    const base = getFirestoreRestBase();
-    const apiKey = encodeURIComponent(firebaseConfig.apiKey);
-    const res = await fetchWithTimeout(`${base}/categories?key=${apiKey}&pageSize=50`);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { documents?: Record<string, any>[] };
-    const docs = Array.isArray(data.documents) ? data.documents : [];
-    const parsed = docs
-      .map((d, idx) => sanitizeCategoryHub(decodeFirestoreDoc(d) as Partial<CategoryHubConfig>, idx))
-      .filter((c): c is CategoryHubConfig => Boolean(c));
-    return parsed.length > 0 ? parsed : DEFAULT_CATEGORY_HUBS;
-  } catch {
+  const cacheKey = 'categories';
+  const cached = getPositiveCache<CategoryHubConfig[]>(cacheKey);
+  if (cached) return cached;
+  if (isFirestoreRestNegativeCached(cacheKey)) {
+    const done = startPerfSpan('rest.categories');
+    done({ negativeCached: true });
     return null;
   }
+  return runDeduplicatedRest(cacheKey, async () => {
+    const done = startPerfSpan('rest.categories');
+    try {
+      const base = getFirestoreRestBase();
+      const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+      const res = await fetchWithTimeout(`${base}/categories?key=${apiKey}&pageSize=50`);
+      if (!res.ok) {
+        markFirestoreRestNegativeCache(cacheKey, res.status);
+        done({ ok: false, status: res.status });
+        return null;
+      }
+      const data = (await res.json()) as { documents?: Record<string, any>[] };
+      const docs = Array.isArray(data.documents) ? data.documents : [];
+      const parsed = docs
+        .map((d, idx) => sanitizeCategoryHub(decodeFirestoreDoc(d) as Partial<CategoryHubConfig>, idx))
+        .filter((c): c is CategoryHubConfig => Boolean(c));
+      const result = parsed.length > 0 ? parsed : DEFAULT_CATEGORY_HUBS;
+      setPositiveCache(cacheKey, result, TAXONOMY_CACHE_TTL_MS);
+      done({ ok: true, count: result.length });
+      return result;
+    } catch {
+      done({ ok: false });
+      return null;
+    }
+  });
 }
 
 export async function fetchAuthorsRest(): Promise<AuthorProfile[] | null> {
-  try {
-    const base = getFirestoreRestBase();
-    const apiKey = encodeURIComponent(firebaseConfig.apiKey);
-    const res = await fetchWithTimeout(`${base}/authors?key=${apiKey}&pageSize=100`);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { documents?: Record<string, any>[] };
-    const docs = Array.isArray(data.documents) ? data.documents : [];
-    const parsed = docs
-      .map((d, idx) => sanitizeAuthorProfile(decodeFirestoreDoc(d) as Partial<AuthorProfile>, idx))
-      .filter((a): a is AuthorProfile => Boolean(a));
-    return parsed.length > 0 ? parsed : DEFAULT_AUTHORS;
-  } catch {
+  const cacheKey = 'authors';
+  const cached = getPositiveCache<AuthorProfile[]>(cacheKey);
+  if (cached) return cached;
+  if (isFirestoreRestNegativeCached(cacheKey)) {
+    const done = startPerfSpan('rest.authors');
+    done({ negativeCached: true });
     return null;
   }
+  return runDeduplicatedRest(cacheKey, async () => {
+    const done = startPerfSpan('rest.authors');
+    try {
+      const base = getFirestoreRestBase();
+      const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+      const res = await fetchWithTimeout(`${base}/authors?key=${apiKey}&pageSize=100`);
+      if (!res.ok) {
+        markFirestoreRestNegativeCache(cacheKey, res.status);
+        done({ ok: false, status: res.status });
+        return null;
+      }
+      const data = (await res.json()) as { documents?: Record<string, any>[] };
+      const docs = Array.isArray(data.documents) ? data.documents : [];
+      const parsed = docs
+        .map((d, idx) => sanitizeAuthorProfile(decodeFirestoreDoc(d) as Partial<AuthorProfile>, idx))
+        .filter((a): a is AuthorProfile => Boolean(a));
+      const result = parsed.length > 0 ? parsed : DEFAULT_AUTHORS;
+      setPositiveCache(cacheKey, result, TAXONOMY_CACHE_TTL_MS);
+      done({ ok: true, count: result.length });
+      return result;
+    } catch {
+      done({ ok: false });
+      return null;
+    }
+  });
 }
 
 /**
@@ -382,141 +688,160 @@ export async function fetchDigitalProductBySlugRest(
 export async function fetchPublicAffiliateCatalogRest(): Promise<
   import('../types/affiliate').PublicAffiliateCatalogBundle | null
 > {
-  try {
-    const [
-      {
-        normalizeAffiliateOffer,
-        normalizeAffiliatePlatform,
-        normalizeAffiliateProduct,
-        normalizeAffiliateSettings
-      },
-      { DEFAULT_AFFILIATE_PLATFORMS, DEFAULT_AFFILIATE_SETTINGS }
-    ] = await Promise.all([
-      import('../utils/affiliateSecurity'),
-      import('../data/affiliateDefaults')
-    ]);
+  const cacheKey = 'bundle:affiliate';
+  const cached = getPositiveCache<import('../types/affiliate').PublicAffiliateCatalogBundle>(cacheKey);
+  if (cached) return cached;
 
-    const base = getFirestoreRestBase();
-    const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+  return runDeduplicatedRest(cacheKey, async () => {
+    const done = startPerfSpan('rest.affiliate');
+    try {
+      const [
+        {
+          normalizeAffiliateOffer,
+          normalizeAffiliatePlatform,
+          normalizeAffiliateProduct,
+          normalizeAffiliateSettings
+        },
+        { DEFAULT_AFFILIATE_PLATFORMS, DEFAULT_AFFILIATE_SETTINGS }
+      ] = await Promise.all([
+        import('../utils/affiliateSecurity'),
+        import('../data/affiliateDefaults')
+      ]);
 
-    const [productsRes, offersRes, platformsRes, settingsRes] = await Promise.all([
-      fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'affiliateProducts' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'status' },
-                op: 'EQUAL',
-                value: { stringValue: 'published' }
-              }
-            },
-            limit: 300
-          }
-        })
-      }).catch(() => null),
-      fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'affiliateOffers' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'isActive' },
-                op: 'EQUAL',
-                value: { booleanValue: true }
-              }
-            },
-            limit: 600
-          }
-        })
-      }).catch(() => null),
-      fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'affiliatePlatforms' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'isActive' },
-                op: 'EQUAL',
-                value: { booleanValue: true }
-              }
-            },
-            limit: 100
-          }
-        })
-      }).catch(() => null),
-      fetchWithTimeout(`${base}/affiliateSettings/global?key=${apiKey}`).catch(() => null)
-    ]);
+      const base = getFirestoreRestBase();
+      const apiKey = encodeURIComponent(firebaseConfig.apiKey);
 
-    const products: import('../types/affiliate').AffiliateProduct[] = [];
-    if (productsRes && productsRes.ok) {
-      const rows = (await productsRes.json()) as Array<{ document?: Record<string, any> }>;
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
-          if (!row?.document) continue;
-          const norm = normalizeAffiliateProduct(decodeFirestoreDoc(row.document));
-          if (norm && norm.status === 'published') products.push(norm);
+      const [productsRes, offersRes, platformsRes] = await Promise.all([
+        fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'affiliateProducts' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'status' },
+                  op: 'EQUAL',
+                  value: { stringValue: 'published' }
+                }
+              },
+              limit: 300
+            }
+          })
+        }).catch(() => null),
+        fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'affiliateOffers' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'isActive' },
+                  op: 'EQUAL',
+                  value: { booleanValue: true }
+                }
+              },
+              limit: 600
+            }
+          })
+        }).catch(() => null),
+        fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'affiliatePlatforms' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'isActive' },
+                  op: 'EQUAL',
+                  value: { booleanValue: true }
+                }
+              },
+              limit: 100
+            }
+          })
+        }).catch(() => null)
+      ]);
+
+      const products: import('../types/affiliate').AffiliateProduct[] = [];
+      if (productsRes && productsRes.ok) {
+        const rows = (await productsRes.json()) as Array<{ document?: Record<string, any> }>;
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (!row?.document) continue;
+            const norm = normalizeAffiliateProduct(decodeFirestoreDoc(row.document));
+            if (norm && norm.status === 'published') products.push(norm);
+          }
         }
       }
-    }
 
-    const offers: import('../types/affiliate').AffiliateOffer[] = [];
-    if (offersRes && offersRes.ok) {
-      const rows = (await offersRes.json()) as Array<{ document?: Record<string, any> }>;
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
-          if (!row?.document) continue;
-          const norm = normalizeAffiliateOffer(decodeFirestoreDoc(row.document));
-          if (norm && norm.isActive) offers.push(norm);
+      const offers: import('../types/affiliate').AffiliateOffer[] = [];
+      if (offersRes && offersRes.ok) {
+        const rows = (await offersRes.json()) as Array<{ document?: Record<string, any> }>;
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (!row?.document) continue;
+            const norm = normalizeAffiliateOffer(decodeFirestoreDoc(row.document));
+            if (norm && norm.isActive) offers.push(norm);
+          }
         }
       }
-    }
 
-    const platforms: import('../types/affiliate').AffiliatePlatform[] = [];
-    if (platformsRes && platformsRes.ok) {
-      const rows = (await platformsRes.json()) as Array<{ document?: Record<string, any> }>;
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
-          if (!row?.document) continue;
-          const norm = normalizeAffiliatePlatform(decodeFirestoreDoc(row.document));
-          if (norm && norm.isActive) platforms.push(norm);
+      const platforms: import('../types/affiliate').AffiliatePlatform[] = [];
+      if (platformsRes && platformsRes.ok) {
+        const rows = (await platformsRes.json()) as Array<{ document?: Record<string, any> }>;
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (!row?.document) continue;
+            const norm = normalizeAffiliatePlatform(decodeFirestoreDoc(row.document));
+            if (norm && norm.isActive) platforms.push(norm);
+          }
         }
       }
-    }
 
-    let settings = { ...DEFAULT_AFFILIATE_SETTINGS };
-    if (settingsRes && settingsRes.ok) {
-      const doc = (await settingsRes.json()) as Record<string, any>;
-      if (doc?.fields) {
-        settings = normalizeAffiliateSettings(decodeFirestoreDoc(doc));
+      // Skip optional affiliateSettings/global read when no published affiliate items exist or doc is negative-cached (prevents unnecessary 404s)
+      let settings = { ...DEFAULT_AFFILIATE_SETTINGS };
+      const settingsKey = 'affiliateSettings/global';
+      if (products.length > 0 && !isFirestoreRestNegativeCached(settingsKey)) {
+        const settingsRes = await fetchWithTimeout(
+          `${base}/affiliateSettings/global?key=${apiKey}`
+        ).catch(() => null);
+        if (settingsRes && settingsRes.ok) {
+          const doc = (await settingsRes.json()) as Record<string, any>;
+          if (doc?.fields) {
+            settings = normalizeAffiliateSettings(decodeFirestoreDoc(doc));
+          }
+        } else if (settingsRes) {
+          markFirestoreRestNegativeCache(settingsKey, settingsRes.status);
+        }
       }
+
+      products.sort((a, b) => {
+        if (a.featured !== b.featured) return a.featured ? -1 : 1;
+        return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+      });
+      offers.sort((a, b) => a.displayOrder - b.displayOrder);
+      const resolvedPlatforms =
+        platforms.length > 0
+          ? platforms.sort((a, b) => a.displayOrder - b.displayOrder)
+          : DEFAULT_AFFILIATE_PLATFORMS;
+
+      const bundle = {
+        products,
+        offers,
+        platforms: resolvedPlatforms,
+        settings
+      };
+      setPositiveCache(cacheKey, bundle, POSITIVE_CACHE_TTL_MS);
+      done({ ok: true, count: products.length });
+      return bundle;
+    } catch {
+      done({ ok: false });
+      return null;
     }
-
-    products.sort((a, b) => {
-      if (a.featured !== b.featured) return a.featured ? -1 : 1;
-      return Date.parse(b.createdAt) - Date.parse(a.createdAt);
-    });
-    offers.sort((a, b) => a.displayOrder - b.displayOrder);
-    const resolvedPlatforms =
-      platforms.length > 0
-        ? platforms.sort((a, b) => a.displayOrder - b.displayOrder)
-        : DEFAULT_AFFILIATE_PLATFORMS;
-
-    return {
-      products,
-      offers,
-      platforms: resolvedPlatforms,
-      settings
-    };
-  } catch {
-    return null;
-  }
+  });
 }
 
 export async function fetchAffiliateProductBySlugRest(
@@ -645,84 +970,111 @@ export async function trackAffiliateClickRest(payload: {
 export async function fetchPublicSponsorshipBundleRest(): Promise<
   import('../types/sponsorship').PublicSponsorshipBundle | null
 > {
-  try {
-    const [{ DEFAULT_SPONSORSHIP_SETTINGS }, sec] = await Promise.all([
-      import('../data/sponsorshipDefaults'),
-      import('../utils/sponsorshipSecurity')
-    ]);
-    const base = getFirestoreRestBase();
-    const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+  const cacheKey = 'bundle:sponsorship';
+  const cached = getPositiveCache<import('../types/sponsorship').PublicSponsorshipBundle>(cacheKey);
+  if (cached) return cached;
 
-    const [campsRes, productsRes, placementsRes, settingsRes] = await Promise.all([
-      fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'sponsorshipCampaigns' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'status' },
-                op: 'EQUAL',
-                value: { stringValue: 'active' }
-              }
-            },
-            limit: 200
-          }
-        })
-      }).catch(() => null),
-      fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'sponsoredProducts' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'status' },
-                op: 'EQUAL',
-                value: { stringValue: 'published' }
-              }
-            },
-            limit: 200
-          }
-        })
-      }).catch(() => null),
-      fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'sponsoredPlacements' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'status' },
-                op: 'EQUAL',
-                value: { stringValue: 'active' }
-              }
-            },
-            limit: 300
-          }
-        })
-      }).catch(() => null),
-      fetchWithTimeout(`${base}/sponsorshipSettings/global?key=${apiKey}`).catch(() => null)
-    ]);
+  return runDeduplicatedRest(cacheKey, async () => {
+    const done = startPerfSpan('rest.sponsorship');
+    try {
+      const [{ DEFAULT_SPONSORSHIP_SETTINGS }, sec] = await Promise.all([
+        import('../data/sponsorshipDefaults'),
+        import('../utils/sponsorshipSecurity')
+      ]);
+      const base = getFirestoreRestBase();
+      const apiKey = encodeURIComponent(firebaseConfig.apiKey);
 
-    let settings = { ...DEFAULT_SPONSORSHIP_SETTINGS };
-    if (settingsRes && settingsRes.ok) {
-      const doc = (await settingsRes.json()) as Record<string, any>;
-      if (doc?.fields) {
-        settings = sec.normalizeSponsorshipSettings(decodeFirestoreDoc(doc));
+      const [campsRes, productsRes, placementsRes] = await Promise.all([
+        fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'sponsorshipCampaigns' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'status' },
+                  op: 'EQUAL',
+                  value: { stringValue: 'active' }
+                }
+              },
+              limit: 200
+            }
+          })
+        }).catch(() => null),
+        fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'sponsoredProducts' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'status' },
+                  op: 'EQUAL',
+                  value: { stringValue: 'published' }
+                }
+              },
+              limit: 200
+            }
+          })
+        }).catch(() => null),
+        fetchWithTimeout(`${base}:runQuery?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'sponsoredPlacements' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'status' },
+                  op: 'EQUAL',
+                  value: { stringValue: 'active' }
+                }
+              },
+              limit: 300
+            }
+          })
+        }).catch(() => null)
+      ]);
+
+      const campRows = campsRes && campsRes.ok
+        ? ((await campsRes.json()) as Array<{ document?: Record<string, any> }>)
+        : [];
+      const prodRows = productsRes && productsRes.ok
+        ? ((await productsRes.json()) as Array<{ document?: Record<string, any> }>)
+        : [];
+      const plcRows = placementsRes && placementsRes.ok
+        ? ((await placementsRes.json()) as Array<{ document?: Record<string, any> }>)
+        : [];
+
+      const hasAnyActiveDocs =
+        (Array.isArray(campRows) && campRows.some(r => r?.document)) ||
+        (Array.isArray(prodRows) && prodRows.some(r => r?.document)) ||
+        (Array.isArray(plcRows) && plcRows.some(r => r?.document));
+
+      // Skip optional sponsorshipSettings/global read when no active sponsor records exist or doc is negative-cached
+      let settings = { ...DEFAULT_SPONSORSHIP_SETTINGS };
+      const settingsKey = 'sponsorshipSettings/global';
+      if (hasAnyActiveDocs && !isFirestoreRestNegativeCached(settingsKey)) {
+        const settingsRes = await fetchWithTimeout(
+          `${base}/sponsorshipSettings/global?key=${apiKey}`
+        ).catch(() => null);
+        if (settingsRes && settingsRes.ok) {
+          const doc = (await settingsRes.json()) as Record<string, any>;
+          if (doc?.fields) {
+            settings = sec.normalizeSponsorshipSettings(decodeFirestoreDoc(doc));
+          }
+        } else if (settingsRes) {
+          markFirestoreRestNegativeCache(settingsKey, settingsRes.status);
+        }
       }
-    }
 
-    const nowMs = Date.now();
+      const nowMs = Date.now();
 
-    const campaigns: import('../types/sponsorship').SponsorshipCampaign[] = [];
-    if (campsRes && campsRes.ok) {
-      const rows = (await campsRes.json()) as Array<{ document?: Record<string, any> }>;
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
+      const campaigns: import('../types/sponsorship').SponsorshipCampaign[] = [];
+      if (Array.isArray(campRows)) {
+        for (const row of campRows) {
           if (!row?.document) continue;
           const norm = sec.normalizeSponsorshipCampaign(decodeFirestoreDoc(row.document));
           if (norm && sec.isCampaignCurrentlyEligible(norm, nowMs, settings.hideExpiredAutomatically)) {
@@ -730,14 +1082,11 @@ export async function fetchPublicSponsorshipBundleRest(): Promise<
           }
         }
       }
-    }
-    const campMap = new Map(campaigns.map(c => [c.id, c]));
+      const campMap = new Map(campaigns.map(c => [c.id, c]));
 
-    const sponsoredProducts: import('../types/sponsorship').SponsoredProduct[] = [];
-    if (productsRes && productsRes.ok) {
-      const rows = (await productsRes.json()) as Array<{ document?: Record<string, any> }>;
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
+      const sponsoredProducts: import('../types/sponsorship').SponsoredProduct[] = [];
+      if (Array.isArray(prodRows)) {
+        for (const row of prodRows) {
           if (!row?.document) continue;
           const norm = sec.normalizeSponsoredProduct(decodeFirestoreDoc(row.document));
           if (norm && sec.isSponsoredProductCurrentlyEligible(norm, campMap, nowMs, settings)) {
@@ -745,13 +1094,10 @@ export async function fetchPublicSponsorshipBundleRest(): Promise<
           }
         }
       }
-    }
 
-    const placements: import('../types/sponsorship').SponsoredPlacement[] = [];
-    if (placementsRes && placementsRes.ok) {
-      const rows = (await placementsRes.json()) as Array<{ document?: Record<string, any> }>;
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
+      const placements: import('../types/sponsorship').SponsoredPlacement[] = [];
+      if (Array.isArray(plcRows)) {
+        for (const row of plcRows) {
           if (!row?.document) continue;
           const norm = sec.normalizeSponsoredPlacement(decodeFirestoreDoc(row.document));
           if (norm && sec.isPlacementCurrentlyEligible(norm, campMap, nowMs, settings)) {
@@ -759,20 +1105,24 @@ export async function fetchPublicSponsorshipBundleRest(): Promise<
           }
         }
       }
+
+      placements.sort((a, b) => b.priority - a.priority || a.displayOrder - b.displayOrder);
+      sponsoredProducts.sort((a, b) => a.displayOrder - b.displayOrder);
+
+      const bundle = {
+        campaigns,
+        sponsoredProducts,
+        placements,
+        settings
+      };
+      setPositiveCache(cacheKey, bundle, POSITIVE_CACHE_TTL_MS);
+      done({ ok: true, count: placements.length });
+      return bundle;
+    } catch {
+      done({ ok: false });
+      return null;
     }
-
-    placements.sort((a, b) => b.priority - a.priority || a.displayOrder - b.displayOrder);
-    sponsoredProducts.sort((a, b) => a.displayOrder - b.displayOrder);
-
-    return {
-      campaigns,
-      sponsoredProducts,
-      placements,
-      settings
-    };
-  } catch {
-    return null;
-  }
+  });
 }
 
 export async function trackSponsorshipEventRest(payload: {
@@ -916,102 +1266,117 @@ export async function submitSponsorshipInquiryRest(payload: {
 export async function fetchPublicDisplayAdvertisingBundleRest(): Promise<
   import('../types/advertising').PublicAdvertisingBundle | null
 > {
-  try {
-    const base = getFirestoreRestBase();
-    const apiKey = encodeURIComponent(firebaseConfig.apiKey);
-    const [{ DEFAULT_AD_NETWORKS, DEFAULT_ADVERTISING_SETTINGS }, sec] = await Promise.all([
-      import('../data/advertisingDefaults'),
-      import('../utils/advertisingSecurity')
-    ]);
+  const cacheKey = 'bundle:advertising';
+  const cached = getPositiveCache<import('../types/advertising').PublicAdvertisingBundle>(cacheKey);
+  if (cached) return cached;
 
-    const runQueryUrl = `${base}:runQuery?key=${apiKey}`;
+  return runDeduplicatedRest(cacheKey, async () => {
+    const done = startPerfSpan('rest.advertising');
+    try {
+      const base = getFirestoreRestBase();
+      const apiKey = encodeURIComponent(firebaseConfig.apiKey);
+      const [{ DEFAULT_AD_NETWORKS, DEFAULT_ADVERTISING_SETTINGS }, sec] = await Promise.all([
+        import('../data/advertisingDefaults'),
+        import('../utils/advertisingSecurity')
+      ]);
 
-    const [settingsRes, networksRes, placementsRes] = await Promise.all([
-      fetchWithTimeout(`${base}/advertisingSettings/global?key=${apiKey}`, { cache: 'no-store' }).catch(
-        () => null
-      ),
-      fetchWithTimeout(runQueryUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'advertisingNetworks' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'status' },
-                op: 'EQUAL',
-                value: { stringValue: 'active' }
-              }
-            },
-            limit: 20
-          }
-        })
-      }).catch(() => null),
-      fetchWithTimeout(runQueryUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'advertisingPlacements' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'enabled' },
-                op: 'EQUAL',
-                value: { booleanValue: true }
-              }
-            },
-            limit: 100
-          }
-        })
-      }).catch(() => null)
-    ]);
+      const runQueryUrl = `${base}:runQuery?key=${apiKey}`;
+      const settingsKey = 'advertisingSettings/global';
+      const skipSettingsFetch = isFirestoreRestNegativeCached(settingsKey);
 
-    let settings = { ...DEFAULT_ADVERTISING_SETTINGS };
-    if (settingsRes && settingsRes.ok) {
-      const json = await settingsRes.json();
-      if (json && json.fields) {
-        settings = sec.normalizeAdvertisingSettings(decodeFirestoreDoc(json));
+      const [settingsRes, networksRes, placementsRes] = await Promise.all([
+        skipSettingsFetch
+          ? Promise.resolve(null)
+          : fetchWithTimeout(`${base}/advertisingSettings/global?key=${apiKey}`).catch(() => null),
+        fetchWithTimeout(runQueryUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'advertisingNetworks' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'status' },
+                  op: 'EQUAL',
+                  value: { stringValue: 'active' }
+                }
+              },
+              limit: 20
+            }
+          })
+        }).catch(() => null),
+        fetchWithTimeout(runQueryUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'advertisingPlacements' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'enabled' },
+                  op: 'EQUAL',
+                  value: { booleanValue: true }
+                }
+              },
+              limit: 100
+            }
+          })
+        }).catch(() => null)
+      ]);
+
+      let settings = { ...DEFAULT_ADVERTISING_SETTINGS };
+      if (settingsRes && settingsRes.ok) {
+        const json = await settingsRes.json();
+        if (json && json.fields) {
+          settings = sec.normalizeAdvertisingSettings(decodeFirestoreDoc(json));
+        }
+      } else if (settingsRes) {
+        markFirestoreRestNegativeCache(settingsKey, settingsRes.status);
       }
-    }
 
-    const networks: import('../types/advertising').AdNetworkConfig[] = [];
-    if (networksRes && networksRes.ok) {
-      const rows = (await networksRes.json()) as Array<{ document?: Record<string, any> }>;
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
-          if (!row?.document) continue;
-          const norm = sec.normalizeAdNetwork(decodeFirestoreDoc(row.document));
-          if (norm && norm.status === 'active') {
-            networks.push(norm);
+      const networks: import('../types/advertising').AdNetworkConfig[] = [];
+      if (networksRes && networksRes.ok) {
+        const rows = (await networksRes.json()) as Array<{ document?: Record<string, any> }>;
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (!row?.document) continue;
+            const norm = sec.normalizeAdNetwork(decodeFirestoreDoc(row.document));
+            if (norm && norm.status === 'active') {
+              networks.push(norm);
+            }
           }
         }
       }
-    }
 
-    const placements: import('../types/advertising').AdPlacementConfig[] = [];
-    if (placementsRes && placementsRes.ok) {
-      const rows = (await placementsRes.json()) as Array<{ document?: Record<string, any> }>;
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
-          if (!row?.document) continue;
-          const norm = sec.normalizeAdPlacement(decodeFirestoreDoc(row.document));
-          if (norm && norm.enabled) {
-            placements.push(norm);
+      const placements: import('../types/advertising').AdPlacementConfig[] = [];
+      if (placementsRes && placementsRes.ok) {
+        const rows = (await placementsRes.json()) as Array<{ document?: Record<string, any> }>;
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (!row?.document) continue;
+            const norm = sec.normalizeAdPlacement(decodeFirestoreDoc(row.document));
+            if (norm && norm.enabled) {
+              placements.push(norm);
+            }
           }
         }
       }
+
+      placements.sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+
+      const bundle = {
+        networks: networks.length > 0 ? networks : DEFAULT_AD_NETWORKS.filter(n => n.status === 'active'),
+        placements,
+        settings
+      };
+      setPositiveCache(cacheKey, bundle, POSITIVE_CACHE_TTL_MS);
+      done({ ok: true, count: placements.length });
+      return bundle;
+    } catch {
+      done({ ok: false });
+      return null;
     }
-
-    placements.sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
-
-    return {
-      networks: networks.length > 0 ? networks : DEFAULT_AD_NETWORKS.filter(n => n.status === 'active'),
-      placements,
-      settings
-    };
-  } catch {
-    return null;
-  }
+  });
 }
 
 export async function trackAdvertisingEventRest(payload: {

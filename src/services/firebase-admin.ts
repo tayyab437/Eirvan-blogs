@@ -36,6 +36,7 @@ import {
   canManageMedia,
   canPublishArticles,
   canUploadMedia,
+  invalidateAdminVerificationCache,
   isSuperAdminEmail,
   isValidAdminEmailFormat,
   normalizeAdminEmail,
@@ -61,6 +62,7 @@ import {
   validateDigitalProductBytes,
   validateDigitalProductOrderForApproval
 } from '../utils/digitalProductSecurity';
+import { startPerfSpan } from '../utils/perfMonitor';
 
 let _mediaBackendUnavailable: boolean | null = null;
 let _cloudStorageUnavailable = false;
@@ -122,18 +124,30 @@ export const FirebaseAdminService = {
     previousArticle?: Article | null,
     options?: { syncPrivateNotes?: boolean }
   ): Promise<void> {
+    const endSavePerf = startPerfSpan('admin.article.save');
+    const firestoreReadyPromise = Promise.all([
+      getFirebaseDB(),
+      import('firebase/firestore')
+    ]);
+    // Prevent unhandled rejection warnings if validation throws before we await Firestore below.
+    firestoreReadyPromise.catch(() => {});
+
     let currentAdminUser: Awaited<ReturnType<typeof verifyAdminStatus>> = null;
+    let cachedCurrentUser: Awaited<ReturnType<typeof getFirebaseAuth>>['auth']['currentUser'] | null = null;
     try {
       const { auth } = await getFirebaseAuth();
-      if (auth?.currentUser) {
-        currentAdminUser = await verifyAdminStatus(auth.currentUser);
+      cachedCurrentUser = auth?.currentUser ?? null;
+      if (cachedCurrentUser) {
+        currentAdminUser = await verifyAdminStatus(cachedCurrentUser, { allowSessionCache: true });
         if (!currentAdminUser) {
+          endSavePerf({ status: 'blocked', isUpdate: Boolean(previousArticle) });
           throw new Error('Editorial Gate Blocked: Active verified staff authorization is required to save articles.');
         }
         if (
           !canPublishArticles(currentAdminUser) &&
           ['approved', 'scheduled', 'published'].includes(article.status)
         ) {
+          endSavePerf({ status: 'blocked', isUpdate: Boolean(previousArticle) });
           throw new Error(
             'Editorial Gate Blocked: Editors without publishing permission can only save drafts or submit stories for review.'
           );
@@ -141,6 +155,7 @@ export const FirebaseAdminService = {
       }
     } catch (authErr) {
       if (authErr instanceof Error && authErr.message.startsWith('Editorial Gate Blocked:')) {
+        endSavePerf({ status: 'blocked', isUpdate: Boolean(previousArticle) });
         throw authErr;
       }
     }
@@ -214,10 +229,10 @@ export const FirebaseAdminService = {
         previousArticle.approval.reviewedRevisionHash !== normalizedInput.approval?.reviewedRevisionHash;
       if (approvalChanged) {
         try {
-          const { auth } = await getFirebaseAuth();
-          const currentUser = auth?.currentUser;
+          const currentUser = cachedCurrentUser;
           if (currentUser) {
             if (!currentUser.emailVerified) {
+              endSavePerf({ status: 'blocked', isUpdate: Boolean(previousArticle) });
               throw new Error('Editorial Gate Blocked: Signed-in reviewer email is not verified.');
             }
             if (
@@ -225,6 +240,7 @@ export const FirebaseAdminService = {
               normalizedInput.approval?.reviewerEmail?.toLowerCase() !==
                 (currentUser.email || '').toLowerCase()
             ) {
+              endSavePerf({ status: 'blocked', isUpdate: Boolean(previousArticle) });
               throw new Error(
                 'Editorial Gate Blocked: Approval reviewer identity does not match the signed-in Firebase user.'
               );
@@ -232,16 +248,14 @@ export const FirebaseAdminService = {
           }
         } catch (authErr) {
           if (authErr instanceof Error && authErr.message.startsWith('Editorial Gate Blocked:')) {
+            endSavePerf({ status: 'blocked', isUpdate: Boolean(previousArticle) });
             throw authErr;
           }
         }
       }
     }
     try {
-      const [db, { doc, setDoc, deleteDoc, deleteField }] = await Promise.all([
-        getFirebaseDB(),
-        import('firebase/firestore')
-      ]);
+      const [db, { doc, deleteField, writeBatch }] = await firestoreReadyPromise;
       const {
         editorialNotes,
         views: rawViews,
@@ -321,10 +335,11 @@ export const FirebaseAdminService = {
           updatedAt: normalizedInput.updatedAt || new Date().toISOString()
         }).filter(([, value]) => value !== undefined)
       );
-      await setDoc(doc(db, 'articles', normalizedInput.id), cleanedPayload, { merge: true });
       const trimmedNotes = typeof editorialNotes === 'string' ? editorialNotes.trim() : '';
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'articles', normalizedInput.id), cleanedPayload, { merge: true });
       if (trimmedNotes.length > 0) {
-        await setDoc(
+        batch.set(
           doc(db, 'articlePrivate', normalizedInput.id),
           {
             articleId: normalizedInput.id,
@@ -334,9 +349,23 @@ export const FirebaseAdminService = {
           { merge: true }
         );
       } else if (options?.syncPrivateNotes) {
-        await deleteDoc(doc(db, 'articlePrivate', normalizedInput.id));
+        batch.delete(doc(db, 'articlePrivate', normalizedInput.id));
       }
+      const endCommitPerf = startPerfSpan('admin.article.save.commit');
+      try {
+        await batch.commit();
+        endCommitPerf({ status: 'ok', phase: 'network' });
+      } catch (commitErr) {
+        endCommitPerf({ status: 'error', phase: 'network' });
+        throw commitErr;
+      }
+      // Invalidate public REST cache strictly after atomic batch commit succeeds
+      void import('./firestore-rest')
+        .then(m => m.invalidatePublicFirestoreRestCache('articles:'))
+        .catch(() => {});
+      endSavePerf({ status: 'ok', phase: 'total', mode: previousArticle ? 'update' : 'create' });
     } catch (e) {
+      endSavePerf({ status: 'error', phase: 'total', mode: previousArticle ? 'update' : 'create' });
       handleFirestoreError(e, 'WRITE', `articles/${normalizedInput.id}`);
       throw e;
     }
@@ -344,14 +373,14 @@ export const FirebaseAdminService = {
 
   async deleteArticle(articleId: string, articleStatus?: Article['status']): Promise<void> {
     try {
-      const [db, { doc, getDoc, deleteDoc }] = await Promise.all([
+      const [db, { doc, getDoc, writeBatch }] = await Promise.all([
         getFirebaseDB(),
         import('firebase/firestore')
       ]);
       try {
         const { auth } = await getFirebaseAuth();
         if (auth?.currentUser) {
-          const currentAdminUser = await verifyAdminStatus(auth.currentUser);
+          const currentAdminUser = await verifyAdminStatus(auth.currentUser, { allowSessionCache: true });
           if (!currentAdminUser) {
             throw new Error(
               'Editorial Gate Blocked: Active verified staff authorization is required to delete articles.'
@@ -377,10 +406,13 @@ export const FirebaseAdminService = {
           throw authErr;
         }
       }
-      await deleteDoc(doc(db, 'articles', articleId));
-      await deleteDoc(doc(db, 'articlePrivate', articleId)).catch(privErr => {
-        handleFirestoreError(privErr, 'DELETE', `articlePrivate/${articleId}`);
-      });
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'articles', articleId));
+      batch.delete(doc(db, 'articlePrivate', articleId));
+      await batch.commit();
+      void import('./firestore-rest')
+        .then(m => m.invalidatePublicFirestoreRestCache('articles:'))
+        .catch(() => {});
     } catch (e) {
       handleFirestoreError(e, 'DELETE', `articles/${articleId}`);
       throw e;
@@ -914,6 +946,9 @@ export const FirebaseAdminService = {
       } else {
         await setDoc(doc(db, 'categories', clean.id), clean);
       }
+      void import('./firestore-rest')
+        .then(m => m.invalidatePublicFirestoreRestCache('categories'))
+        .catch(() => {});
       return clean;
     } catch (e) {
       handleFirestoreError(e, 'WRITE', `categories/${clean.id}`);
@@ -957,9 +992,15 @@ export const FirebaseAdminService = {
           }
         });
         await batch.commit();
+        void import('./firestore-rest')
+          .then(m => m.invalidatePublicFirestoreRestCache('categories'))
+          .catch(() => {});
         return;
       }
       await deleteDoc(doc(db, 'categories', categoryId));
+      void import('./firestore-rest')
+        .then(m => m.invalidatePublicFirestoreRestCache('categories'))
+        .catch(() => {});
     } catch (e) {
       handleFirestoreError(e, 'DELETE', `categories/${categoryId}`);
       throw e;
@@ -1001,6 +1042,9 @@ export const FirebaseAdminService = {
         batch.set(doc(db, 'categories', d.id), d);
       });
       await batch.commit();
+      void import('./firestore-rest')
+        .then(m => m.invalidatePublicFirestoreRestCache('categories'))
+        .catch(() => {});
       return setActiveCategoryHubs(defaults);
     } catch (e) {
       handleFirestoreError(e, 'WRITE', 'categories');
@@ -1044,6 +1088,9 @@ export const FirebaseAdminService = {
       } else {
         await setDoc(doc(db, 'authors', clean.id), clean);
       }
+      void import('./firestore-rest')
+        .then(m => m.invalidatePublicFirestoreRestCache('authors'))
+        .catch(() => {});
       return clean;
     } catch (e) {
       handleFirestoreError(e, 'WRITE', `authors/${clean.id}`);
@@ -1087,9 +1134,15 @@ export const FirebaseAdminService = {
           }
         });
         await batch.commit();
+        void import('./firestore-rest')
+          .then(m => m.invalidatePublicFirestoreRestCache('authors'))
+          .catch(() => {});
         return;
       }
       await deleteDoc(doc(db, 'authors', authorId));
+      void import('./firestore-rest')
+        .then(m => m.invalidatePublicFirestoreRestCache('authors'))
+        .catch(() => {});
     } catch (e) {
       handleFirestoreError(e, 'DELETE', `authors/${authorId}`);
       throw e;
@@ -1250,6 +1303,7 @@ export const FirebaseAdminService = {
         if (nextStatus !== 'revoked' && canPublish) {
           addDynamicAuthorizedReviewerEmail(normalizedEmail);
         }
+        invalidateAdminVerificationCache(boundUid || normalizedEmail);
         return updatedRecord;
       }
 
@@ -1271,6 +1325,7 @@ export const FirebaseAdminService = {
       if (canPublish) {
         addDynamicAuthorizedReviewerEmail(normalizedEmail);
       }
+      invalidateAdminVerificationCache(normalizedEmail);
       return newRecord;
     } catch (e) {
       handleFirestoreError(e, OperationType.WRITE, `adminEmails/${normalizedEmail}`);
@@ -1359,6 +1414,7 @@ export const FirebaseAdminService = {
         canPublish: resolvedRole === 'editor' ? Boolean(existing.canPublish) : true,
         status: nextStatus
       });
+      invalidateAdminVerificationCache(boundUid || normalizedEmail);
     } catch (e) {
       handleFirestoreError(e, OperationType.UPDATE, `adminEmails/${normalizedEmail}`);
       throw e;
@@ -1397,6 +1453,7 @@ export const FirebaseAdminService = {
         await deleteDoc(doc(db, 'editorialReviewers', boundUid)).catch(() => {});
       }
       removeDynamicAuthorizedReviewerMeta(normalizedEmail, boundUid || undefined);
+      invalidateAdminVerificationCache(boundUid || normalizedEmail);
     } catch (e) {
       handleFirestoreError(e, OperationType.DELETE, `adminEmails/${normalizedEmail}`);
       throw e;

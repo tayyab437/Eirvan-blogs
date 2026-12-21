@@ -18,7 +18,7 @@ import {
 } from '../utils/interactiveTools';
 import { InteractiveToolFrame } from './InteractiveToolFrame';
 
-interface ToolsPageProps {
+export interface ToolsPageProps {
   articles: Article[];
   categories?: CategoryHubConfig[];
   isLoadingCatalog?: boolean;

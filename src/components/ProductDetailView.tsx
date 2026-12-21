@@ -17,7 +17,7 @@ import { formatFileBytes } from '../utils/digitalProductSecurity';
 import { triggerProtectedProductDownload } from '../services/payment-gateway';
 import { Link } from '../utils/router';
 
-interface ProductDetailViewProps {
+export interface ProductDetailViewProps {
   product: DigitalProduct;
   relatedProducts?: DigitalProduct[];
   onInitiateCheckout: (product: DigitalProduct) => void;

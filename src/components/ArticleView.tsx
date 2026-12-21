@@ -21,7 +21,7 @@ import { AdBanner } from './AdBanner';
 import { Link, getArticlePath, getCategoryPath } from '../utils/router';
 import { getAuthorByName } from '../data/authors';
 import { getCategoryHubByName } from '../data/categories';
-import { sanitizeArticleHtml } from '../utils/sanitize';
+import { enhanceEditorialTables, sanitizeArticleHtml } from '../utils/sanitize';
 import { ResponsiveImage } from './ResponsiveImage';
 import { InteractiveToolFrame } from './InteractiveToolFrame';
 import type { PublicAffiliateCatalogBundle } from '../types/affiliate';
@@ -46,9 +46,12 @@ import { SponsoredBadge } from './sponsorship/SponsoredBadge';
 import { SponsoredPlacementCard } from './sponsorship/SponsoredPlacementCard';
 import { AdPlacement } from './advertising/AdPlacement';
 import { ArticleReaderBar } from './community/ArticleReaderBar';
-import { ArticleCommentsSection } from './community/ArticleCommentsSection';
 import type { ReaderSessionState } from '../services/reader-auth-service';
 import type { ReaderBookmark, ReaderReadingList } from '../types/community';
+
+const ArticleCommentsSection = React.lazy(() =>
+  import('./community/ArticleCommentsSection').then(m => ({ default: m.ArticleCommentsSection }))
+);
 
 export interface ArticleViewProps {
   article: Article;
@@ -104,6 +107,11 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
     article.reactions || { helpful: 0, fire: 0, insightful: 0 }
   );
   const [userVoted, setUserVoted] = useState<string | null>(null);
+  const [shouldMountComments, setShouldMountComments] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.hash === '#article-discussion';
+  });
+  const commentsSentinelRef = useRef<HTMLDivElement | null>(null);
   const dwellStartTime = useRef(Date.now());
   const maxScrollMilestone = useRef(0);
   const sponsorViewTrackedRef = useRef<string | null>(null);
@@ -113,8 +121,28 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
     setUserVoted(null);
   }, [article.id]);
 
+  useEffect(() => {
+    if (shouldMountComments) return;
+    const node = commentsSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setShouldMountComments(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          setShouldMountComments(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shouldMountComments, article.id]);
+
   const sanitizedContentHtml = useMemo(() => {
-    return sanitizeArticleHtml(article.contentHtml);
+    return enhanceEditorialTables(sanitizeArticleHtml(article.contentHtml));
   }, [article.contentHtml]);
 
   const sponsorshipCampaignMap = useMemo(() => {
@@ -365,13 +393,13 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-12">
         {/* Top Breadcrumb & Reader Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-4 mb-8 pb-4 border-b border-stone-200">
-          <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-stone-500">
-            <Link href="/" onClick={onBack} className="hover:text-blue-900 font-medium inline-flex items-center gap-1.5">
+          <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-stone-600">
+            <Link href="/" onClick={onBack} className="hover:text-blue-900 font-medium inline-flex items-center gap-1.5 min-h-[44px] -my-2">
               <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Home</span>
             </Link>
             <span aria-hidden="true">/</span>
-            <Link href={getCategoryPath(categoryHub.name)} className="hover:text-blue-900 font-medium">
+            <Link href={getCategoryPath(categoryHub.name)} className="hover:text-blue-900 font-medium inline-flex items-center min-h-[44px] -my-2">
               {categoryHub.name}
             </Link>
             <span aria-hidden="true">/</span>
@@ -383,7 +411,7 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
               type="button"
               onClick={() => onToggleBookmark(article.id)}
               aria-label={article.isBookmarked ? 'Remove bookmark' : 'Save story'}
-              className={`p-2 rounded-lg border transition-colors cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center ${
+              className={`p-2.5 rounded-lg border transition-colors cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center ${
                 article.isBookmarked
                   ? 'bg-blue-900 text-white border-blue-900'
                   : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
@@ -397,7 +425,7 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
               type="button"
               onClick={() => setFontSize(prev => (prev === 'normal' ? 'large' : 'normal'))}
               aria-label="Toggle reading text size"
-              className="p-2 bg-white text-stone-700 border border-stone-200 rounded-lg hover:border-stone-400 transition-colors cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
+              className="p-2.5 bg-white text-stone-700 border border-stone-200 rounded-lg hover:border-stone-400 transition-colors cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
               title="Toggle text size"
             >
               <Type className="w-4 h-4" aria-hidden="true" />
@@ -407,7 +435,7 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
               type="button"
               onClick={handleShare}
               aria-label="Share this article"
-              className="p-2 bg-white text-stone-700 border border-stone-200 rounded-lg hover:border-stone-400 transition-colors cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
+              className="p-2.5 bg-white text-stone-700 border border-stone-200 rounded-lg hover:border-stone-400 transition-colors cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
               title="Share article link"
             >
               {copiedLink ? <Check className="w-4 h-4 text-emerald-700" aria-hidden="true" /> : <Share2 className="w-4 h-4" aria-hidden="true" />}
@@ -417,10 +445,10 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
 
         {/* Article Header */}
         <header className="mb-10 max-w-4xl mx-auto">
-          <div className="flex items-center flex-wrap gap-2 text-xs font-medium text-stone-500 mb-4">
+          <div className="flex items-center flex-wrap gap-2 text-xs font-medium text-stone-600 mb-4">
             <Link
               href={getCategoryPath(categoryHub.name)}
-              className="text-blue-900 font-semibold uppercase tracking-wider hover:underline"
+              className="text-blue-900 font-semibold uppercase tracking-wider hover:underline inline-flex items-center min-h-[44px] -my-2.5 pr-1"
             >
               {categoryHub.name}
             </Link>
@@ -640,7 +668,7 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
                     return (
                       <div
                         key={segment.key}
-                        className={`prose-editorial max-w-prose ${
+                        className={`prose-editorial max-w-prose w-full min-w-0 ${
                           fontSize === 'large' ? 'text-lg sm:text-[19px]' : 'text-base sm:text-[17px]'
                         }`}
                         dangerouslySetInnerHTML={{ __html: segment.html }}
@@ -954,13 +982,46 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
               </p>
             </section>
 
-            {/* Phase 5 Moderated Reader Discussion */}
-            <ArticleCommentsSection
-              article={article}
-              readerSession={readerSession}
-              onSessionRefresh={next => onReaderSessionRefresh?.(next)}
-              onNavigate={url => onNavigate?.(url)}
-            />
+            {/* Phase 5 Moderated Reader Discussion (lazy-loaded on scroll approach or direct #article-discussion anchor) */}
+            <div ref={commentsSentinelRef} id="article-discussion-anchor">
+              {shouldMountComments ? (
+                <React.Suspense
+                  fallback={
+                    <section
+                      id="article-discussion"
+                      aria-label="Reader discussion"
+                      className="mt-12 pt-10 border-t border-stone-200 text-xs text-stone-600"
+                    >
+                      Loading reader discussion…
+                    </section>
+                  }
+                >
+                  <ArticleCommentsSection
+                    article={article}
+                    readerSession={readerSession}
+                    onSessionRefresh={next => onReaderSessionRefresh?.(next)}
+                    onNavigate={url => onNavigate?.(url)}
+                  />
+                </React.Suspense>
+              ) : (
+                <section
+                  id="article-discussion"
+                  aria-label="Reader discussion"
+                  className="mt-12 pt-10 border-t border-stone-200 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <h2 className="text-2xl font-serif font-bold text-stone-900">
+                    Reader Discussion
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShouldMountComments(true)}
+                    className="px-4 py-2.5 min-h-[44px] rounded-lg border border-stone-300 bg-white hover:border-blue-900 text-xs font-semibold text-stone-800 cursor-pointer"
+                  >
+                    Load Discussion
+                  </button>
+                </section>
+              )}
+            </div>
 
             {/* Curated Related Articles */}
             {relatedArticles.length > 0 && (
@@ -971,7 +1032,7 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
                   </h2>
                   <Link
                     href={getCategoryPath(categoryHub.name)}
-                    className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1"
+                    className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 min-h-[44px] -my-2"
                   >
                     <span>More in {categoryHub.name}</span>
                     <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1033,11 +1094,11 @@ export const ArticleView: React.FC<ArticleViewProps> = ({
                 Every EIRVAN article attributes claims to primary sources and undergoes named human editorial review prior to publication.
               </p>
               <div className="pt-2 flex flex-wrap gap-3 font-medium">
-                <Link href="/editorial-policy" className="text-blue-900 hover:underline">
+                <Link href="/editorial-policy" className="text-blue-900 hover:underline inline-flex items-center min-h-[44px] -my-2">
                   Editorial Policy
                 </Link>
-                <span aria-hidden="true" className="text-stone-300">·</span>
-                <Link href="/corrections-policy" className="text-blue-900 hover:underline">
+                <span aria-hidden="true" className="text-stone-400 self-center">·</span>
+                <Link href="/corrections-policy" className="text-blue-900 hover:underline inline-flex items-center min-h-[44px] -my-2">
                   Report an Erratum
                 </Link>
               </div>

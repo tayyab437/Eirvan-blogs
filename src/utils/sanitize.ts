@@ -109,3 +109,47 @@ export function sanitizeArticleHtml(rawHtml: string): string {
   return sanitizeArticleHtmlSsrFallback(normalizedHtml);
 }
 
+/**
+ * Wraps sanitized <table> elements in a responsive horizontal scroll container
+ * (.editorial-table-wrap) with accessible region attributes so wide tables never
+ * cause page-level overflow on mobile or desktop viewports.
+ *
+ * Idempotent: never double-wraps tables already inside .editorial-table-wrap.
+ * Call AFTER sanitizeArticleHtml() so untrusted markup cannot inject role/tabindex.
+ */
+export function enhanceEditorialTables(sanitizedHtml: string): string {
+  if (!sanitizedHtml || typeof sanitizedHtml !== 'string' || !/<table\b/i.test(sanitizedHtml)) {
+    return sanitizedHtml || '';
+  }
+
+  const parts = sanitizedHtml.split(
+    /(<div\b[^>]*class\s*=\s*["'][^"']*\beditorial-table-wrap\b[^"']*["'][^>]*>[\s\S]*?<\/div>)/gi
+  );
+
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) {
+        return part;
+      }
+      return part.replace(
+        /<table\b[\s\S]*?<\/table>/gi,
+        (tableHtml) =>
+          `<div class="editorial-table-wrap" role="region" aria-label="Scrollable data table" tabindex="0">${tableHtml}</div>`
+      );
+    })
+    .join('');
+}
+
+/**
+ * Unwraps any previously inserted .editorial-table-wrap containers so raw edited
+ * table markup stays clean inside the Story Composer editor.
+ */
+export function unwrapEditorialTables(html: string): string {
+  if (!html || typeof html !== 'string' || !/editorial-table-wrap/i.test(html)) {
+    return html || '';
+  }
+  return html.replace(
+    /<div\b[^>]*class\s*=\s*["'][^"']*\beditorial-table-wrap\b[^"']*["'][^>]*>\s*(<table\b[\s\S]*?<\/table>)\s*<\/div>/gi,
+    '$1'
+  );
+}

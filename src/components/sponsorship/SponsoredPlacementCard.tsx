@@ -222,12 +222,12 @@ export const SponsoredPlacementCard: React.FC<SponsoredPlacementCardProps> = ({
                 target="_blank"
                 rel="noopener noreferrer sponsored"
                 onClick={handleLinkClick}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-lg bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold transition-colors"
               >
                 <span>{ctaText}</span>
                 <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
               </a>
-              <span className="text-[11px] text-stone-500">
+              <span className="text-[11px] font-medium text-stone-700 dark:text-stone-300">
                 Editorial separation preserved
               </span>
             </div>
@@ -295,12 +295,12 @@ export const SponsoredPlacementCard: React.FC<SponsoredPlacementCardProps> = ({
               target="_blank"
               rel="noopener noreferrer sponsored"
               onClick={handleLinkClick}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-lg bg-stone-900 hover:bg-blue-900 text-white text-xs font-semibold transition-colors whitespace-nowrap"
             >
               <span>{ctaText}</span>
               <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
             </a>
-            <span className="text-[11px] font-mono text-stone-500">
+            <span className="text-[11px] font-mono font-medium text-stone-700 dark:text-stone-300">
               Paid Partner Placement
             </span>
           </div>
@@ -368,13 +368,13 @@ export const SponsoredPlacementCard: React.FC<SponsoredPlacementCardProps> = ({
               target="_blank"
               rel="noopener noreferrer sponsored"
               onClick={handleLinkClick}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-900 hover:bg-stone-900 text-white text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-lg bg-blue-900 hover:bg-stone-900 text-white text-xs font-semibold transition-colors"
             >
               <span>{ctaText}</span>
               <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
             </a>
             {isDualAffiliate && (
-              <span className="text-[11px] text-stone-500">
+              <span className="text-[11px] font-medium text-stone-700 dark:text-stone-300">
                 Sponsored placement &amp; affiliate link
               </span>
             )}

@@ -2,10 +2,17 @@ import React from 'react';
 import { renderToString } from 'react-dom/server';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import App, { AppProps } from '../src/App';
 import { ArticleView } from '../src/components/ArticleView';
 import { setLoadedArticleView } from '../src/utils/articleViewLoader';
+import { ToolsPage } from '../src/components/ToolsPage';
+import { setLoadedToolsPage } from '../src/utils/toolsPageLoader';
+import { ProductsView } from '../src/components/ProductsView';
+import { setLoadedProductsView } from '../src/utils/productsViewLoader';
+import { ProductDetailView } from '../src/components/ProductDetailView';
+import { setLoadedProductDetailView } from '../src/utils/productDetailViewLoader';
 import { Article, CategoryHubConfig, PublicAdSlot } from '../src/types/blog';
 import { AuthorProfile } from '../src/types/author';
 import { SEED_ARTICLES } from '../src/data/seedArticles';
@@ -27,6 +34,7 @@ import {
   setActiveCategoryHubs
 } from '../src/data/categories';
 import { getArticlePath, getCategoryPath, RouteState } from '../src/utils/router';
+import { enhanceEditorialTables, sanitizeArticleHtml } from '../src/utils/sanitize';
 import {
   SITE_URL,
   SITE_NAME,
@@ -37,6 +45,7 @@ import {
   isPublicIndexableArticle,
   isPublicPublishedArticle,
   isPublicPublishedDigitalProduct,
+  remediateLegacyExternalImageUrl,
   toAbsoluteImageUrl,
   toAbsoluteSiteUrl
 } from '../src/utils/seo';
@@ -58,6 +67,7 @@ const ROOT_DIR = process.cwd();
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const LOCAL_PREVIEW_DIR = path.join(ROOT_DIR, '.local-preview');
+const DEFAULT_SEO_CACHE_PATH = path.join(ROOT_DIR, '.seo-build-cache.json');
 const HOME_PAGE_SIZE = 6;
 
 interface FirebaseClientConfig {
@@ -106,18 +116,28 @@ function stripPrivateFields(article: Article): Article {
 
 function sanitizePublicOutputArticle(article: Article): Article {
   const { tools: rawTools, ...publicSafe } = stripPrivateFields(article);
-  const sanitizedFeaturedImage = isDeadLegacyFlatUploadPath(publicSafe.featuredImage)
+  const remediated = remediateLegacyExternalImageUrl(
+    publicSafe.featuredImage,
+    publicSafe.imageAlt,
+    publicSafe.title
+  );
+  const sanitizedFeaturedImage = isDeadLegacyFlatUploadPath(remediated.url)
     ? '/images/editorial/about-library-1200.webp'
-    : publicSafe.featuredImage;
+    : remediated.url;
+  const resolvedAlt = remediated.alt ?? publicSafe.imageAlt;
+  const rawSocial = publicSafe.socialImage
+    ? remediateLegacyExternalImageUrl(publicSafe.socialImage, resolvedAlt, publicSafe.title).url
+    : undefined;
   const sanitizedSocialImage =
-    publicSafe.socialImage && isDeadLegacyFlatUploadPath(publicSafe.socialImage)
+    rawSocial && isDeadLegacyFlatUploadPath(rawSocial)
       ? sanitizedFeaturedImage
-      : publicSafe.socialImage;
+      : rawSocial || (remediated.remediated ? sanitizedFeaturedImage : publicSafe.socialImage);
   const normalizedTools = normalizeArticleTools(rawTools).filter(t => t.isEnabled !== false);
   return {
     ...publicSafe,
     featuredImage: sanitizedFeaturedImage,
     socialImage: sanitizedSocialImage,
+    imageAlt: resolvedAlt,
     ...(normalizedTools.length > 0 ? { tools: normalizedTools } : {})
   };
 }
@@ -1128,7 +1148,7 @@ function renderArticlePageHtml(
     : '';
 
   return `<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
-${renderSiteHeaderHtml()}
+${renderSiteHeaderHtml(allPublished, categories)}
 <main class="flex-1 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
   <nav aria-label="Breadcrumb" class="text-xs font-mono text-stone-500 flex flex-wrap items-center gap-2">
     <a href="/">Home</a> <span>/</span>
@@ -1153,8 +1173,8 @@ ${renderSiteHeaderHtml()}
       ${renderPictureHtml(article.featuredImage, article.imageAlt || article.title, 'w-full aspect-video object-cover rounded-2xl', true)}
       <figcaption class="text-xs text-stone-500">${escapeHtml(article.imageAlt || article.title)}</figcaption>
     </figure>
-    <div class="prose-editorial text-stone-800 space-y-4">
-      ${article.contentHtml}
+    <div class="prose-editorial text-stone-800 space-y-4 w-full min-w-0">
+      ${enhanceEditorialTables(sanitizeArticleHtml(article.contentHtml))}
     </div>
     ${sourcesHtml}
     ${changelogHtml}
@@ -1162,7 +1182,7 @@ ${renderSiteHeaderHtml()}
     ${relatedHtml}
   </article>
 </main>
-${renderSiteFooterHtml()}
+${renderSiteFooterHtml(categories)}
 </div>`;
 }
 
@@ -1228,14 +1248,18 @@ ${renderSiteFooterHtml(categories)}
 </div>`;
 }
 
-function renderAuthorPageHtml(authorSlug: string, publishedArticles: Article[]): string {
+function renderAuthorPageHtml(
+  authorSlug: string,
+  publishedArticles: Article[],
+  categories: CategoryHubConfig[] = CATEGORY_HUBS
+): string {
   const author = AUTHORS.find(a => a.slug === authorSlug) || AUTHORS[0] || DEFAULT_AUTHORS[0];
   const authored = publishedArticles.filter(
     a => a.author?.slug === author.slug || getAuthorByName(a.author?.name || '').slug === author.slug
   );
 
   return `<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
-${renderSiteHeaderHtml(publishedArticles)}
+${renderSiteHeaderHtml(publishedArticles, categories)}
 <main class="flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-10">
   <nav aria-label="Breadcrumb" class="text-xs font-mono text-stone-500">
     <a href="/">Home</a> / <span class="text-stone-900">${escapeHtml(author.name)}</span>
@@ -1263,13 +1287,14 @@ ${renderSiteHeaderHtml(publishedArticles)}
     </div>
   </section>
 </main>
-${renderSiteFooterHtml()}
+${renderSiteFooterHtml(categories)}
 </div>`;
 }
 
 function renderTrustStaticPageHtml(
   routeType: RouteState['routeType'],
-  publishedArticles: Article[] = []
+  publishedArticles: Article[] = [],
+  categories: CategoryHubConfig[] = CATEGORY_HUBS
 ): string {
   const contentMap: Record<string, { title: string; lead: string; body: string }> = {
     about: {
@@ -1316,13 +1341,13 @@ function renderTrustStaticPageHtml(
 
   const entry = contentMap[routeType] || contentMap.about;
   return `<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
-${renderSiteHeaderHtml(publishedArticles)}
+${renderSiteHeaderHtml(publishedArticles, categories)}
 <main class="flex-1 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-6">
   <h1 class="text-4xl font-serif font-bold text-stone-900">${entry.title}</h1>
   <p class="text-lg text-stone-600 leading-relaxed">${entry.lead}</p>
   <div class="bg-white border border-stone-200 rounded-2xl p-8 space-y-4 text-stone-700">${entry.body}</div>
 </main>
-${renderSiteFooterHtml()}
+${renderSiteFooterHtml(categories)}
 </div>`;
 }
 
@@ -1527,7 +1552,8 @@ function collectApprovedArticleImageStems(articles: Article[]): Set<string> {
   const stems = new Set<string>();
   const addFromStr = (str?: string) => {
     if (!str) return;
-    const matches = str.matchAll(/\/images\/articles\/([a-z0-9-]+)(?:\.(?:avif|webp|jpg|jpeg|png))?/gi);
+    const normalized = remediateLegacyExternalImageUrl(str).url;
+    const matches = normalized.matchAll(/\/images\/articles\/([a-z0-9-]+)(?:\.(?:avif|webp|jpg|jpeg|png))?/gi);
     for (const m of matches) {
       if (m[1]) {
         stems.add(m[1].replace(/-(?:400|800|1200)$/i, '').toLowerCase());
@@ -1681,6 +1707,11 @@ ${previousSlugRedirects.join('\n')}
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME}/index.html !-f
   RewriteRule ^category/([^/]+)/?$ /api/category-ssr.php?slug=$1 [QSA,L]
+
+  # Dynamic PHP SSR fallback for unbuilt/dynamic Firestore authors (HTTP 200 HTML+SEO if author exists, 404.html if unknown)
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}/index.html !-f
+  RewriteRule ^author/([^/]+)/?$ /api/author-ssr.php?slug=$1 [QSA,L]
 
   # SPA fallback strictly for interactive utility/admin routes; unknown paths trigger 404.html
   RewriteRule ^(sponsor|sponsorships|admin|bookmarks|search|checkout|account)(/.*)?$ /index.html [L]
@@ -1887,6 +1918,84 @@ function buildArdJson(): string {
   );
 }
 
+interface CachedArticleMeta {
+  hash: string;
+  categorySlug: string;
+  authorSlug: string;
+  indexable: boolean;
+}
+
+interface SeoBuildCacheManifest {
+  version: 1;
+  templateSignature: string;
+  articles: Record<string, CachedArticleMeta>;
+  categories: Record<string, string>;
+  authors: Record<string, string>;
+  products: Record<string, string>;
+  toolsSignature: string;
+  homePagesCount: number;
+  updatedAt: string;
+}
+
+function sha256Text(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function computeTemplateAssetSignature(templateHtml: string): string {
+  const styles = [...templateHtml.matchAll(/<style\b[^>]*id="eirvan-inline-css"[^>]*>[\s\S]*?<\/style>/gi)].map(m => m[0]);
+  const moduleTags = [...templateHtml.matchAll(/<(?:script|link)\b[^>]+(?:type="module"|rel="modulepreload"|rel="stylesheet")[^>]*>/gi)].map(m => m[0]);
+  return sha256Text(JSON.stringify({ styles, moduleTags }));
+}
+
+function computeArticleContentHash(article: Article): string {
+  return sha256Text(JSON.stringify({
+    id: article.id,
+    slug: article.slug,
+    previousSlugs: article.previousSlugs || [],
+    title: article.title,
+    summary: article.summary,
+    contentHtml: article.contentHtml,
+    category: article.category,
+    tags: article.tags || [],
+    featuredImage: article.featuredImage,
+    socialImage: article.socialImage || '',
+    imageAlt: article.imageAlt || '',
+    author: article.author,
+    reviewer: article.reviewer,
+    approval: article.approval,
+    humanReviewed: article.humanReviewed,
+    aiAssisted: article.aiAssisted,
+    publishedAt: article.publishedAt,
+    updatedAt: article.updatedAt,
+    readTimeMinutes: article.readTimeMinutes,
+    isFeatured: article.isFeatured,
+    isTrending: article.isTrending,
+    status: article.status,
+    canonicalUrl: article.canonicalUrl || '',
+    relatedArticleIds: article.relatedArticleIds || [],
+    robotsDirective: article.robotsDirective || '',
+    metaTitle: article.metaTitle || '',
+    metaDescription: article.metaDescription || '',
+    sources: article.sources || [],
+    changelog: article.changelog || [],
+    faqs: article.faqs || [],
+    tools: article.tools || []
+  }));
+}
+
+function readSeoBuildCache(cachePath: string): SeoBuildCacheManifest | null {
+  if (!fs.existsSync(cachePath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as SeoBuildCacheManifest;
+    if (!parsed || parsed.version !== 1 || typeof parsed.templateSignature !== 'string' || !parsed.articles) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export interface StaticSeoBuildOptions {
   outDir?: string;
   templateHtml?: string;
@@ -1897,6 +2006,9 @@ export interface StaticSeoBuildOptions {
   stagingArticles?: Article[];
   syncPublicDir?: boolean;
   sourceLabel?: string;
+  mode?: 'full' | 'affected';
+  affectedSlugs?: string[];
+  cacheFilePath?: string;
 }
 
 export interface StaticSeoBuildSummary {
@@ -1906,14 +2018,26 @@ export interface StaticSeoBuildSummary {
   publishedProducts: DigitalProduct[];
   imgPruneStats: { kept: number; removed: number };
   source: string;
+  modeExecuted: 'full' | 'affected';
+  fallbackReason?: string;
+  regeneratedArticleSlugs: string[];
+  removedArticleSlugs: string[];
+  skippedArticleSlugs: string[];
+  regeneratedRoutes: string[];
 }
 
 export async function generateStaticSeoSite(
   options: StaticSeoBuildOptions = {}
 ): Promise<StaticSeoBuildSummary> {
   setLoadedArticleView(ArticleView);
+  setLoadedToolsPage(ToolsPage);
+  setLoadedProductsView(ProductsView);
+  setLoadedProductDetailView(ProductDetailView);
   const outDir = options.outDir || DIST_DIR;
   const syncPublicDir = options.syncPublicDir ?? true;
+  const requestedMode: 'full' | 'affected' = options.mode === 'affected' ? 'affected' : 'full';
+  const cachePath =
+    options.cacheFilePath || (outDir === DIST_DIR ? DEFAULT_SEO_CACHE_PATH : null);
 
   const assetsDir = path.join(outDir, 'assets');
   const articlePreloadHrefs: string[] = [];
@@ -1945,13 +2069,34 @@ export async function generateStaticSeoSite(
     }
   );
 
-  // Always wipe stale articles, category, author, store, and legacy products directories before strict public release generation
-  fs.rmSync(path.join(outDir, 'articles'), { recursive: true, force: true });
-  fs.rmSync(path.join(outDir, 'category'), { recursive: true, force: true });
-  fs.rmSync(path.join(outDir, 'author'), { recursive: true, force: true });
-  fs.rmSync(path.join(outDir, 'store'), { recursive: true, force: true });
-  fs.rmSync(path.join(outDir, 'products'), { recursive: true, force: true });
-  fs.rmSync(path.join(outDir, 'advertise'), { recursive: true, force: true });
+  const currentTemplateSignature = computeTemplateAssetSignature(templateHtml);
+  const prevCache = requestedMode === 'affected' && cachePath ? readSeoBuildCache(cachePath) : null;
+
+  let fallbackReason: string | undefined;
+  let runAffected = false;
+  if (requestedMode === 'affected') {
+    if (!fs.existsSync(path.join(outDir, 'index.html'))) {
+      fallbackReason = 'existing index.html not present in target outDir';
+    } else if (!prevCache) {
+      fallbackReason = 'no valid .seo-build-cache.json baseline found';
+    } else if (prevCache.templateSignature !== currentTemplateSignature) {
+      fallbackReason = 'frontend Vite CSS/JS bundle signature changed';
+    } else {
+      runAffected = true;
+    }
+  }
+
+  if (!runAffected) {
+    // Full clean rebuild wipes stale articles, category, author, store, and legacy products directories before strict public release generation
+    fs.rmSync(path.join(outDir, 'articles'), { recursive: true, force: true });
+    fs.rmSync(path.join(outDir, 'category'), { recursive: true, force: true });
+    fs.rmSync(path.join(outDir, 'author'), { recursive: true, force: true });
+    fs.rmSync(path.join(outDir, 'store'), { recursive: true, force: true });
+    fs.rmSync(path.join(outDir, 'products'), { recursive: true, force: true });
+    fs.rmSync(path.join(outDir, 'advertise'), { recursive: true, force: true });
+  } else {
+    fs.rmSync(path.join(outDir, 'products'), { recursive: true, force: true });
+  }
 
   let allArticles: Article[];
   let stagingArticles: Article[];
@@ -2019,12 +2164,125 @@ export async function generateStaticSeoSite(
   // Strictly only cryptographically approved, published, non-future articles enter public output
   const publishedArticles = allArticles
     .filter(a => isPublicPublishedArticle(a))
+    .map(sanitizePublicOutputArticle)
     .sort(
       (a, b) =>
         new Date(b.publishedAt || b.updatedAt).getTime() -
         new Date(a.publishedAt || a.updatedAt).getTime()
     );
   const indexablePublishedArticles = publishedArticles.filter(a => isPublicIndexableArticle(a));
+
+  const nextArticleMetaMap: Record<string, CachedArticleMeta> = {};
+  for (const art of publishedArticles) {
+    const catSlug = findCategoryHubForArticle(art.category, activeCategories)?.slug || getCategoryHubByName(art.category, activeCategories).slug;
+    const authorSlug = art.author?.slug || getAuthorByName(art.author?.name || '').slug;
+    nextArticleMetaMap[art.slug] = {
+      hash: computeArticleContentHash(art),
+      categorySlug: catSlug,
+      authorSlug,
+      indexable: isPublicIndexableArticle(art)
+    };
+  }
+
+  const nextCategoryHashes: Record<string, string> = {};
+  for (const hub of activeCategories) {
+    const catArticleSignatures = indexablePublishedArticles
+      .filter(a => findCategoryHubForArticle(a.category, activeCategories)?.slug === hub.slug)
+      .map(a => `${a.slug}:${nextArticleMetaMap[a.slug]?.hash || ''}`);
+    nextCategoryHashes[hub.slug] = sha256Text(JSON.stringify({ hub, catArticleSignatures }));
+  }
+
+  const nextAuthorHashes: Record<string, string> = {};
+  for (const author of activeAuthors) {
+    const authorArticleSignatures = indexablePublishedArticles
+      .filter(a => a.author?.slug === author.slug || getAuthorByName(a.author?.name || '').slug === author.slug)
+      .map(a => `${a.slug}:${nextArticleMetaMap[a.slug]?.hash || ''}`);
+    nextAuthorHashes[author.slug] = sha256Text(JSON.stringify({ author, authorArticleSignatures }));
+  }
+
+  const nextProductHashes: Record<string, string> = {};
+  for (const product of publishedProducts) {
+    nextProductHashes[product.slug] = sha256Text(JSON.stringify(product));
+  }
+  const nextToolsSignature = sha256Text(
+    JSON.stringify(extractPublicToolsDirectoryEntries(indexablePublishedArticles))
+  );
+
+  const explicitSlugSet = new Set((options.affectedSlugs || []).map(s => s.trim()).filter(Boolean));
+  const changedArticleSlugSet = new Set<string>();
+  const removedArticleSlugs: string[] = [];
+  const affectedCategorySlugs = new Set<string>();
+  const affectedAuthorSlugs = new Set<string>();
+  const regeneratedRoutes: string[] = [];
+
+  if (runAffected && prevCache) {
+    const publishedSlugSet = new Set(publishedArticles.map(a => a.slug));
+    for (const prevSlug of Object.keys(prevCache.articles)) {
+      if (!publishedSlugSet.has(prevSlug)) {
+        removedArticleSlugs.push(prevSlug);
+        const prevMeta = prevCache.articles[prevSlug];
+        if (prevMeta?.categorySlug) affectedCategorySlugs.add(prevMeta.categorySlug);
+        if (prevMeta?.authorSlug) affectedAuthorSlugs.add(prevMeta.authorSlug);
+        fs.rmSync(path.join(outDir, 'articles', prevSlug), { recursive: true, force: true });
+      }
+    }
+
+    for (const art of publishedArticles) {
+      const prevMeta = prevCache.articles[art.slug];
+      const nextMeta = nextArticleMetaMap[art.slug];
+      const routeExists = fs.existsSync(path.join(outDir, 'articles', art.slug, 'index.html'));
+      if (
+        !prevMeta ||
+        prevMeta.hash !== nextMeta.hash ||
+        explicitSlugSet.has(art.slug) ||
+        !routeExists
+      ) {
+        changedArticleSlugSet.add(art.slug);
+        if (prevMeta?.categorySlug) affectedCategorySlugs.add(prevMeta.categorySlug);
+        if (nextMeta.categorySlug) affectedCategorySlugs.add(nextMeta.categorySlug);
+        if (prevMeta?.authorSlug) affectedAuthorSlugs.add(prevMeta.authorSlug);
+        if (nextMeta.authorSlug) affectedAuthorSlugs.add(nextMeta.authorSlug);
+      }
+    }
+
+    // If catalog membership or any article changed, update categories & authors whose hashes changed
+    for (const hub of activeCategories) {
+      if (
+        prevCache.categories[hub.slug] !== nextCategoryHashes[hub.slug] ||
+        !fs.existsSync(path.join(outDir, 'category', hub.slug, 'index.html'))
+      ) {
+        affectedCategorySlugs.add(hub.slug);
+      }
+    }
+    for (const prevCatSlug of Object.keys(prevCache.categories)) {
+      if (!nextCategoryHashes[prevCatSlug]) {
+        fs.rmSync(path.join(outDir, 'category', prevCatSlug), { recursive: true, force: true });
+      }
+    }
+    for (const author of activeAuthors) {
+      if (
+        prevCache.authors[author.slug] !== nextAuthorHashes[author.slug] ||
+        !fs.existsSync(path.join(outDir, 'author', author.slug, 'index.html'))
+      ) {
+        affectedAuthorSlugs.add(author.slug);
+      }
+    }
+    for (const prevAuthorSlug of Object.keys(prevCache.authors)) {
+      if (!nextAuthorHashes[prevAuthorSlug]) {
+        fs.rmSync(path.join(outDir, 'author', prevAuthorSlug), { recursive: true, force: true });
+      }
+    }
+  } else {
+    for (const art of publishedArticles) {
+      changedArticleSlugSet.add(art.slug);
+    }
+    for (const hub of activeCategories) {
+      affectedCategorySlugs.add(hub.slug);
+    }
+    for (const author of activeAuthors) {
+      affectedAuthorSlugs.add(author.slug);
+    }
+  }
 
   const renderAppSsrBodyHtml = (
     route: RouteState,
@@ -2065,11 +2323,24 @@ export async function generateStaticSeoSite(
       catalogAuthors: activeAuthors,
       reactSsr: true
     });
-    writeRouteFile(p === 1 ? 'index.html' : `page/${p}/index.html`, pageHtml, outDir);
+    const relOut = p === 1 ? 'index.html' : `page/${p}/index.html`;
+    writeRouteFile(relOut, pageHtml, outDir);
+    regeneratedRoutes.push(pathname);
+  }
+  if (runAffected && prevCache && prevCache.homePagesCount > totalHomePages) {
+    for (let stalePage = totalHomePages + 1; stalePage <= prevCache.homePagesCount; stalePage++) {
+      fs.rmSync(path.join(outDir, 'page', String(stalePage)), { recursive: true, force: true });
+    }
   }
 
-  // 2. Prerender ONLY Approved & Published Articles into <outDir>/articles/<slug>/index.html via React renderToString
+  // 2. Prerender ONLY Approved & Published Articles (all on full; changed/new on affected)
+  const regeneratedArticleSlugs: string[] = [];
+  const skippedArticleSlugs: string[] = [];
   for (const article of publishedArticles) {
+    if (!changedArticleSlugSet.has(article.slug)) {
+      skippedArticleSlugs.push(article.slug);
+      continue;
+    }
     const pathname = getArticlePath(article.slug);
     const route: RouteState = {
       path: pathname,
@@ -2079,10 +2350,9 @@ export async function generateStaticSeoSite(
       routeType: 'article',
       param: article.slug
     };
-    const sanitizedFullArticle = sanitizePublicOutputArticle(article);
     const articleSsrCatalog = ssrSummaryCatalog.some(a => a.id === article.id)
-      ? ssrSummaryCatalog.map(a => (a.id === article.id ? sanitizedFullArticle : a))
-      : [sanitizedFullArticle, ...ssrSummaryCatalog];
+      ? ssrSummaryCatalog.map(a => (a.id === article.id ? article : a))
+      : [article, ...ssrSummaryCatalog];
     const bodyHtml = renderAppSsrBodyHtml(route, articleSsrCatalog);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       article,
@@ -2093,6 +2363,8 @@ export async function generateStaticSeoSite(
       articlePreloadHrefs
     });
     writeRouteFile(`articles/${article.slug}/index.html`, pageHtml, outDir);
+    regeneratedArticleSlugs.push(article.slug);
+    regeneratedRoutes.push(pathname);
   }
 
   // Optional local-only editorial preview outside dist/ (never deployed to public web root)
@@ -2108,7 +2380,7 @@ export async function generateStaticSeoSite(
         routeType: 'article',
         param: draft.slug
       };
-      const bodyHtml = renderArticlePageHtml(draft, indexablePublishedArticles);
+      const bodyHtml = renderArticlePageHtml(draft, indexablePublishedArticles, activeCategories);
       const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
         article: draft,
         catalogCategories: activeCategories,
@@ -2120,6 +2392,7 @@ export async function generateStaticSeoSite(
 
   // 3. Prerender Category Hubs (/category/<slug>/ and /category/<slug>/page/:n)
   activeCategories.forEach(hub => {
+    if (!affectedCategorySlugs.has(hub.slug)) return;
     const catArticles = indexablePublishedArticles.filter(
       a => findCategoryHubForArticle(a.category, activeCategories)?.slug === hub.slug
     );
@@ -2148,11 +2421,22 @@ export async function generateStaticSeoSite(
         pageHtml,
         outDir
       );
+      regeneratedRoutes.push(pathname);
+    }
+    const catPagesDir = path.join(outDir, 'category', hub.slug, 'page');
+    if (fs.existsSync(catPagesDir)) {
+      for (const entry of fs.readdirSync(catPagesDir)) {
+        const pNum = Number(entry);
+        if (Number.isInteger(pNum) && pNum > totalCatPages) {
+          fs.rmSync(path.join(catPagesDir, entry), { recursive: true, force: true });
+        }
+      }
     }
   });
 
   // 4. Prerender Author Pages (/author/<slug>/index.html)
-  for (const author of AUTHORS) {
+  for (const author of activeAuthors) {
+    if (!affectedAuthorSlugs.has(author.slug)) continue;
     const pathname = `/author/${author.slug}`;
     const authoredCount = indexablePublishedArticles.filter(
       a => a.author?.slug === author.slug || getAuthorByName(a.author?.name || '').slug === author.slug
@@ -2165,7 +2449,7 @@ export async function generateStaticSeoSite(
       routeType: 'author',
       param: author.slug
     };
-    const bodyHtml = renderAuthorPageHtml(author.slug, indexablePublishedArticles);
+    const bodyHtml = renderAuthorPageHtml(author.slug, indexablePublishedArticles, activeCategories);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       author,
       authorArticleCount: authoredCount,
@@ -2174,11 +2458,13 @@ export async function generateStaticSeoSite(
       catalogAuthors: activeAuthors
     });
     writeRouteFile(`author/${author.slug}/index.html`, pageHtml, outDir);
+    regeneratedRoutes.push(pathname);
   }
 
   // 5. Prerender Interactive Tools Directory (/tools/index.html) via React renderToString for exact hydrateRoot DOM parity
   const publishedToolsCount = extractPublicToolsDirectoryEntries(indexablePublishedArticles).length;
-  {
+  const toolsMissing = !fs.existsSync(path.join(outDir, 'tools', 'index.html'));
+  if (!runAffected || !prevCache || prevCache.toolsSignature !== nextToolsSignature || toolsMissing) {
     const toolsRoute: RouteState = {
       path: '/tools',
       pathname: '/tools',
@@ -2195,10 +2481,27 @@ export async function generateStaticSeoSite(
       reactSsr: true
     });
     writeRouteFile('tools/index.html', toolsPageHtml, outDir);
+    regeneratedRoutes.push('/tools');
   }
 
   // 5b. Prerender Digital Store (/store/index.html) & Published Digital Products (/store/<slug>/index.html)
-  {
+  const storeMissing = !fs.existsSync(path.join(outDir, 'store', 'index.html'));
+  const productsChanged =
+    !runAffected ||
+    !prevCache ||
+    storeMissing ||
+    Object.keys(prevCache.products).length !== Object.keys(nextProductHashes).length ||
+    Object.keys(nextProductHashes).some(s => prevCache.products[s] !== nextProductHashes[s]);
+
+  if (runAffected && prevCache) {
+    for (const prevProdSlug of Object.keys(prevCache.products)) {
+      if (!nextProductHashes[prevProdSlug]) {
+        fs.rmSync(path.join(outDir, 'store', prevProdSlug), { recursive: true, force: true });
+      }
+    }
+  }
+
+  if (productsChanged) {
     const storeRoute: RouteState = {
       path: '/store',
       pathname: '/store',
@@ -2217,9 +2520,14 @@ export async function generateStaticSeoSite(
       reactSsr: true
     });
     writeRouteFile('store/index.html', storePageHtml, outDir);
+    regeneratedRoutes.push('/store');
 
     for (const product of publishedProducts) {
       const prodPath = `/store/${product.slug}`;
+      const prodMissing = !fs.existsSync(path.join(outDir, 'store', product.slug, 'index.html'));
+      if (runAffected && prevCache && prevCache.products[product.slug] === nextProductHashes[product.slug] && !prodMissing) {
+        continue;
+      }
       const prodRoute: RouteState = {
         path: prodPath,
         pathname: prodPath,
@@ -2238,10 +2546,11 @@ export async function generateStaticSeoSite(
         reactSsr: true
       });
       writeRouteFile(`store/${product.slug}/index.html`, prodPageHtml, outDir);
+      regeneratedRoutes.push(prodPath);
     }
   }
 
-  // 6. Prerender Trust, Legal & Utility Pages + 404.html
+  // 6. Prerender Trust, Legal & Utility Pages + 404.html (always on full, or if missing on affected)
   const staticPages: { routeType: RouteState['routeType']; file: string; pathname: string }[] = [
     { routeType: 'about', file: 'about/index.html', pathname: '/about' },
     { routeType: 'editorial-policy', file: 'editorial-policy/index.html', pathname: '/editorial-policy' },
@@ -2254,6 +2563,9 @@ export async function generateStaticSeoSite(
   ];
 
   for (const sp of staticPages) {
+    if (runAffected && fs.existsSync(path.join(outDir, sp.file))) {
+      continue;
+    }
     const route: RouteState = {
       path: sp.pathname,
       pathname: sp.pathname,
@@ -2261,13 +2573,14 @@ export async function generateStaticSeoSite(
       queryParams: {},
       routeType: sp.routeType
     };
-    const bodyHtml = renderTrustStaticPageHtml(sp.routeType, indexablePublishedArticles);
+    const bodyHtml = renderTrustStaticPageHtml(sp.routeType, indexablePublishedArticles, activeCategories);
     const pageHtml = injectHeadAndRootHtml(templateHtml, route, bodyHtml, {
       catalogArticles: sp.routeType === 'not-found' ? undefined : indexablePublishedArticles,
       catalogCategories: sp.routeType === 'not-found' ? undefined : activeCategories,
       catalogAuthors: sp.routeType === 'not-found' ? undefined : activeAuthors
     });
     writeRouteFile(sp.file, pageHtml, outDir);
+    regeneratedRoutes.push(sp.pathname);
   }
 
   // 7. Generate Dynamic Sitemap, RSS, Robots, LLMs, ARD, & Apache .htaccess (strictly from approved publishedArticles & publishedProducts)
@@ -2345,7 +2658,7 @@ export async function generateStaticSeoSite(
   fs.rmSync(path.join(outDir, 'assets', 'aistudio'), { recursive: true, force: true });
 
   const privateSourceMapDir = path.join(ROOT_DIR, '.sourcemaps');
-  if (outDir === DIST_DIR) {
+  if (outDir === DIST_DIR && !runAffected) {
     fs.rmSync(privateSourceMapDir, { recursive: true, force: true });
   }
   for (const relSubDir of ['', 'assets']) {
@@ -2364,22 +2677,71 @@ export async function generateStaticSeoSite(
     }
   }
 
+  if (cachePath) {
+    const nextCache: SeoBuildCacheManifest = {
+      version: 1,
+      templateSignature: currentTemplateSignature,
+      articles: nextArticleMetaMap,
+      categories: nextCategoryHashes,
+      authors: nextAuthorHashes,
+      products: nextProductHashes,
+      toolsSignature: nextToolsSignature,
+      homePagesCount: totalHomePages,
+      updatedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(cachePath, JSON.stringify(nextCache, null, 2), 'utf8');
+  }
+
   return {
     outDir,
     publishedArticles,
     indexablePublishedArticles,
     publishedProducts,
     imgPruneStats,
-    source
+    source,
+    modeExecuted: runAffected ? 'affected' : 'full',
+    fallbackReason,
+    regeneratedArticleSlugs,
+    removedArticleSlugs,
+    skippedArticleSlugs,
+    regeneratedRoutes
   };
 }
 
+function parseCliBuildArgs(argv: string[]): { mode: 'full' | 'affected'; affectedSlugs: string[] } {
+  const mode: 'full' | 'affected' = argv.includes('--affected') ? 'affected' : 'full';
+  const slugArg = argv.find(a => a.startsWith('--slugs='));
+  const affectedSlugs = slugArg
+    ? slugArg
+        .slice('--slugs='.length)
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
+    : [];
+  return { mode, affectedSlugs };
+}
+
 async function runStaticSeoBuild() {
-  const summary = await generateStaticSeoSite({ outDir: DIST_DIR, syncPublicDir: true });
+  const cli = parseCliBuildArgs(process.argv.slice(2));
+  const summary = await generateStaticSeoSite({
+    outDir: DIST_DIR,
+    syncPublicDir: true,
+    mode: cli.mode,
+    affectedSlugs: cli.affectedSlugs
+  });
   console.log(`[STATIC-SEO] Source: ${summary.source}`);
-  console.log(
-    `[STATIC-SEO] Prerendered ${summary.publishedArticles.length} public approved articles into dist/ (0 local-only previews in .local-preview/), ${CATEGORY_HUBS.length} active category hubs, ${AUTHORS.length} authors, 8 static/404 pages; article image hygiene kept=${summary.imgPruneStats.kept} removed=${summary.imgPruneStats.removed}.`
-  );
+  if (summary.modeExecuted === 'affected') {
+    console.log(
+      `[STATIC-SEO] Incremental (--affected): regenerated=${summary.regeneratedArticleSlugs.length} article(s), removed=${summary.removedArticleSlugs.length} article(s), skipped=${summary.skippedArticleSlugs.length} unchanged article(s), updated ${summary.regeneratedRoutes.length} route(s); image hygiene kept=${summary.imgPruneStats.kept} removed=${summary.imgPruneStats.removed}.`
+    );
+  } else {
+    if (summary.fallbackReason) {
+      console.log(`[STATIC-SEO] --affected fallback to full rebuild (${summary.fallbackReason}).`);
+    }
+    console.log(
+      `[STATIC-SEO] Prerendered ${summary.publishedArticles.length} public approved articles into dist/ (0 local-only previews in .local-preview/), ${CATEGORY_HUBS.length} active category hubs, ${AUTHORS.length} authors, 8 static/404 pages; article image hygiene kept=${summary.imgPruneStats.kept} removed=${summary.imgPruneStats.removed}.`
+    );
+  }
 }
 
 const isMainModule =

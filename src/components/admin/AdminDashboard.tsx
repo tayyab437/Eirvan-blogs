@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useDeferredValue } from 'react';
 import {
   FileText,
   DollarSign,
@@ -59,6 +59,7 @@ import {
 import { PWAInstallButton } from '../PWAInstallButton';
 import {
   extractAndEnsureHeadings,
+  JSON_MAKER_PROMPT,
   parseAndMapArticleJson,
   SAMPLE_IMPORT_ARTICLE_JSON
 } from '../../utils/articleJsonImport';
@@ -120,7 +121,7 @@ import {
   EditorialReviewerRecord
 } from '../../types/blog';
 import { TOOL_POSITION_LABELS } from '../../utils/interactiveTools';
-import { ArticleFindReplaceBar } from './ArticleFindReplaceBar';
+import { ArticleRichTextEditor, type EditorViewMode } from './ArticleRichTextEditor';
 import { InteractiveToolBuilder } from './InteractiveToolBuilder';
 import { DigitalProductsManager } from './DigitalProductsManager';
 import { AffiliateManager } from './AffiliateManager';
@@ -155,6 +156,10 @@ interface AdminDashboardProps {
   authorsSeededInFirestore?: boolean;
   onAuthorsChange?: (nextAuthors: AuthorProfile[]) => void;
   onRefreshData: () => void;
+  hasLiveAdminSync?: boolean;
+  onArticleCommitted?: (article: Article) => void;
+  onArticleDeleted?: (articleId: string) => void;
+  onActiveTabChange?: (tab: string) => void;
   onPreviewSERP: (article: Article) => void;
   onExitAdmin: () => void;
   adminEmail?: string;
@@ -216,6 +221,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   authorsSeededInFirestore = false,
   onAuthorsChange,
   onRefreshData,
+  hasLiveAdminSync = false,
+  onArticleCommitted,
+  onArticleDeleted,
+  onActiveTabChange,
   onPreviewSERP,
   onExitAdmin,
   adminEmail,
@@ -231,11 +240,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [searchFilter, setSearchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<ArticleStatus | 'all'>('all');
   const [articleSort, setArticleSort] = useState<'latest' | 'views'>('latest');
+  const ADMIN_ARTICLES_PAGE_SIZE = 20;
+  const [articlesPage, setArticlesPage] = useState(1);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmResetTelemetry, setConfirmResetTelemetry] = useState(false);
   const [confirmResetSeeds, setConfirmResetSeeds] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [isSavingArticle, setIsSavingArticle] = useState(false);
+
+  useEffect(() => {
+    onActiveTabChange?.(activeTab);
+  }, [activeTab, onActiveTabChange]);
+
+  useEffect(() => {
+    setArticlesPage(1);
+  }, [statusFilter, searchFilter, articleSort]);
 
   // Feature 1: Find & Replace + Undo/Redo History for HTML Article Body
   const contentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -416,6 +436,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [externalMediaType, setExternalMediaType] = useState<'image' | 'video'>('image');
   const [isSavingExternalMedia, setIsSavingExternalMedia] = useState(false);
   const diskSyncedOnceRef = useRef(false);
+  const [editorViewMode, setEditorViewMode] = useState<EditorViewMode>('visual');
+  const [editorSyncToken, setEditorSyncToken] = useState(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -489,6 +511,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [jsonImportWarnings, setJsonImportWarnings] = useState<string[]>([]);
   const [jsonImportSummary, setJsonImportSummary] = useState<string | null>(null);
   const [isGuideCopied, setIsGuideCopied] = useState(false);
+  const [isPromptCopied, setIsPromptCopied] = useState(false);
 
   const [notification, setNotification] = useState<string | null>(null);
 
@@ -506,6 +529,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setEditorialReviewers([]);
       return;
     }
+    if (activeTab !== 'editor' && activeTab !== 'admins' && activeTab !== 'tools') {
+      return;
+    }
     let isActive = true;
     let unsub: (() => void) | null = null;
     FirebaseSyncService.subscribeEditorialReviewers(records => {
@@ -521,7 +547,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       isActive = false;
       if (unsub) unsub();
     };
-  }, [adminUser?.uid]);
+  }, [adminUser?.uid, activeTab]);
 
   useEffect(() => {
     if (!hasAdminManagement && activeTab === 'admins') {
@@ -554,6 +580,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!hasAdminManagement || !adminUser?.uid) {
       setAdminEmails([]);
       setAdminAccessStatus('idle');
+      return;
+    }
+    if (activeTab !== 'admins') {
       return;
     }
 
@@ -592,7 +621,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       isActive = false;
       if (unsub) unsub();
     };
-  }, [hasAdminManagement, adminUser?.uid]);
+  }, [hasAdminManagement, adminUser?.uid, activeTab]);
 
   const handleGrantAdminAccess = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -998,6 +1027,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleCopyJsonPrompt = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(JSON_MAKER_PROMPT);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+      setIsPromptCopied(true);
+      setTimeout(() => setIsPromptCopied(false), 2500);
+      showNotification('Copied self-contained AI JSON Maker Prompt to clipboard.');
+    } catch {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = JSON_MAKER_PROMPT;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.top = '-9999px';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (!copied) {
+          throw new Error('execCommand copy returned false');
+        }
+        setIsPromptCopied(true);
+        setTimeout(() => setIsPromptCopied(false), 2500);
+        showNotification('Copied self-contained AI JSON Maker Prompt to clipboard.');
+      } catch {
+        setValidationError(
+          'Clipboard copy was blocked by the browser. Use "Download .md" inside Import JSON to save JSON_ARTICLE_IMPORT_GUIDE.md.'
+        );
+      }
+    }
+  };
+
   const handleDownloadJsonGuide = () => {
     const blob = new Blob([jsonImportGuideMarkdown], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -1037,6 +1102,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       editorialNotes: hasImportedNotes ? mapped.editorialNotes : prev.editorialNotes
     }));
     resetContentHistory();
+    setEditorViewMode('visual');
+    setEditorSyncToken(prev => prev + 1);
 
     setJsonImportErrors([]);
     setJsonImportWarnings(result.warnings);
@@ -1111,6 +1178,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       status: 'draft'
     }));
     resetContentHistory();
+    setEditorViewMode('visual');
+    setEditorSyncToken(prev => prev + 1);
     showNotification('Outline applied as draft. Complete human review before publishing.');
   };
 
@@ -1247,6 +1316,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       targetKeywords: [],
       views: 0
     });
+    setEditorViewMode('visual');
+    setEditorSyncToken(prev => prev + 1);
     setActiveTab('editor');
   };
 
@@ -1282,6 +1353,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       approval: art.approval,
       editorialNotes: ''
     });
+    setEditorViewMode('visual');
+    setEditorSyncToken(prev => prev + 1);
     setActiveTab('editor');
 
     if (adminUser?.uid) {
@@ -1473,13 +1546,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
       console.warn('Firestore delete notice', e);
     }
-    StorageService.deleteArticle(id);
+    if (hasLiveAdminSync && onArticleDeleted) {
+      onArticleDeleted(id);
+    } else {
+      StorageService.deleteArticle(id);
+      onRefreshData();
+    }
     setConfirmDeleteId(null);
-    onRefreshData();
-    showNotification('Article deleted.');
+    showNotification(
+      target?.status === 'published'
+        ? 'Published article removed from Firestore. Live /sitemap.xml & /rss.xml update immediately; run "npm run build:seo:affected" and upload updated dist/ files via SFTP to remove or refresh prebuilt static HTML on IONOS.'
+        : 'Article deleted from Firestore.'
+    );
   };
 
   const handleSaveArticle = async () => {
+    if (isSavingArticle) return;
     setValidationError(null);
     if (!editorForm.title || !editorForm.title.trim()) {
       setValidationError('Provide an article H1 title before saving.');
@@ -1618,6 +1700,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const canSyncEmptyPrivateNotes =
       !editingArticle || privateNotesStatus === 'loaded' || privateNotesDirtyRef.current;
 
+    setIsSavingArticle(true);
     try {
       await FirebaseAdminService.saveArticle(validatedArticle, editingArticle, {
         syncPrivateNotes: canSyncEmptyPrivateNotes
@@ -1626,17 +1709,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes('Editorial Gate Blocked')) {
         setValidationError(msg);
-        return;
+      } else {
+        setValidationError(
+          `Save failed: ${msg}. Changes were not confirmed as saved in Firestore. Verify your connection and permissions, then retry.`
+        );
       }
-      console.warn('Firestore save notice', e);
+      setIsSavingArticle(false);
+      return;
     }
-    const { editorialNotes: _privateNotesOmitted, ...publicSafeArticle } = validatedArticle;
-    StorageService.saveArticle(publicSafeArticle);
-    onRefreshData();
-    showNotification(
-      `Saved (${validatedArticle.status}). Run "npm run build" before uploading static dist/ to IONOS.`
-    );
-    setActiveTab('articles');
+
+    try {
+      const { editorialNotes: _privateNotesOmitted, ...publicSafeArticle } = validatedArticle;
+      if (hasLiveAdminSync && onArticleCommitted) {
+        onArticleCommitted(publicSafeArticle);
+      } else {
+        StorageService.saveArticle(publicSafeArticle);
+        onRefreshData();
+      }
+      showNotification(
+        validatedArticle.status === 'published'
+          ? 'Published in Firestore. Dynamic /sitemap.xml & /rss.xml update immediately and unbuilt routes use PHP SSR; run "npm run build:seo:affected" (or "npm run build") and upload updated dist/ via SFTP so IONOS serves updated prebuilt static HTML.'
+          : `Saved (${validatedArticle.status}) in Firestore. Run "npm run build:seo:affected" (or "npm run build") before uploading updated static dist/ to IONOS.`
+      );
+      setActiveTab('articles');
+    } finally {
+      setIsSavingArticle(false);
+    }
   };
 
   // Feature 3: Flattened interactive tools directory across all articles that contain >= 1 tool
@@ -1695,8 +1793,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return filteredToolEntries.slice(start, start + TOOLS_PAGE_SIZE);
   }, [filteredToolEntries, safeToolPage]);
 
+  const deferredEditorContentHtml = useDeferredValue(editorForm.contentHtml || '');
+  const deferredEditorForm = useDeferredValue(editorForm);
+
   const composerAvailableHeadings = useMemo(() => {
-    const parsedFromHtml = extractAndEnsureHeadings(editorForm.contentHtml || '').headings;
+    if (activeTab !== 'editor') return editorForm.headings || [];
+    const parsedFromHtml = extractAndEnsureHeadings(deferredEditorContentHtml).headings;
     const saved = editorForm.headings || [];
     const seen = new Set<string>();
     const combined = [...parsedFromHtml, ...saved].filter(h => {
@@ -1705,7 +1807,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return true;
     });
     return combined;
-  }, [editorForm.contentHtml, editorForm.headings]);
+  }, [activeTab, deferredEditorContentHtml, editorForm.headings]);
 
   const persistUpdatedToolsForArticle = async (
     article: Article,
@@ -1745,8 +1847,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       await FirebaseAdminService.saveArticle(updated, article);
       const { editorialNotes: _omitted, ...publicSafe } = updated;
-      StorageService.saveArticle(publicSafe);
-      onRefreshData();
+      if (hasLiveAdminSync && onArticleCommitted) {
+        onArticleCommitted(publicSafe);
+      } else {
+        StorageService.saveArticle(publicSafe);
+        onRefreshData();
+      }
       showNotification(successMessage);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to update interactive tool.';
@@ -2417,7 +2523,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const currentAudit = useMemo(() => auditArticleSEO(editorForm, articles), [editorForm, articles]);
+  const currentAudit = useMemo(
+    () =>
+      activeTab === 'editor'
+        ? auditArticleSEO(deferredEditorForm, articles)
+        : { score: 0, grade: 'N/A', checks: [] },
+    [activeTab, deferredEditorForm, articles]
+  );
 
   const catalogAverageScore = useMemo(() => {
     const pub = articles.filter(a => a.status === 'published');
@@ -2428,6 +2540,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Internal Link Suggestions for Composer
   const internalLinkSuggestions = useMemo(() => {
+    if (activeTab !== 'editor') return [];
     const currentId = editingArticle?.id || editorForm.id;
     const activeCat = normalizeCategoryName(editorForm.category);
     const terms = new Set(
@@ -2453,12 +2566,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       })
       .sort((a, b) => b.relevance - a.relevance)
       .slice(0, 5);
-  }, [articles, editorForm.title, editorForm.category, editorForm.targetKeywords, editorForm.focusTopic, editorForm.topicCluster, editingArticle?.id, editorForm.id]);
+  }, [activeTab, articles, editorForm.title, editorForm.category, editorForm.targetKeywords, editorForm.focusTopic, editorForm.topicCluster, editingArticle?.id, editorForm.id]);
 
   const totalArticleVisits = useMemo(
     () => articles.reduce((sum, art) => sum + (typeof art.views === 'number' ? art.views : 0), 0),
     [articles]
   );
+
+  const articleStatusCounts = useMemo(() => {
+    const counts: Record<ArticleStatus, number> = {
+      draft: 0,
+      in_review: 0,
+      approved: 0,
+      scheduled: 0,
+      published: 0,
+      archived: 0
+    };
+    let unpublishedCount = 0;
+    for (const art of articles) {
+      if (art.status in counts) {
+        counts[art.status] += 1;
+      }
+      if (art.status !== 'published') {
+        unpublishedCount += 1;
+      }
+    }
+    return { ...counts, unpublished: unpublishedCount };
+  }, [articles]);
 
   const filteredArticles = useMemo(() => {
     const filtered = articles.filter(a => {
@@ -2476,6 +2610,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     return filtered;
   }, [articles, statusFilter, searchFilter, articleSort]);
+
+  const totalArticlePages = Math.max(1, Math.ceil(filteredArticles.length / ADMIN_ARTICLES_PAGE_SIZE));
+  const safeArticlesPage = Math.min(articlesPage, totalArticlePages);
+  const paginatedArticles = useMemo(() => {
+    const start = (safeArticlesPage - 1) * ADMIN_ARTICLES_PAGE_SIZE;
+    return filteredArticles.slice(start, start + ADMIN_ARTICLES_PAGE_SIZE);
+  }, [filteredArticles, safeArticlesPage]);
+
+  const paginatedArticleAudits = useMemo(() => {
+    if (activeTab !== 'articles') return new Map<string, ReturnType<typeof auditArticleSEO>>();
+    const map = new Map<string, ReturnType<typeof auditArticleSEO>>();
+    for (const art of paginatedArticles) {
+      map.set(art.id, auditArticleSEO(art, articles));
+    }
+    return map;
+  }, [activeTab, paginatedArticles, articles]);
 
   const filteredMedia = useMemo(() => {
     const q = mediaSearch.trim().toLowerCase();
@@ -2496,8 +2646,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [mediaAssets]
   );
 
-  const generatedSitemapPreview = useMemo(() => generateSitemapXml(articles), [articles]);
-  const generatedRssPreview = useMemo(() => generateRSSFeed(articles), [articles]);
+  const generatedSitemapPreview = useMemo(
+    () => (activeTab === 'technical' ? generateSitemapXml(articles) : ''),
+    [activeTab, articles]
+  );
+  const generatedRssPreview = useMemo(
+    () => (activeTab === 'technical' ? generateRSSFeed(articles) : ''),
+    [activeTab, articles]
+  );
   const analyticsEnv = getAnalyticsConfigSummary();
 
   const downloadTextFile = (filename: string, content: string, mime = 'text/plain') => {
@@ -2951,7 +3107,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span>Admin Access</span>
                 </div>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 font-bold">
-                  {adminEmails.length + SUPER_ADMIN_EMAILS.length}
+                  {adminEmails.length > 0 ? adminEmails.length + SUPER_ADMIN_EMAILS.length : 'Team'}
                 </span>
               </button>
             </div>
@@ -3070,10 +3226,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="p-5 rounded-xl bg-white border border-stone-200">
               <span className="text-xs text-stone-500 uppercase tracking-wider font-mono block">Published</span>
               <div className="text-2xl font-serif font-bold text-stone-900 mt-1 tabular-nums">
-                {articles.filter(a => a.status === 'published').length}
+                {articleStatusCounts.published}
               </div>
               <span className="text-[11px] text-stone-500 mt-1 block">
-                {articles.filter(a => a.status !== 'published').length} unpublished/archived
+                {articleStatusCounts.unpublished} unpublished/archived
               </span>
             </div>
 
@@ -3123,7 +3279,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     All ({articles.length})
                   </button>
                   {ALL_STATUSES.map(st => {
-                    const count = articles.filter(a => a.status === st).length;
+                    const count = articleStatusCounts[st] || 0;
                     return (
                       <button
                         key={st}
@@ -3188,8 +3344,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100">
-                    {filteredArticles.map(art => {
-                      const audit = auditArticleSEO(art, articles);
+                    {paginatedArticles.map(art => {
+                      const audit = paginatedArticleAudits.get(art.id) || auditArticleSEO(art, articles);
                       const viewCount = typeof art.views === 'number' && Number.isFinite(art.views) ? art.views : 0;
                       return (
                         <tr key={art.id} className="hover:bg-stone-50">
@@ -3275,6 +3431,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </tbody>
                 </table>
               </div>
+
+              {totalArticlePages > 1 && (
+                <div className="flex items-center justify-between pt-3 border-t border-stone-200 text-xs text-stone-600">
+                  <span>
+                    Showing {(safeArticlesPage - 1) * ADMIN_ARTICLES_PAGE_SIZE + 1}–
+                    {Math.min(safeArticlesPage * ADMIN_ARTICLES_PAGE_SIZE, filteredArticles.length)} of{' '}
+                    {filteredArticles.length} articles
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safeArticlesPage <= 1}
+                      onClick={() => setArticlesPage(p => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 rounded border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Previous
+                    </button>
+                    <span className="font-mono font-semibold">
+                      Page {safeArticlesPage} / {totalArticlePages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeArticlesPage >= totalArticlePages}
+                      onClick={() => setArticlesPage(p => Math.min(totalArticlePages, p + 1))}
+                      className="px-3 py-1.5 rounded border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -3366,10 +3553,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={handleSaveArticle}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-stone-900 hover:bg-blue-900 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                      disabled={isSavingArticle}
+                      aria-busy={isSavingArticle}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-stone-900 hover:bg-blue-900 disabled:opacity-60 disabled:cursor-wait rounded-lg flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>Save Story</span>
+                      {isSavingArticle ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Saving…</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save className="w-3.5 h-3.5" />
+                          <span>Save Story</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -3397,6 +3595,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleCopyJsonPrompt}
+                          title="Copy self-contained JSON Maker Prompt for ChatGPT, Gemini, or Claude"
+                          className={`px-2.5 py-1 text-[11px] font-medium border rounded-md cursor-pointer inline-flex items-center gap-1 transition-colors ${
+                            isPromptCopied
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                              : 'bg-blue-900 border-blue-900 hover:bg-blue-800 text-white'
+                          }`}
+                        >
+                          {isPromptCopied ? (
+                            <CheckCircle2 className="w-3 h-3 text-emerald-700" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{isPromptCopied ? 'Prompt Copied!' : 'Copy JSON Prompt'}</span>
+                        </button>
                         <button
                           type="button"
                           onClick={handleCopyJsonGuide}
@@ -4331,88 +4546,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     )}
                   </div>
 
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="block font-semibold text-stone-700">
-                        HTML Article Body
-                      </label>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleUndoBody}
-                          disabled={contentUndoStack.length === 0}
-                          title="Undo body edit (Ctrl+Z)"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-                        >
-                          <Undo2 className="w-3.5 h-3.5" /> Undo
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleRedoBody}
-                          disabled={contentRedoStack.length === 0}
-                          title="Redo body edit (Ctrl+Y / Ctrl+Shift+Z)"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-                        >
-                          <Redo2 className="w-3.5 h-3.5" /> Redo
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowFindReplace(v => !v)}
-                          aria-expanded={showFindReplace}
-                          title="Find & Replace in article text (Ctrl+F / Ctrl+H)"
-                          className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md border transition cursor-pointer ${
-                            showFindReplace
-                              ? 'bg-emerald-700 text-white border-emerald-700'
-                              : 'bg-stone-100 text-stone-800 border-stone-200 hover:bg-stone-200'
-                          }`}
-                        >
-                          <Search className="w-3.5 h-3.5" /> Find &amp; Replace
-                        </button>
-                      </div>
-                    </div>
-
-                    {showFindReplace && (
-                      <ArticleFindReplaceBar
-                        contentHtml={editorForm.contentHtml || ''}
-                        textareaRef={contentTextareaRef}
-                        onApplyContentChange={(nextHtml, selectionRange) =>
-                          applyBodyHtmlChange(nextHtml, selectionRange, { coalesceTyping: false })
-                        }
-                        canUndo={contentUndoStack.length > 0}
-                        canRedo={contentRedoStack.length > 0}
-                        onUndo={handleUndoBody}
-                        onRedo={handleRedoBody}
-                        onClose={() => setShowFindReplace(false)}
-                      />
-                    )}
-
-                    <textarea
-                      ref={contentTextareaRef}
-                      rows={12}
-                      value={editorForm.contentHtml || ''}
-                      onChange={e =>
-                        applyBodyHtmlChange(e.target.value, undefined, { coalesceTyping: true })
-                      }
-                      onKeyDown={e => {
-                        if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'h')) {
-                          e.preventDefault();
-                          setShowFindReplace(true);
-                          return;
-                        }
-                        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-                          e.preventDefault();
-                          if (e.shiftKey) handleRedoBody();
-                          else handleUndoBody();
-                          return;
-                        }
-                        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
-                          e.preventDefault();
-                          handleRedoBody();
-                        }
-                      }}
-                      className="w-full px-3 py-2 font-mono bg-stone-50 border border-stone-200 rounded-lg leading-relaxed"
-                    />
-                  </div>
+                  <ArticleRichTextEditor
+                    value={editorForm.contentHtml || ''}
+                    onChange={(nextHtml, selectionRange, options) =>
+                      applyBodyHtmlChange(nextHtml, selectionRange, options)
+                    }
+                    textareaRef={contentTextareaRef}
+                    mode={editorViewMode}
+                    onModeChange={setEditorViewMode}
+                    canUndo={contentUndoStack.length > 0}
+                    canRedo={contentRedoStack.length > 0}
+                    onUndo={() => {
+                      handleUndoBody();
+                      setEditorSyncToken(prev => prev + 1);
+                    }}
+                    onRedo={() => {
+                      handleRedoBody();
+                      setEditorSyncToken(prev => prev + 1);
+                    }}
+                    showFindReplace={showFindReplace}
+                    onToggleFindReplace={() => setShowFindReplace(v => !v)}
+                    onCloseFindReplace={() => setShowFindReplace(false)}
+                    onOpenFindReplace={() => setShowFindReplace(true)}
+                    syncToken={editorSyncToken}
+                  />
 
                   {/* Feature 2: Embedded Interactive Tools Builder */}
                   <InteractiveToolBuilder
@@ -7241,13 +7398,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <li className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5">
                     <span className="font-mono font-bold text-blue-900 block">STEP 2 · RUN STATIC BUILD</span>
                     <p className="text-stone-600 leading-relaxed">
-                      Execute <code className="font-mono bg-white px-1 py-0.5 rounded border border-stone-200">npm run build</code> locally. The build fetches published Firestore articles cleanly via REST and prerenders full semantic HTML for every URL into <code className="font-mono">dist/</code>.
+                      Execute <code className="font-mono bg-white px-1 py-0.5 rounded border border-stone-200">npm run build:seo:affected</code> after editorial updates (or <code className="font-mono bg-white px-1 py-0.5 rounded border border-stone-200">npm run build</code> for full bundle + HTML builds). Dynamic <code className="font-mono">/sitemap.xml</code>, <code className="font-mono">/rss.xml</code>, <code className="font-mono">/tools</code>, and <code className="font-mono">/store</code> query Firestore live via PHP, while prebuilt static <code className="font-mono">articles/&lt;slug&gt;/index.html</code> takes precedence on Apache until re-uploaded.
                     </p>
                   </li>
                   <li className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5">
                     <span className="font-mono font-bold text-blue-900 block">STEP 3 · UPLOAD DIST/ TO IONOS</span>
                     <p className="text-stone-600 leading-relaxed">
-                      Verify <code className="font-mono">npx tsx test-seo-build.ts</code> passes, then upload <code className="font-mono">dist/</code> contents (including <code className="font-mono">.htaccess</code>, <code className="font-mono">sitemap.xml</code>, <code className="font-mono">rss.xml</code>) to IONOS Web Hosting Plus. No Node server needed in production.
+                      Verify <code className="font-mono">npm run verify:seo</code> &amp; <code className="font-mono">npm run validate:release</code> pass, then upload updated <code className="font-mono">dist/</code> contents (preserving <code className="font-mono">uploads/</code>, <code className="font-mono">protected-products/</code>, and live <code className="font-mono">api/firebase-public-config.json</code>) to IONOS Web Hosting Plus via SFTP.
                     </p>
                   </li>
                 </ol>

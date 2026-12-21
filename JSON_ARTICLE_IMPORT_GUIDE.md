@@ -9,55 +9,142 @@ Every selector, dropdown, chooser, checkbox, validation rule, auto-derivation fa
 ## Table of Contents
 
 1. [How JSON Import Works in Story Composer](#1-how-json-import-works-in-story-composer)
-2. [Complete Field-by-Field Reference Table](#2-complete-field-by-field-reference-table)
-3. [Strict Selector / Chooser Allowed Options](#3-strict-selector--chooser-allowed-options)
-   - [3.1 `status` — Workflow Status Selector](#31-status--workflow-status-selector)
-   - [3.2 `category` — Category Hub Selector](#32-category--category-hub-selector)
-   - [3.3 `topicCluster` — Topic Cluster Selector (Category-Dependent)](#33-topiccluster--topic-cluster-selector-category-dependent)
-   - [3.4 `author` — Author Selector](#34-author--author-selector)
-   - [3.5 `articleType` — Schema.org Type Selector](#35-articletype--schemaorg-type-selector)
-   - [3.6 `robotsDirective` — Robots Indexation Directive Selector](#36-robotsdirective--robots-indexation-directive-selector)
-   - [3.7 `searchIntent` — Search Intent Selector](#37-searchintent--search-intent-selector)
-   - [3.8 `aiAssisted`, `isFeatured`, `isTrending` — Boolean Toggles](#38-aiassisted-isfeatured-istrending--boolean-toggles)
-   - [3.9 `headings[].level` — Heading Level Chooser](#39-headingslevel--heading-level-chooser)
-   - [3.10 `sources[].dateStatus` — Source Date Status Chooser](#310-sourcesdatestatus--source-date-status-chooser)
-4. [Every Field Scenario & Auto-Derivation Rules](#4-every-field-scenario--auto-derivation-rules)
-5. [Protected & System-Managed Fields (Ignored on Import)](#5-protected--system-managed-fields-ignored-on-import)
-6. [Copy-Pasteable JSON Examples (All Real-World Scenarios)](#6-copy-pasteable-json-examples-all-real-world-scenarios)
+2. [Copy-Ready JSON Maker Prompt (Use With Any AI)](#2-copy-ready-json-maker-prompt-use-with-any-ai)
+3. [Complete Field-by-Field Reference Table](#3-complete-field-by-field-reference-table)
+4. [Strict Selector / Chooser Allowed Options](#4-strict-selector--chooser-allowed-options)
+   - [4.1 `status` — Workflow Status Selector](#41-status--workflow-status-selector)
+   - [4.2 `category` — Category Hub Selector](#42-category--category-hub-selector)
+   - [4.3 `topicCluster` — Topic Cluster Selector (Category-Dependent)](#43-topiccluster--topic-cluster-selector-category-dependent)
+   - [4.4 `author` — Author Selector](#44-author--author-selector)
+   - [4.5 `articleType` — Schema.org Type Selector](#45-articletype--schemaorg-type-selector)
+   - [4.6 `robotsDirective` — Robots Indexation Directive Selector](#46-robotsdirective--robots-indexation-directive-selector)
+   - [4.7 `searchIntent` — Search Intent Selector](#47-searchintent--search-intent-selector)
+   - [4.8 `aiAssisted`, `isFeatured`, `isTrending` — Boolean Toggles](#48-aiassisted-isfeatured-istrending--boolean-toggles)
+   - [4.9 `headings[].level` — Heading Level Chooser](#49-headingslevel--heading-level-chooser)
+   - [4.10 `sources[].dateStatus` — Source Date Status Chooser](#410-sourcesdatestatus--source-date-status-chooser)
+5. [Supported Body Representations, Rich-Text Formatting & Tables](#5-supported-body-representations-rich-text-formatting--tables)
+6. [Every Field Scenario & Auto-Derivation Rules](#6-every-field-scenario--auto-derivation-rules)
+7. [Protected & System-Managed Fields (Ignored on Import)](#7-protected--system-managed-fields-ignored-on-import)
+8. [Copy-Pasteable JSON Examples (All Real-World Scenarios)](#8-copy-pasteable-json-examples-all-real-world-scenarios)
    - [Scenario A: Minimal Quick-Start Draft](#scenario-a-minimal-quick-start-draft)
    - [Scenario B: Full A+ SEO Research Briefing (`Technology`)](#scenario-b-full-a-seo-research-briefing-technology)
    - [Scenario C: Breaking Dispatch (`News` / `NewsArticle`) with Mixed Sources & Changelog](#scenario-c-breaking-dispatch-news--newsarticle-with-mixed-sources--changelog)
    - [Scenario D: AI-Assisted Methodology Playbook (`Education` / `BlogPosting` / `noindex`)](#scenario-d-ai-assisted-methodology-playbook-education--blogposting--noindex)
    - [Scenario E: Scheduled Future Release with `previousSlugs` Redirects & `editorialNotes`](#scenario-e-scheduled-future-release-with-previousslugs-redirects--editorialnotes)
    - [Scenario F: Updating an Existing Published Article via JSON](#scenario-f-updating-an-existing-published-article-via-json)
-7. [Scoring 95–100 (Grade A+) on the Built-In SEO Checklist](#7-scoring-95100-grade-a-on-the-built-in-seo-checklist)
-8. [Troubleshooting Validation Errors](#8-troubleshooting-validation-errors)
+   - [Scenario G: Structured `contentBlocks` Body With Premium Editorial Table](#scenario-g-structured-contentblocks-body-with-premium-editorial-table)
+9. [Scoring 95–100 (Grade A+) on the Built-In SEO Checklist](#9-scoring-95100-grade-a-on-the-built-in-seo-checklist)
+10. [Troubleshooting Validation Errors](#10-troubleshooting-validation-errors)
 
 ---
 
 ## 1. How JSON Import Works in Story Composer
 
-1. Open `/admin` → **Story Composer** (or click **Edit** on an existing article in **Articles Directory**).
-2. Click **Import JSON** in the Story Composer header bar.
-3. Either **paste raw JSON** directly into the editor (markdown ````json ... ```` fences and single-item arrays `[{ ... }]` are automatically unwrapped) or click **Upload .json**.
-4. Click **Map JSON to Composer**:
+1. Open `/admin` (or press **`Alt + Shift + A`** anywhere outside a text input) → **Story Composer** (or click **Edit** on an existing article in **Articles Directory**).
+2. Click **Import JSON** in the Story Composer header bar (kept separate from the rich-text editor).
+3. Use **Copy JSON Prompt** inside the drawer to copy only the self-contained AI prompt (`JSON_MAKER_PROMPT`), or **Copy JSON Guide** / **Copy Full Guide** to copy this complete guide.
+4. Either **paste raw JSON** directly into the editor (markdown ````json ... ```` fences and single-item arrays `[{ ... }]` are automatically unwrapped) or click **Upload .json**.
+5. Click **Map JSON to Composer**:
    - Every selector/chooser field is strictly validated against the exact options available in Story Composer.
-   - `contentHtml` is immediately sanitized with `DOMPurify` (`src/utils/sanitize.ts`).
-   - Missing optional metadata (`slug`, `canonicalUrl`, `metaTitle`, `metaDescription`, `readTimeMinutes`, `headings`, `topicCluster`, `author`, `featuredImage`, `imageAlt`) is deterministically derived.
-   - Any pasted `approval`, `humanReviewed: true`, `reviewedRevisionHash`, or `views` values are **ignored** for editorial security and data integrity.
-   - When updating an existing article (`editingArticle` is open), the existing article's `id` and live visitor `views` counter are automatically preserved.
-5. Inspect the mapped fields in Story Composer, click **Approve Current Revision** as an authenticated administrator (required for `approved`, `scheduled`, or `published`), choose your final workflow status, and click **Save Story**.
+   - Unknown or unsupported top-level keys are explicitly reported in warnings (never silently dropped).
+   - Both **`contentHtml`** (sanitized HTML string) and **`contentBlocks`** (structured JSON block array, or **`content`** alias as HTML string or block array) are supported and sanitized via `DOMPurify` (`src/utils/sanitize.ts`).
+   - Inline CSS (`style="..."`), `<script>`, `<iframe>`, and event handlers (`on*`) are stripped for security, and embedded `<h1>` tags inside body HTML are automatically demoted to `<h2>`.
+   - Immediately after import, Story Composer switches to the **Visual Editor** tab so headings, paragraphs, formatting, lists, links, images, blockquotes, and **Premium Editorial tables** appear formatted and editable right away — synchronized two-way with the **HTML Source** tab, Undo/Redo, and Find & Replace.
+   - Any pasted `approval`, `humanReviewed`, `reviewedAt`, `reviewedRevisionHash`, `reviewer`, `views`, `reactions`, or `isBookmarked` values are **ignored** for editorial security and data integrity.
+   - When updating an existing article (`editingArticle` is open), the existing article's `id`, live visitor `views` counter, and **all omitted optional metadata fields** (`slug`, `category`, `topicCluster`, `author`, `articleType`, `robotsDirective`, `searchIntent`, `aiAssisted`, `isFeatured`, `isTrending`, `summary`, `metaTitle`, `metaDescription`, `tags`, `targetKeywords`, `secondaryTopics`, `relatedArticleIds`, `previousSlugs`, `focusTopic`, `publishedAt`, `scheduledAt`, `sources`, `faqs`, `changelog`, `tools`, `featuredImage`, `socialImage`, `imageAlt`, `editorialNotes`) are automatically preserved with a clear warning notice. Prior approval is always cleared and `approved`/`scheduled`/`published` statuses are staged as `in_review`.
+6. Inspect the mapped fields and visual body in Story Composer, click **Approve Current Revision** as an authenticated administrator (required for `approved`, `scheduled`, or `published`), choose your final workflow status, and click **Save Story**.
 
 ---
 
-## 2. Complete Field-by-Field Reference Table
+## 2. Copy-Ready JSON Maker Prompt (Use With Any AI)
+
+This exact self-contained prompt is copied by the **Copy JSON Prompt** button inside **Import JSON** (`JSON_MAKER_PROMPT` in `src/utils/articleJsonImport.ts`):
+
+```text
+You are producing a single valid JSON object ready for direct import into EIRVAN Publisher Studio (Story Composer -> Import JSON).
+
+STRICT OUTPUT RULES:
+1. Output ONLY raw valid JSON (no trailing commas, no comments, no prose outside the JSON).
+2. Required fields: "title" (non-empty string) and ONE body field: "contentHtml" (semantic HTML string) OR "contentBlocks" (structured JSON block array). Do NOT invent undocumented top-level keys (every unknown key triggers an import warning).
+3. Supported top-level keys:
+   title, slug, canonicalUrl, metaTitle, metaDescription, summary, category, topicCluster, author, status, articleType, robotsDirective, searchIntent, aiAssisted, isFeatured, isTrending, featuredImage, socialImage, imageAlt, contentHtml, contentBlocks, content, headings, sources, faqs, changelog, tags, targetKeywords, focusTopic, secondaryTopics, previousSlugs, relatedArticleIds, publishedAt, scheduledAt, readTimeMinutes, tools, editorialNotes.
+4. Protected/system keys — NEVER include:
+   approval, humanReviewed, reviewedAt, reviewedRevisionHash, reviewer, views, reactions, isBookmarked, id.
+
+CANONICAL SELECTOR VALUES (STRICT):
+5. "category" (exact name or slug) and matching "topicCluster" (pick EXACTLY ONE cluster belonging to the chosen category):
+   - "Technology": "Web Hosting & Cloud" | "Performance & Security" | "Applied AI & Software"
+   - "Business": "Digital Strategy" | "Operations & Pricing" | "Market Infrastructure"
+   - "Lifestyle": "Mindfulness & Reflection" | "Wellbeing Research" | "Daily Routines"
+   - "Education": "IELTS Scoring & Prep" | "UK Online Courses" | "Study Planning"
+   - "News": "Tech & Platform Shifts" | "Education & Policy" | "Industry Standards"
+6. "author" (name, slug, or id — strictly 1 of the 6 masthead authors; no "Dr." prefixes):
+   - "Evelyn Vance" ("evelyn-vance" / "auth-001")
+   - "Marcus Sterling" ("marcus-sterling" / "auth-002")
+   - "Clara Thorne" ("clara-thorne" / "auth-003")
+   - "Aris Thorne" ("aris-thorne" / "auth-004")
+   - "Elena Rostova" ("elena-rostova" / "auth-005")
+   - "EIRVAN Editorial Desk" ("editorial-desk" / "auth-006")
+7. Other strict enums & booleans:
+   - "status": "draft" (recommended) | "in_review" (setting "approved", "scheduled", or "published" auto-stages as "in_review" pending live admin sign-off) | "archived"
+   - "articleType": "Article" | "BlogPosting" | "NewsArticle"
+   - "robotsDirective": "index, follow" | "noindex, follow"
+   - "searchIntent": "informational" | "commercial" | "navigational" | "transactional"
+   - "aiAssisted", "isFeatured", "isTrending": strict JSON booleans (true or false only)
+   - "headings" (optional — auto-extracted from H2/H3 when omitted): [{ "id": "kebab-id", "text": "Heading", "level": 2 | 3 }]
+   - "slug": lowercase kebab-case (/^[a-z0-9]+(?:-[a-z0-9]+)*$/); "canonicalUrl": "https://eirvan.com/articles/<slug>"
+
+IMAGE URL ALLOWLIST (CRITICAL):
+8. "featuredImage", "socialImage", and any inline image "src" MUST be:
+   - Root-relative "/images/..." or "/uploads/media/..." (modern uploads use "/uploads/media/{YYYY}/{MM}/{filename}"), OR
+   - Same-site HTTPS "https://eirvan.com/images/..." or "https://eirvan.com/uploads/media/..." ("www.eirvan.com" is canonicalized to "eirvan.com").
+   - NEVER use arbitrary external image hosts, "http://", "javascript:", "data:", "vbscript:", "file:", "blob:", protocol-relative "//...", ".." traversal, credentials, custom ports, spaces, or bare "#" fragments.
+   - Always include descriptive "imageAlt" (>= 15 characters).
+
+BODY FORMATTING, CONTENT BLOCKS & PREMIUM EDITORIAL TABLES:
+9. Option A — "contentBlocks" (preferred structured format; converted to sanitized semantic HTML in the Visual Editor). Supported block types ONLY:
+   - { "type": "heading", "level": 2 | 3 | 4, "text": "Section Title", "id": "optional-kebab-id" }
+   - { "type": "paragraph", "text": "Plain text" } OR { "type": "paragraph", "html": "Inline safe HTML with <a href=\"/articles/...\">links</a>, <strong>, <em>" }
+   - { "type": "list", "ordered": false, "items": ["Plain text item 1", "Plain text item 2"] }
+   - { "type": "blockquote", "text": "Quoted text", "citation": "Optional source" } (alias: "quote")
+   - { "type": "image", "src": "/images/...", "alt": "Descriptive alt (>= 15 chars)", "caption": "Optional caption" }
+   - { "type": "code", "code": "snippet", "language": "ts" }
+   - { "type": "table", "caption": "Optional concise title", "headers": ["Column A", "Column B"], "rows": [["Value A", "Value B"]], "footer": ["Optional", "Totals"] } (cell values: string, number, or boolean only)
+   - { "type": "divider" } (alias: "hr")
+   Note: "list.items", "blockquote.text", "heading.text", "paragraph.text", "table.headers", and "table.rows" are HTML-escaped plain text. Use "paragraph.html" or "contentHtml" when inline links/bold/italic are needed.
+10. Option B — "contentHtml" (semantic HTML string; "content" is also accepted as an HTML string or block array alias):
+    - Use <h2> and <h3> headings ONLY (never <h1>; embedded <h1> tags are demoted to <h2>).
+    - No inline CSS style="...", no <script>, <style>, <iframe>, <form>, <input>, <button>, or on* event handlers.
+    - Include at least 1 internal link using canonical paths (e.g. "/editorial-policy", "/category/technology", "/articles/<slug>"; NEVER legacy "/article/<slug>").
+    - For tables, output clean semantic HTML ONLY:
+      <table><caption>Concise Title</caption><thead><tr><th scope="col">Column A</th><th scope="col">Column B</th></tr></thead><tbody><tr><td>Value</td><td>Value</td></tr></tbody></table>
+    - Do NOT wrap <table> in custom scroll <div> elements — EIRVAN automatically wraps tables in .editorial-table-wrap for responsive horizontal scrolling and Premium Editorial styling (light & dark modes).
+    - For inline figures use: <figure><img src="/images/..." alt="..." loading="lazy" decoding="async" /><figcaption>Caption</figcaption></figure>.
+
+SEO, SOURCES & OPTIONAL FIELDS:
+11. "metaTitle": 35–65 chars. "metaDescription": 115–160 chars. "summary": concise 1–2 sentence editorial deck. Body depth: >= 450 words and >= 2 <h2> headings for A+ SEO score.
+12. "sources" (>= 1 required before admin approval/publishing):
+    [{ "title": "...", "publisher": "...", "url": "https://...", "year": "2026", "publishedDate": "YYYY-MM-DD", "dateStatus": "published" | "undated-evergreen", "accessedAt": "YYYY-MM-DD" }]
+13. Optional metadata: "tags" (string[]), "targetKeywords" (string[]), "focusTopic" (string), "secondaryTopics" (string[]), "previousSlugs" (string[]), "relatedArticleIds" (string[]), "publishedAt" (ISO-8601), "scheduledAt" (ISO-8601), "readTimeMinutes" (positive integer), "faqs" ([{ "question", "answer" }]), "changelog" ([{ "date": "YYYY-MM-DD", "note" }]), "editorialNotes" (private admin memo saved to /articlePrivate/{id}).
+14. Optional "tools" (max 2 interactive tools per article):
+    [{ "id": "kebab-id", "title": "...", "description": "...", "instructions": "optional", "html": "...", "css": "...", "js": "...", "position": "top" | "after-intro" | "middle" | "after-heading" | "before-sources" | "bottom", "headingId": "optional-when-after-heading", "isEnabled": true }]
+
+UPDATING AN EXISTING ARTICLE:
+15. When editing an existing article in Story Composer, OMIT any optional metadata you do NOT want to overwrite. Story Composer automatically preserves omitted optional fields (slug, category, topicCluster, author, articleType, robotsDirective, searchIntent, aiAssisted, isFeatured, isTrending, summary, metaTitle, metaDescription, tags, targetKeywords, secondaryTopics, relatedArticleIds, previousSlugs, focusTopic, publishedAt, scheduledAt, sources, faqs, changelog, tools, featuredImage, socialImage, imageAlt, editorialNotes) as well as document id and live views. Prior editorial approval is ALWAYS cleared on import and must be re-signed by a live administrator.
+```
+
+---
+
+## 3. Complete Field-by-Field Reference Table
 
 > **Substantive Hash Column:** Fields marked **Yes** under *Substantive* are included in the cryptographic SHA-256 revision fingerprint (`computeArticleRevisionHash`). Modifying any substantive field invalidates prior editorial approval until re-signed.
 
 | JSON Key | Type | Required? | Substantive? | Default When Omitted | Notes & Constraints |
 | :--- | :--- | :---: | :---: | :--- | :--- |
 | `title` | `string` | **Yes** | Yes | — | Article H1 headline. Must be non-empty. |
-| `contentHtml` | `string` | **Yes** | Yes | — | Sanitized semantic HTML body. At least 2 `<h2>` headings recommended. |
+| `contentHtml` | `string` | **Yes*** | Yes | — | *Required unless `contentBlocks` (or array `content`) is supplied. Sanitized semantic HTML body. At least 2 `<h2>` headings recommended. |
+| `contentBlocks` | `Block[]` | **Yes*** | Yes (converted) | — | *Alternative structured JSON body array (`heading`, `paragraph`, `list`, `blockquote`, `image`, `code`, `table`, `divider`). Converted to sanitized semantic HTML for the Visual Editor. |
+| `content` | `string \| Block[]` | **Yes*** | Yes (converted) | — | *Backward-compatible alias accepted when `contentHtml` and `contentBlocks` are omitted (HTML string or structured block array). |
 | `slug` | `string` | No | Yes | Auto-slugified from `title` | Strict lowercase kebab-case: `/^[a-z0-9]+(?:-[a-z0-9]+)*$/`. |
 | `canonicalUrl` | `string` | No | Yes (derived) | `https://eirvan.com/articles/${slug}` | Always normalized to match `slug`. |
 | `metaTitle` | `string` | No | Yes | Falls back to `title` | Google SERP title (`35–65` chars recommended). Must be unique across catalog. |
@@ -65,7 +152,7 @@ Every selector, dropdown, chooser, checkbox, validation rule, auto-derivation fa
 | `summary` | `string` | Recommended | Yes | `""` (triggers warning) | Shown in article deck, cards, RSS, and synopsis box. |
 | `category` | `string` (Enum) | No | Yes | `"Technology"` | **Selector:** strictly 1 of 5 Category Hubs. |
 | `topicCluster` | `string` (Enum) | No | Yes | First cluster of chosen `category` | **Selector:** strictly 1 of 3 clusters belonging to `category`. |
-| `author` | `string` or `object` (Enum) | No | Yes | `"Dr. Evelyn Vance"` | **Selector:** strictly 1 of 6 masthead authors (`name`, `slug`, or `id`). |
+| `author` | `string` or `object` (Enum) | No | Yes | `"Evelyn Vance"` | **Selector:** strictly 1 of 6 masthead authors (`name`, `slug`, or `id`). |
 | `status` | `string` (Enum) | No | No (workflow) | `"draft"` | **Selector:** strictly 1 of 6 workflow statuses (`approved`/`scheduled`/`published` downgrade to `in_review` on import). |
 | `articleType` | `string` (Enum) | No | Yes | `"Article"` | **Selector:** `"Article"`, `"BlogPosting"`, or `"NewsArticle"`. |
 | `robotsDirective` | `string` (Enum) | No | Yes | `"index, follow"` | **Selector:** `"index, follow"` or `"noindex, follow"`. |
@@ -73,10 +160,10 @@ Every selector, dropdown, chooser, checkbox, validation rule, auto-derivation fa
 | `aiAssisted` | `boolean` | No | Yes | `false` | Checkbox: discloses AI outline/drafting assistance. |
 | `isFeatured` | `boolean` | No | No | `false` | Marks story eligible for homepage Lead Featured slot. |
 | `isTrending` | `boolean` | No | No | `false` | Marks story eligible for Direct Briefings / Trending strip. |
-| `featuredImage` | `string` | No | Yes | `"/images/editorial/about-library-1200.webp"` | Must start with `"/images/"` or `"https://"` / `"http://"`. |
-| `socialImage` | `string` | No | Yes | `"/images/editorial/about-library-1200.jpg"` (when default hero used) | OG/Twitter share image (prefer `1200x675` `.jpg` or `.webp`). Must start with `"/images/"` or `"http(s)://"`. |
-| `imageAlt` | `string` | No | Yes | Falls back to `title` | Descriptive alt text (`>= 15` chars required to pass SEO image check). |
-| `headings` | `HeadingItem[]` | No | Yes | Auto-extracted from `<h2>`/`<h3>` in `contentHtml` | Array of `{ id, text, level }` where `level` is strictly `2` or `3`. |
+| `featuredImage` | `string` | No | Yes | Existing image (on edit) or `"/images/editorial/about-library-1200.webp"` | **Strict allowlist:** must start with `"/images/"`, `"/uploads/media/"`, or `"https://eirvan.com/images/"` / `"https://eirvan.com/uploads/media/"` (`www.eirvan.com` canonicalized). Arbitrary external URLs and `http://` are rejected. |
+| `socialImage` | `string` | No | Yes | Existing image (on edit) or `"/images/editorial/about-library-1200.jpg"` (when default hero used) | OG/Twitter share image (prefer `1200x675` `.jpg` or `.webp`). Same strict allowlist as `featuredImage`. |
+| `imageAlt` | `string` | No | Yes | Existing alt (on edit) or `title` | Descriptive alt text (`>= 15` chars required to pass SEO image check). |
+| `headings` | `HeadingItem[]` | No | Yes | Auto-extracted from `<h2>`/`<h3>` in body | Array of `{ id, text, level }` where `level` is strictly `2` or `3`. |
 | `sources` | `ArticleSource[]` | Recommended* | Yes | `[]` (triggers warning) | *Required (`>= 1` source) before clicking **Approve Current Revision** or publishing. |
 | `faqs` | `FAQItem[]` | No | Yes | `[]` | Array of `{ question, answer }`. Rendered as visible accordion & FAQPage context. |
 | `changelog` | `ArticleChangelogEntry[]` | No | No | `[]` | Array of `{ date, note }` (e.g. `"2026-11-20"`). Visible revision log. |
@@ -86,18 +173,19 @@ Every selector, dropdown, chooser, checkbox, validation rule, auto-derivation fa
 | `secondaryTopics` | `string[]` | No | No | `[]` | Supporting topic tags. |
 | `previousSlugs` | `string[]` | No | Yes | `[]` | Old kebab-case slugs for Apache `.htaccess` single-hop `301` redirects. |
 | `relatedArticleIds` | `string[]` | No | No | `[]` | Pinned related article IDs (e.g. `["art-001", "art-002"]`). |
-| `publishedAt` | `string` (ISO-8601) | No | Yes | Existing `publishedAt` or current UTC timestamp | Valid ISO-8601 timestamp (e.g. `"2026-11-20T09:00:00Z"`). |
-| `scheduledAt` | `string` (ISO-8601) | No | Yes | `undefined` | Embargo release timestamp. Blocks public emission until timestamp passes. |
+| `publishedAt` | `string` (ISO-8601) | No | Yes | Existing `publishedAt` or current UTC timestamp | Valid ISO-8601 date/timestamp string (e.g. `"2026-11-20T09:00:00Z"`). |
+| `scheduledAt` | `string` (ISO-8601) | No | Yes | Existing `scheduledAt` or `undefined` | Embargo release timestamp. Blocks public emission until timestamp passes. |
 | `readTimeMinutes` | `number` | No | No | `Math.max(3, Math.ceil(words / 210))` | Positive integer reading duration in minutes. |
-| `editorialNotes` | `string` | No | No (isolated) | `""` | Internal newsroom memo; saved **only** to private `/articlePrivate/{id}` (never public). |
+| `tools` | `ArticleInteractiveTool[]` | No | Yes | Existing `tools` or `[]` | Optional array of up to **2** embedded interactive tools (`id`, `title`, `description`, `instructions?`, `html`, `css`, `js`, `position`, `headingId?`, `isEnabled`). |
+| `editorialNotes` | `string` | No | No (isolated) | Existing notes (on edit) or `""` | Internal newsroom memo; saved **only** to private `/articlePrivate/{id}` (never public). |
 
 ---
 
-## 3. Strict Selector / Chooser Allowed Options
+## 4. Strict Selector / Chooser Allowed Options
 
 Any field tied to a `<select>`, radio/chooser, or enum in Story Composer **rejects invalid values** during JSON import. You **must** supply one of the exact options below.
 
-### 3.1 `status` — Workflow Status Selector
+### 4.1 `status` — Workflow Status Selector
 
 Allowed values (exact lowercase strings):
 
@@ -115,76 +203,76 @@ Allowed values (exact lowercase strings):
 
 ---
 
-### 3.2 `category` — Category Hub Selector
+### 4.2 `category` — Category Hub Selector
 
-Allowed values (strictly the **5 canonical Editorial Desks**; case-insensitive matching on name or slug is accepted, normalized to the canonical Name):
+Allowed values (strictly the **5 canonical Editorial Desks** from `src/data/categories.ts`; case-insensitive matching on name or slug is accepted, normalized to the canonical Name):
 
 | Canonical `category` Value | Equivalent Slug (accepted) | Desk Scope |
 | :--- | :--- | :--- |
-| `"Technology"` | `"technology"` | Hardware physics, neuromorphic silicon, photonics, edge inference |
-| `"Business"` | `"business"` | Quantitative markets, algorithmic execution, institutional liquidity |
-| `"Lifestyle"` | `"lifestyle"` | Longevity science, human clinical trials, preventive medicine |
-| `"Education"` | `"education"` | Cognitive ergonomics, deep work systems, ultradian learning |
-| `"News"` | `"news"` | Foundry policy, settlement reform, standards & regulatory dispatches |
+| `"Technology"` | `"technology"` | Web hosting evaluations, cloud/server infrastructure, performance & security, applied AI & software |
+| `"Business"` | `"business"` | Digital business operations, pricing strategy, SaaS unit economics, merchant & market infrastructure |
+| `"Lifestyle"` | `"lifestyle"` | Mindfulness, spirituality, sleep & mental wellbeing research, evidence-informed daily routines |
+| `"Education"` | `"education"` | IELTS scoring tools & preparation, UK online course accreditation & funding, structured study planning |
+| `"News"` | `"news"` | Technology platform shifts, education & policy updates, regulatory developments, industry standards |
 
 > Legacy aliases such as `"Technology & AI"` or `"Crypto"` are **rejected** by JSON import so imported articles never misalign with the 5 Story Composer Category Hub options.
 
 ---
 
-### 3.3 `topicCluster` — Topic Cluster Selector (Category-Dependent)
+### 4.3 `topicCluster` — Topic Cluster Selector (Category-Dependent)
 
 Story Composer populates the **Topic Cluster** `<select>` dynamically based on the chosen `category`. Your JSON `topicCluster` **must belong to the selected `category`**, or import fails with a validation error.
 
 | `category` | Allowed `topicCluster` Options (Pick Exactly One) | Default if Omitted |
 | :--- | :--- | :--- |
-| `"Technology"` | `"Neuromorphic Silicon"`, `"Silicon Photonics"`, `"Edge Inference"` | `"Neuromorphic Silicon"` |
-| `"Business"` | `"Algorithmic Execution"`, `"Dark Pool Liquidity"`, `"Sovereign Allocation"` | `"Algorithmic Execution"` |
-| `"Lifestyle"` | `"Clinical Trial Syntheses"`, `"Epigenetic Reprogramming"`, `"Vascular Health"` | `"Clinical Trial Syntheses"` |
-| `"Education"` | `"Ultradian Cycles"`, `"Attention Residue"`, `"Motivation Calibration"` | `"Ultradian Cycles"` |
-| `"News"` | `"Foundry Policy"`, `"Settlement Reform"`, `"Standards Updates"` | `"Foundry Policy"` |
+| `"Technology"` | `"Web Hosting & Cloud"`, `"Performance & Security"`, `"Applied AI & Software"` | `"Web Hosting & Cloud"` |
+| `"Business"` | `"Digital Strategy"`, `"Operations & Pricing"`, `"Market Infrastructure"` | `"Digital Strategy"` |
+| `"Lifestyle"` | `"Mindfulness & Reflection"`, `"Wellbeing Research"`, `"Daily Routines"` | `"Mindfulness & Reflection"` |
+| `"Education"` | `"IELTS Scoring & Prep"`, `"UK Online Courses"`, `"Study Planning"` | `"IELTS Scoring & Prep"` |
+| `"News"` | `"Tech & Platform Shifts"`, `"Education & Policy"`, `"Industry Standards"` | `"Tech & Platform Shifts"` |
 
 **Cross-category mismatch example (INVALID):**
-`"category": "Business"` + `"topicCluster": "Silicon Photonics"` → Rejected because `"Silicon Photonics"` belongs to `"Technology"`, not `"Business"`.
+`"category": "Business"` + `"topicCluster": "Web Hosting & Cloud"` → Rejected because `"Web Hosting & Cloud"` belongs to `"Technology"`, not `"Business"`.
 
 ---
 
-### 3.4 `author` — Author Selector
+### 4.4 `author` — Author Selector
 
-Story Composer's Author `<select>` only permits the **6 verified Masthead Authors** defined in `src/data/authors.ts`. Custom arbitrary author names (e.g., `"John Doe"`) are **rejected**.
+Story Composer's Author `<select>` only permits the **6 verified Masthead Authors** defined in `src/data/authors.ts`. Custom arbitrary author names (e.g., `"John Doe"`) or `"Dr."` prefixes are **rejected**.
 
 You can specify `author` in JSON in **any** of these 3 formats:
-- Exact Name string: `"author": "Dr. Evelyn Vance"` *(recommended)*
+- Exact Name string: `"author": "Evelyn Vance"` *(recommended)*
 - Exact Slug string: `"author": "evelyn-vance"`
-- Object containing `name`, `slug`, or `id`: `"author": { "name": "Dr. Evelyn Vance" }`
+- Object containing `name`, `slug`, or `id`: `"author": { "name": "Evelyn Vance" }`
 
 The mapper automatically populates the full author `role`, `avatar`, `slug`, `bio`, and `verified` flag from the Masthead registry.
 
-| Exact `name` | Exact `slug` | Exact `id` | Role & Desk |
+| Exact `name` | Exact `slug` | Exact `id` | Role & Desk (`src/data/authors.ts`) |
 | :--- | :--- | :--- | :--- |
-| `"Dr. Evelyn Vance"` | `"evelyn-vance"` | `"auth-001"` | Principal Hardware Architect & Research Fellow (Technology Desk) |
-| `"Marcus Sterling"` | `"marcus-sterling"` | `"auth-002"` | Senior Markets & Microstructure Analyst (Business & Markets Desk) |
-| `"Dr. Clara Thorne"` | `"clara-thorne"` | `"auth-003"` | Cognitive Neuroscientist & Learning Systems Editor (Education Desk) |
-| `"Dr. Aris Thorne"` | `"aris-thorne"` | `"auth-004"` | Molecular Biologist & Translational Medicine Editor (Lifestyle & Longevity Desk) |
-| `"Elena Rostova"` | `"elena-rostova"` | `"auth-005"` | Senior Systems & Ergonomics Correspondent (Education & News Desk) |
-| `"EIRVAN Editorial Desk"` | `"editorial-desk"` | `"auth-006"` | Staff Reporting & Standards Collective (News & Standards Desk) |
+| `"Evelyn Vance"` | `"evelyn-vance"` | `"auth-001"` | Technology & Infrastructure Contributor (Technology Desk) |
+| `"Marcus Sterling"` | `"marcus-sterling"` | `"auth-002"` | Business & Operations Contributor (Business Desk) |
+| `"Clara Thorne"` | `"clara-thorne"` | `"auth-003"` | Education & Learning Systems Contributor (Education Desk) |
+| `"Aris Thorne"` | `"aris-thorne"` | `"auth-004"` | Lifestyle & Wellbeing Contributor (Lifestyle Desk) |
+| `"Elena Rostova"` | `"elena-rostova"` | `"auth-005"` | Policy & Systems Contributor (News & Education Desk) |
+| `"EIRVAN Editorial Desk"` | `"editorial-desk"` | `"auth-006"` | Staff Reporting & Editorial Standards Collective (All Five Desks) |
 
-*(Default if `author` is omitted: `"Dr. Evelyn Vance"`.)*
+*(Default if `author` is omitted: `"Evelyn Vance"`.)*
 
 ---
 
-### 3.5 `articleType` — Schema.org Type Selector
+### 4.5 `articleType` — Schema.org Type Selector
 
 Allowed values (exact case-sensitive strings):
 
 | Value | When to Use |
 | :--- | :--- |
-| `"Article"` | **Default.** Evergreen investigative analyses, semiconductor/markets/clinical deep dives. |
+| `"Article"` | **Default.** Evergreen guides, comparisons, infrastructure/business/wellbeing deep dives. |
 | `"BlogPosting"` | Methodology playbooks, structured learning guides, practitioner field notes. |
-| `"NewsArticle"` | Time-sensitive policy announcements, regulatory rulings, foundry capacity dispatches. |
+| `"NewsArticle"` | Time-sensitive policy announcements, platform shifts, regulatory/standards dispatches. |
 
 ---
 
-### 3.6 `robotsDirective` — Robots Indexation Directive Selector
+### 4.6 `robotsDirective` — Robots Indexation Directive Selector
 
 Allowed values (exact strings):
 
@@ -195,7 +283,7 @@ Allowed values (exact strings):
 
 ---
 
-### 3.7 `searchIntent` — Search Intent Selector
+### 4.7 `searchIntent` — Search Intent Selector
 
 Allowed values (exact lowercase strings):
 
@@ -208,7 +296,7 @@ Allowed values (exact lowercase strings):
 
 ---
 
-### 3.8 `aiAssisted`, `isFeatured`, `isTrending` — Boolean Toggles
+### 4.8 `aiAssisted`, `isFeatured`, `isTrending` — Boolean Toggles
 
 Allowed values: **strict JSON booleans `true` or `false` only** (never strings `"true"` or `1`/`0`).
 
@@ -218,13 +306,13 @@ Allowed values: **strict JSON booleans `true` or `false` only** (never strings `
 
 ---
 
-### 3.9 `headings[].level` — Heading Level Chooser
+### 4.9 `headings[].level` — Heading Level Chooser
 
-Allowed values inside `headings`: **strict JSON numbers `2` or `3` only** (`<h2>` or `<h3>`).
+Allowed values inside `headings`: **strict JSON numbers `2` or `3` only** (`<h2>` or `<h3>`). *(Inside `contentBlocks` heading blocks, `level` accepts `2`, `3`, or `4`.)*
 
 ---
 
-### 3.10 `sources[].dateStatus` — Source Date Status Chooser
+### 4.10 `sources[].dateStatus` — Source Date Status Chooser
 
 Allowed values inside each object of `sources`:
 
@@ -235,7 +323,31 @@ Allowed values inside each object of `sources`:
 
 ---
 
-## 4. Every Field Scenario & Auto-Derivation Rules
+## 5. Supported Body Representations, Rich-Text Formatting & Tables
+
+Story Composer supports three ways to supply the article body (priority order: `contentHtml` > `contentBlocks` > `content`):
+
+1. **`contentHtml` (string):** Direct semantic HTML. Immediately sanitized via `DOMPurify` + `unwrapEditorialTables()` and loaded into the **Visual Editor** (`ArticleRichTextEditor.tsx`).
+2. **`contentBlocks` (array):** Structured JSON block array converted into clean semantic HTML before sanitization. Supported block types **only**:
+   - `heading`: `{ "type": "heading", "level": 2 | 3 | 4, "text": "...", "id?": "kebab-id" }`
+   - `paragraph`: `{ "type": "paragraph", "text": "..." }` *(plain escaped)* **or** `{ "type": "paragraph", "html": "..." }` *(safe inline HTML)*
+   - `list`: `{ "type": "list", "ordered": false | true, "items": ["Plain text item", ...] }`
+   - `blockquote` *(alias `"quote"`)*: `{ "type": "blockquote", "text": "...", "citation?": "..." }`
+   - `image`: `{ "type": "image", "src": "/images/... or /uploads/media/...", "alt": "...", "caption?": "..." }` *(strict image URL allowlist enforced)*
+   - `code`: `{ "type": "code", "code": "...", "language?": "ts" }`
+   - `table`: `{ "type": "table", "caption?": "...", "headers": ["Col A", "Col B"], "rows": [["Val", "Val"]], "footer?": ["Optional", "Totals"] }` *(cell values: string, number, or boolean only)*
+   - `divider` *(alias `"hr"`)*: `{ "type": "divider" }`
+   - Any other block `type` fails validation with an explicit error.
+3. **`content` (alias):** Accepts either an HTML string or a structured content block array.
+
+**Premium Editorial Table Rules (Important):**
+- Always emit raw semantic `<table><caption>...</caption><thead><tr><th scope="col">...</th></tr></thead><tbody>...</tbody></table>` (or use `{ "type": "table", ... }` in `contentBlocks`).
+- **Do NOT** wrap tables inside custom `<div class="editorial-table-wrap">` or overflow wrappers — `enhanceEditorialTables()` (`src/utils/sanitize.ts`) and `wrapEditorialTablesPhp()` (`public/api/article-ssr.php`) add the accessible responsive scroll container idempotently at render/build time across SPA, static HTML, and PHP SSR pages.
+- Inside Story Composer, `unwrapEditorialTables()` stores clean raw `<table>` markup so round-trip editing in Visual and HTML Source views never creates duplicate nested wrappers.
+
+---
+
+## 6. Every Field Scenario & Auto-Derivation Rules
 
 ### `title` & `metaTitle`
 - **`title` omitted or empty `""`:** Rejected (`"title" is required`).
@@ -255,15 +367,15 @@ Allowed values inside each object of `sources`:
 
 ### `contentHtml` (Sanitization Rules)
 - **Allowed HTML tags (`src/utils/sanitize.ts`):**
-  - Headings: `h1`, `h2`, `h3`, `h4`, `h5`, `h6` *(keep `<h1>` for page title only; use `<h2>` and `<h3>` in body)*
+  - Headings: `h2`, `h3`, `h4`, `h5`, `h6` *(embedded `<h1>` tags are **not** allowed and are automatically demoted to `<h2>` by `demoteEmbeddedH1Tags()`; keep `<h1>` exclusively for the article title shell)*
   - Text & Blocks: `p`, `span`, `div`, `blockquote`, `hr`, `br`, `strong`, `b`, `em`, `i`, `u`, `s`, `sub`, `sup`, `mark`, `small`, `del`, `ins`
   - Lists: `ul`, `ol`, `li`
   - Code: `pre`, `code`, `kbd`, `samp`
   - Links: `a` (`target="_blank"` automatically receives `rel="noopener noreferrer"`)
-  - Media: `picture`, `source`, `figure`, `figcaption`, `img`
+  - Media: `picture`, `source`, `figure`, `figcaption`, `img`, `video` (`controls`, `preload`, `poster`, `playsinline`, `muted`, `loop`)
   - Tables: `table`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, `caption`, `colgroup`, `col`
   - Disclosures: `details`, `summary`
-- **Forbidden (automatically stripped):** `<script>`, `<style>`, `<iframe>`, `<object>`, `<embed>`, `<form>`, `<input>`, `<button>`, inline `style="..."`, inline JS handlers (`onclick`, `onload`, `onerror`, etc.), and `javascript:` URLs.
+- **Forbidden (automatically stripped):** `<script>`, `<style>`, `<iframe>`, `<frame>`, `<object>`, `<embed>`, `<base>`, `<form>`, `<input>`, `<button>`, inline `style="..."`, inline JS handlers (`onclick`, `onload`, `onerror`, `onmouseover`, `onfocus`, `onblur`, etc.), and `javascript:` URLs.
 - **Internal links scenario:** Use relative canonical paths such as `<a href="/articles/target-slug">` or `<a href="/editorial-policy">`. Never use legacy `/article/...` singular paths (the SEO Audit flags `/article/` as a broken/legacy link failure).
 
 ### `headings`
@@ -271,9 +383,20 @@ Allowed values inside each object of `sources`:
 - **Scenario 2 — `headings` explicitly provided:** Every item must be `{ id, text, level }` with `level` strictly `2` or `3`.
 
 ### `featuredImage`, `socialImage`, and `imageAlt`
-- **Accepted URL formats:** Local `/images/...` paths or external `https://...` / `http://...` URLs. Legacy `/src/assets/...` paths are rejected.
-- **Bundled local responsive article images (`public/images/articles/`):**
-  Each prefix exists in `400`, `800`, `1200` widths across `.avif`, `.webp`, `.jpg` (use the `-1200.webp` path for `featuredImage` and `-1200.jpg` for `socialImage`):
+- **Accepted URL formats (`src/utils/articleImages.ts`):** Strictly root-relative `/images/...` or `/uploads/media/...` paths (modern Media Library uploads write to `/uploads/media/{YYYY}/{MM}/{filename}`), **or** same-site HTTPS URLs starting with `https://eirvan.com/images/...` or `https://eirvan.com/uploads/media/...` (`https://www.eirvan.com/...` is canonicalized to `https://eirvan.com/...`).
+- **Rejected URL formats:** Arbitrary external hosts, `http://`, `javascript:`, `data:`, `vbscript:`, `file:`, `blob:`, protocol-relative `//...`, `..` traversal, encoded traversal, credentials, custom ports, whitespace, bare `#` fragments, and legacy `/src/assets/...` paths.
+- **Current live published article image stems (`public/images/articles/`):**
+  Each prefix exists in `400`, `800`, `1200` widths across `.avif`, `.webp`, `.jpg` (use `-1200.webp` for `featuredImage` and `-1200.jpg` for `socialImage`):
+  - `/images/articles/business-email-hosting-1200.webp`
+  - `/images/articles/domain-name-vs-web-hosting-1200.webp`
+  - `/images/articles/email-marketing-small-business-1200.webp`
+  - `/images/articles/free-online-courses-uk-1200.webp`
+  - `/images/articles/ielts-band-score-1200.webp`
+  - `/images/articles/ielts-speaking-descriptors-1200.webp`
+  - `/images/articles/online-courses-uk-1200.webp`
+  - `/images/articles/spirituality-mindfulness-1200.webp`
+  - `/images/articles/web-hosting-provider-1200.webp`
+- **Additional bundled editorial/reference image stems (`public/images/articles/`):**
   - `/images/articles/neuromorphic-silicon-1200.webp`
   - `/images/articles/photonic-supercomputing-1200.webp`
   - `/images/articles/algorithmic-arbitrage-1200.webp`
@@ -287,19 +410,20 @@ Allowed values inside each object of `sources`:
 - **Bundled editorial fallback:**
   - `featuredImage`: `/images/editorial/about-library-1200.webp` (or `/images/editorial/about-masthead-800.webp`)
   - `socialImage`: `/images/editorial/about-library-1200.jpg`
-- **`imageAlt` omitted:** Defaults to `title` (ensure `>= 15` chars for SEO Checklist pass).
+- **`imageAlt` omitted:** Preserves `existing.imageAlt` on edit, or defaults to `title` on a new draft (ensure `>= 15` chars for SEO Checklist pass).
 
 ### `sources`
 - Required (`>= 1` valid source) before editorial approval or publishing.
 - Each entry requires `title`, `publisher`, and a valid `http(s)://` `url`.
 - Optional per-source fields: `year`, `publishedDate`, `dateStatus` (`"published"` | `"undated-evergreen"`), `accessedAt`.
 
-### `faqs`, `changelog`, `tags`, `targetKeywords`, `focusTopic`, `secondaryTopics`, `previousSlugs`, `relatedArticleIds`
+### `faqs`, `changelog`, `tags`, `targetKeywords`, `focusTopic`, `secondaryTopics`, `previousSlugs`, `relatedArticleIds`, `tools`
 - All array fields validate element types strictly (`string[]` or typed object arrays).
 - **`previousSlugs`:** Normalized to bare lowercase slugs (e.g. `"/articles/old-slug/"` → `"old-slug"`). When published, the static build automatically emits Apache `.htaccess` single-hop `301` redirects from `/articles/old-slug` to `/articles/<current-slug>`.
 - **`changelog`:** Each entry requires a valid `date` (recommended `YYYY-MM-DD`) and non-empty `note`.
-- **`tags` omitted:** Defaults to `[category]`.
-- **`focusTopic` omitted:** Defaults to `targetKeywords[0] || ""`.
+- **`tags` omitted:** Preserves existing tags on edit, or defaults to `[category]`.
+- **`focusTopic` omitted:** Preserves existing `focusTopic` on edit, or defaults to `targetKeywords[0] || ""`.
+- **`tools`:** Optional array of up to **2** interactive tools per article (`position`: `"top"`, `"after-intro"`, `"middle"`, `"after-heading"`, `"before-sources"`, `"bottom"`). Validated via `validateInteractiveToolDraft()` (`src/utils/interactiveTools.ts`).
 
 ### `publishedAt`, `scheduledAt`, `readTimeMinutes`
 - **`publishedAt`:** Must be a parseable ISO-8601 date string. Defaults to existing article's `publishedAt` (when editing) or current UTC timestamp.
@@ -312,7 +436,7 @@ Allowed values inside each object of `sources`:
 
 ---
 
-## 5. Protected & System-Managed Fields (Ignored on Import)
+## 7. Protected & System-Managed Fields (Ignored on Import)
 
 For security and data integrity, **the following fields are stripped/ignored if included in pasted JSON**:
 
@@ -323,11 +447,11 @@ For security and data integrity, **the following fields are stripped/ignored if 
 
 ---
 
-## 6. Copy-Pasteable JSON Examples (All Real-World Scenarios)
+## 8. Copy-Pasteable JSON Examples (All Real-World Scenarios)
 
 ### Scenario A: Minimal Quick-Start Draft
 
-Demonstrates minimum required fields (`title` + `contentHtml`) with auto-generated `slug`, `canonicalUrl`, `headings`, `readTimeMinutes`, default `Technology` / `Neuromorphic Silicon`, `Dr. Evelyn Vance`, and `status: "draft"`.
+Demonstrates minimum required fields (`title` + `contentHtml`) with auto-generated `slug`, `canonicalUrl`, `headings`, `readTimeMinutes`, default `Technology` / `Web Hosting & Cloud`, `Evelyn Vance`, and `status: "draft"`.
 
 ```json
 {
@@ -358,8 +482,8 @@ Hits every SEO Checklist criterion (`35–65` char SEO title, `115–160` char m
   "metaTitle": "Co-Packaged Silicon Photonics for Sub-Watt AI Interconnects",
   "slug": "co-packaged-silicon-photonics-sub-watt-interconnects",
   "category": "Technology",
-  "topicCluster": "Silicon Photonics",
-  "author": "Dr. Evelyn Vance",
+  "topicCluster": "Web Hosting & Cloud",
+  "author": "Evelyn Vance",
   "status": "draft",
   "articleType": "Article",
   "robotsDirective": "index, follow",
@@ -414,7 +538,7 @@ Hits every SEO Checklist criterion (`35–65` char SEO title, `115–160` char m
 
 ### Scenario C: Breaking Dispatch (`News` / `NewsArticle`) with Mixed Sources & Changelog
 
-Uses `"category": "News"`, `"topicCluster": "Settlement Reform"`, `"author": "EIRVAN Editorial Desk"`, `"articleType": "NewsArticle"`, both `"published"` and `"undated-evergreen"` sources, and multiple correction log entries.
+Uses `"category": "News"`, `"topicCluster": "Industry Standards"`, `"author": "EIRVAN Editorial Desk"`, `"articleType": "NewsArticle"`, both `"published"` and `"undated-evergreen"` sources, and multiple correction log entries.
 
 ```json
 {
@@ -422,7 +546,7 @@ Uses `"category": "News"`, `"topicCluster": "Settlement Reform"`, `"author": "EI
   "metaTitle": "Cross-Border Clearing Houses Harmonize T+1 Repo Settlement",
   "slug": "global-clearing-houses-harmonize-t1-repo-settlement",
   "category": "News",
-  "topicCluster": "Settlement Reform",
+  "topicCluster": "Industry Standards",
   "author": "EIRVAN Editorial Desk",
   "status": "in_review",
   "articleType": "NewsArticle",
@@ -471,14 +595,14 @@ Uses `"category": "News"`, `"topicCluster": "Settlement Reform"`, `"author": "EI
 
 ### Scenario D: AI-Assisted Methodology Playbook (`Education` / `BlogPosting` / `noindex`)
 
-Demonstrates `"category": "Education"`, `"topicCluster": "Ultradian Cycles"`, `"author": "Dr. Clara Thorne"`, `"articleType": "BlogPosting"`, `"robotsDirective": "noindex, follow"`, `"aiAssisted": true`, and `"searchIntent": "commercial"`.
+Demonstrates `"category": "Education"`, `"topicCluster": "Study Planning"`, `"author": "Clara Thorne"`, `"articleType": "BlogPosting"`, `"robotsDirective": "noindex, follow"`, `"aiAssisted": true`, and `"searchIntent": "commercial"`.
 
 ```json
 {
   "title": "Structuring 90-Minute Ultradian Engineering Sprints Without Attention Residue",
   "metaTitle": "90-Minute Ultradian Engineering Sprints & Focus Protocol",
   "category": "Education",
-  "topicCluster": "Ultradian Cycles",
+  "topicCluster": "Study Planning",
   "author": "clara-thorne",
   "status": "draft",
   "articleType": "BlogPosting",
@@ -521,8 +645,8 @@ Demonstrates scheduling (`scheduledAt`), SEO redirect preservation (`previousSlu
     "oskm-human-safety-brief"
   ],
   "category": "Lifestyle",
-  "topicCluster": "Epigenetic Reprogramming",
-  "author": "Dr. Aris Thorne",
+  "topicCluster": "Wellbeing Research",
+  "author": "Aris Thorne",
   "status": "scheduled",
   "scheduledAt": "2026-12-01T14:00:00Z",
   "articleType": "Article",
@@ -554,16 +678,94 @@ Demonstrates scheduling (`scheduledAt`), SEO redirect preservation (`previousSlu
 ### Scenario F: Updating an Existing Published Article via JSON
 
 1. Open **Articles Directory** → click **Edit** (pencil icon) on the existing article.
-2. Click **Import JSON**, paste the updated JSON, and click **Map JSON to Composer**:
-   - The existing article's Firestore document `id` and live visitor `views` counter are **automatically preserved**.
-   - Previous approval is cleared because substantive content changed.
-3. Click **Approve Current Revision**, change **Workflow Status** back to `published`, and click **Save Story**.
+2. Click **Import JSON**, paste the updated JSON (omitting any optional metadata you want to keep unchanged), and click **Map JSON to Composer**:
+   - The existing article's Firestore document `id`, live visitor `views` counter, and **all omitted optional metadata fields** (`slug`, `category`, `topicCluster`, `author`, `articleType`, `robotsDirective`, `searchIntent`, `aiAssisted`, `isFeatured`, `isTrending`, `summary`, `metaTitle`, `metaDescription`, `tags`, `targetKeywords`, `secondaryTopics`, `relatedArticleIds`, `previousSlugs`, `focusTopic`, `publishedAt`, `scheduledAt`, `sources`, `faqs`, `changelog`, `tools`, `featuredImage`, `socialImage`, `imageAlt`, `editorialNotes`) are **automatically preserved** and reported in the import warnings list.
+   - Previous approval is **always cleared** and `approved`/`scheduled`/`published` status is staged as `"in_review"`.
+3. Review the formatted body inside the **Visual Editor**, click **Approve Current Revision**, change **Workflow Status** back to `published`, and click **Save Story**.
 
 ---
 
-## 7. Scoring 95–100 (Grade A+) on the Built-In SEO Checklist
+### Scenario G: Structured `contentBlocks` Body With Premium Editorial Table
 
-Before saving a `published` article, check the right-hand **Editorial & Technical SEO Checklist** in Story Composer (`auditArticleSEO` in `src/utils/seo.ts`):
+Demonstrates importing a structured JSON body (`contentBlocks`) with headings, paragraphs, list, blockquote, figure, and a clean semantic comparison table rendered directly inside the **Visual Editor** and styled identically on SPA, static pre-rendered HTML, and PHP SSR pages:
+
+```json
+{
+  "title": "Evaluating Managed NVMe VPS vs Dedicated Metal Hosting",
+  "metaTitle": "Managed NVMe VPS vs Dedicated Metal Hosting Guide",
+  "slug": "managed-nvme-vps-vs-dedicated-metal-hosting",
+  "category": "Technology",
+  "topicCluster": "Web Hosting & Cloud",
+  "author": "Evelyn Vance",
+  "status": "draft",
+  "articleType": "Article",
+  "robotsDirective": "index, follow",
+  "searchIntent": "commercial",
+  "metaDescription": "Side-by-side comparison of NVMe VPS and dedicated bare-metal hosting across IOPS predictability, memory bandwidth, failure isolation, and monthly cost.",
+  "summary": "A practical infrastructure matrix comparing shared virtualized NVMe plans against single-tenant bare-metal servers.",
+  "featuredImage": "/images/articles/web-hosting-provider-1200.webp",
+  "socialImage": "/images/articles/web-hosting-provider-1200.jpg",
+  "imageAlt": "Server rack NVMe storage comparison between virtualized VPS and bare metal",
+  "contentBlocks": [
+    {
+      "type": "heading",
+      "level": 2,
+      "id": "workload-profiles",
+      "text": "Workload Isolation and IOPS Predictability"
+    },
+    {
+      "type": "paragraph",
+      "text": "Modern NVMe virtual servers deliver strong burst throughput for editorial and SaaS workloads, while dedicated hardware eliminates noisy-neighbor tail latency under sustained database writes."
+    },
+    {
+      "type": "table",
+      "caption": "Hosting Tier Architecture Comparison (2026)",
+      "headers": ["Tier", "Typical vCPU / Cores", "Storage Behavior", "Best Use Case"],
+      "rows": [
+        ["Managed NVMe VPS", "4–8 shared/dedicated vCPU", "High burst IOPS with soft quotas", "Content sites, small APIs, staging"],
+        ["Dedicated Bare Metal", "8–32 physical cores", "Direct PCIe NVMe, zero steal time", "High-write databases, predictable SLA"]
+      ]
+    },
+    {
+      "type": "list",
+      "ordered": false,
+      "items": [
+        "Verify provider backup retention and off-site snapshot frequency before migrating.",
+        "Confirm NVMe RAID redundancy and hardware swap SLA targets."
+      ]
+    },
+    {
+      "type": "blockquote",
+      "text": "Measure 99th-percentile disk commit latency under realistic concurrency—never rely on synthetic peak read banners.",
+      "citation": "EIRVAN Infrastructure Desk"
+    }
+  ],
+  "sources": [
+    {
+      "title": "IONOS Cloud Storage & Hosting Documentation",
+      "publisher": "IONOS",
+      "url": "https://www.ionos.com/",
+      "year": "2026",
+      "dateStatus": "undated-evergreen",
+      "accessedAt": "2026-12-18"
+    }
+  ],
+  "faqs": [
+    {
+      "question": "When should a growing site move from VPS to dedicated hardware?",
+      "answer": "Upgrade when CPU steal time exceeds 5% during peak traffic or when sustained storage write latency threatens checkout or editorial response SLAs."
+    }
+  ]
+}
+```
+
+> **Supported `contentBlocks` types:** `heading` (`level`: 2–4, `text`, optional `id`), `paragraph` (`text` or safe `html`), `list` (`ordered`, `items`), `blockquote` (`text`, optional `citation`), `image` (`src` strictly matching approved image URL rules, `alt`, optional `caption`), `code` (`code`, optional `language`), `table` (`caption?`, `headers`, `rows`, optional `footer`), and `divider`. Any other block type produces an explicit validation error so nothing is silently dropped.
+
+---
+
+## 9. Scoring 95–100 (Grade A+) on the Built-In SEO Checklist
+
+Before saving a `published` article, check the right-hand **Editorial & Technical SEO Checklist** in Story Composer (`src/utils/seo.ts`):
 
 1. **SEO Title (`metaTitle`):** `35–65` characters and unique across all articles.
 2. **Meta Description (`metaDescription`):** `115–160` characters and unique across all articles.
@@ -576,17 +778,19 @@ Before saving a `published` article, check the right-hand **Editorial & Technica
 
 ---
 
-## 8. Troubleshooting Validation Errors
+## 10. Troubleshooting Validation Errors
 
 | Validation Error Message | Root Cause & Exact Fix |
 | :--- | :--- |
 | `JSON parse error: ...` | Trailing commas, unescaped double quotes inside HTML attributes (use `\"` or single quotes `'` inside JSON strings), or single quotes around JSON keys. |
 | `Invalid "category": ... Allowed Story Composer options are strictly: Technology, Business, Lifestyle, Education, News.` | Use one of the exact 5 canonical hub names (legacy labels like `"Technology & AI"` are rejected). |
-| `Invalid "topicCluster": ... Allowed options for this Category Hub are strictly: ...` | Pick one of the 3 clusters belonging specifically to the chosen `category` (Section 3.3). |
-| `Invalid "author". Allowed Story Composer options are strictly the 6 masthead authors...` | Match one of the 6 registered Masthead Authors by `name`, `slug`, or `id` (Section 3.4). |
-| `Invalid "status": ... Allowed Story Composer options are strictly: draft, in_review, approved, scheduled, published, archived.` | Use only one of the 6 exact workflow statuses (Section 3.1). |
+| `Invalid "topicCluster": ... Allowed options for this Category Hub are strictly: ...` | Pick one of the 3 clusters belonging specifically to the chosen `category` (Section 4.3). |
+| `Invalid "author". Allowed Story Composer options are strictly the 6 masthead authors...` | Match one of the 6 registered Masthead Authors by `name`, `slug`, or `id` (Section 4.4; no `"Dr."` prefixes). |
+| `Invalid "status": ... Allowed Story Composer options are strictly: draft, in_review, approved, scheduled, published, archived.` | Use only one of the 6 exact workflow statuses (Section 4.1). |
 | `Invalid "articleType": ...` | Use `"Article"`, `"BlogPosting"`, or `"NewsArticle"` (exact casing). |
 | `Invalid "robotsDirective": ...` | Use `"index, follow"` or `"noindex, follow"`. |
 | `Invalid "searchIntent": ...` | Use `"informational"`, `"commercial"`, `"navigational"`, or `"transactional"`. |
+| `Invalid "featuredImage" / "socialImage" / "contentBlocks[...].src": ...` | Use only `/images/...`, `/uploads/media/...`, or `https://eirvan.com/...` (`www.eirvan.com` canonicalized). Reject external hosts, `http://`, `javascript:`, `data:`, and `//...`. |
 | `"slug" must be lowercase kebab-case...` | Remove spaces, underscores, uppercase letters, or punctuation from `slug` (e.g. `"my-article-2026"`). |
 | `"sources[0].url" must be a valid http(s):// URL.` | Provide a full `https://...` primary source URL, `title`, and `publisher`. |
+| `Unsupported block type "..."` | Use only the 8 supported `contentBlocks` types: `heading`, `paragraph`, `list`, `blockquote` (`quote`), `image`, `code`, `table`, `divider` (`hr`). |

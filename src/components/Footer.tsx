@@ -312,8 +312,17 @@ export const Footer: React.FC<FooterProps> = ({
             <span aria-hidden="true" className="text-stone-300">·</span>
             <LanguageSelector variant="footer" />
             <span aria-hidden="true" className="text-stone-300">·</span>
-            <Link href="/admin" onClick={onOpenAdmin} className="font-semibold text-blue-900 hover:underline">
-              Publisher Studio
+            <Link
+              href="/admin"
+              onClick={onOpenAdmin}
+              aria-keyshortcuts="Alt+Shift+A"
+              title="Open Publisher Studio (Alt + Shift + A)"
+              className="font-semibold text-blue-900 hover:underline inline-flex items-center gap-1.5"
+            >
+              <span>Publisher Studio</span>
+              <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono font-normal text-stone-600 bg-stone-100 border border-stone-200 rounded">
+                Alt+Shift+A
+              </kbd>
             </Link>
           </div>
         </div>

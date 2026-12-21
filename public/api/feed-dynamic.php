@@ -28,7 +28,8 @@ $type = ($type === 'sitemap') ? 'sitemap' : 'rss';
 
 function xmlEscape(string $str): string
 {
-    return htmlspecialchars($str, ENT_XML1 | ENT_COMPAT, 'UTF-8');
+    $clean = eirvanNormalizeUtf8($str);
+    return htmlspecialchars($clean, ENT_XML1 | ENT_COMPAT | ENT_SUBSTITUTE, 'UTF-8');
 }
 
 function serveStaticFallback(string $type): void
@@ -142,7 +143,9 @@ function fetchPublishedArticles(array $cfg): ?array
         ]);
         $r = curl_exec($ch);
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        if (PHP_VERSION_ID < 80000) {
+            curl_close($ch);
+        }
         $respBody = is_string($r) ? $r : '';
     } else {
         $ctx = stream_context_create([
@@ -219,14 +222,7 @@ function normCatSlug(string $raw, array $hubs): array
 
 function absImage(string $url): string
 {
-    $t = trim($url);
-    if ($t === '' || preg_match('#^(?:https?://(?:www\.)?eirvan\.com)?/uploads/media/[^/]+$#i', $t)) {
-        return FEED_DEFAULT_IMAGE;
-    }
-    if (strpos($t, 'http://') === 0 || strpos($t, 'https://') === 0) {
-        return $t;
-    }
-    return FEED_SITE_URL . (strpos($t, '/') === 0 ? $t : '/' . $t);
+    return eirvanNormalizePublicArticleImageUrl($url, FEED_DEFAULT_IMAGE);
 }
 
 function fetchPublishedDigitalProducts(array $cfg): array
@@ -254,28 +250,11 @@ function fetchPublishedDigitalProducts(array $cfg): array
         return [];
     }
 
-    $respBody = '';
-    $status = 0;
-    if (function_exists('curl_init')) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => $body,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 4,
-            CURLOPT_TIMEOUT => 4,
-            CURLOPT_SSL_VERIFYPEER => true,
-        ]);
-        $r = curl_exec($ch);
-        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        $respBody = is_string($r) ? $r : '';
-    }
-    if ($status < 200 || $status >= 300 || $respBody === '') {
+    $resp = eirvanHttpRequest('POST', $url, ['Content-Type: application/json'], $body, 4);
+    if ($resp['status'] < 200 || $resp['status'] >= 300 || $resp['body'] === '') {
         return [];
     }
-    $rows = json_decode($respBody, true);
+    $rows = json_decode($resp['body'], true);
     if (!is_array($rows)) {
         return [];
     }
@@ -318,7 +297,20 @@ function countEnabledToolsInArticles(array $articles): int
     return $count;
 }
 
-function countPublishedStoreAffiliates(array $cfg): int
+function articleHasEnabledTool(array $art): bool
+{
+    if (empty($art['tools']) || !is_array($art['tools'])) {
+        return false;
+    }
+    foreach ($art['tools'] as $t) {
+        if (is_array($t) && !empty($t['title']) && (!array_key_exists('isEnabled', $t) || !empty($t['isEnabled']))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function fetchPublishedStoreAffiliates(array $cfg): array
 {
     $url = sprintf(
         'https://firestore.googleapis.com/v1/projects/%s/databases/%s/documents:runQuery?key=%s',
@@ -341,51 +333,69 @@ function countPublishedStoreAffiliates(array $cfg): int
             'limit' => 50,
         ],
     ]);
-    if ($body === false || !function_exists('curl_init')) {
-        return 0;
+    if ($body === false) {
+        return [];
     }
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $body,
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CONNECTTIMEOUT => 4,
-        CURLOPT_TIMEOUT => 4,
-        CURLOPT_SSL_VERIFYPEER => true,
-    ]);
-    $r = curl_exec($ch);
-    $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    if ($status < 200 || $status >= 300 || !is_string($r) || $r === '') {
-        return 0;
+    $resp = eirvanHttpRequest('POST', $url, ['Content-Type: application/json'], $body, 4);
+    if ($resp['status'] < 200 || $resp['status'] >= 300 || $resp['body'] === '') {
+        return [];
     }
-    $rows = json_decode($r, true);
+    $rows = json_decode($resp['body'], true);
     if (!is_array($rows)) {
-        return 0;
+        return [];
     }
-    $count = 0;
+    $items = [];
     foreach ($rows as $row) {
-        if (!empty($row['document']['fields'])) {
-            $count++;
+        if (empty($row['document']['fields']) || !is_array($row['document']['fields'])) {
+            continue;
+        }
+        $aff = [];
+        foreach ($row['document']['fields'] as $k => $v) {
+            $aff[(string)$k] = decodeFsVal($v);
+        }
+        $items[] = $aff;
+    }
+    return $items;
+}
+
+function eirvanMaxLastMod(array $items, string $fallback = ''): string
+{
+    $maxTs = 0;
+    foreach ($items as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
+        foreach (['updatedAt', 'publishedAt'] as $key) {
+            if (!empty($item[$key]) && is_string($item[$key])) {
+                $ts = strtotime($item[$key]);
+                if ($ts !== false && $ts > $maxTs) {
+                    $maxTs = $ts;
+                }
+            }
         }
     }
-    return $count;
+    if ($maxTs > 0) {
+        return gmdate('Y-m-d\TH:i:s\Z', $maxTs);
+    }
+    return $fallback !== '' ? $fallback : gmdate('Y-m-d\TH:i:s\Z');
+}
+
+function formatItemLastMod(array $item, string $fallback): string
+{
+    foreach (['updatedAt', 'publishedAt'] as $key) {
+        if (!empty($item[$key]) && is_string($item[$key])) {
+            $ts = strtotime($item[$key]);
+            if ($ts !== false && $ts > 0) {
+                return gmdate('Y-m-d\TH:i:s\Z', $ts);
+            }
+        }
+    }
+    return $fallback;
 }
 
 function deriveSafeAuthorSlug(array $art): string
 {
-    $rawSlug = trim((string)($art['author']['slug'] ?? ''));
-    if ($rawSlug !== '') {
-        return trim((string)preg_replace('/[^a-z0-9-]+/i', '-', strtolower($rawSlug)), '-');
-    }
-    $rawName = trim((string)($art['author']['name'] ?? 'EIRVAN Editorial Desk'));
-    $stripped = preg_replace('/^(?:dr|mr|ms|mrs)\.?\s+/i', '', $rawName) ?? $rawName;
-    if (stripos($stripped, 'eirvan editorial desk') !== false || stripos($stripped, 'editorial desk') !== false) {
-        return 'editorial-desk';
-    }
-    $slug = trim((string)preg_replace('/[^a-z0-9]+/i', '-', strtolower($stripped)), '-');
-    return $slug !== '' ? $slug : 'editorial-desk';
+    return eirvanDeriveAuthorSlug($art);
 }
 
 $cfg = loadConfig();
@@ -400,73 +410,80 @@ if ($articles === null) {
 }
 
 if ($type === 'sitemap') {
-    $today = gmdate('Y-m-d');
     $pageSize = 6;
     $urls = [];
 
     $digitalProducts = fetchPublishedDigitalProducts($cfg);
-    $storeAffiliateCount = countPublishedStoreAffiliates($cfg);
+    $storeAffiliates = fetchPublishedStoreAffiliates($cfg);
     $enabledToolsCount = countEnabledToolsInArticles($articles);
-    $storeItemCount = count($digitalProducts) + $storeAffiliateCount;
+    $storeItems = array_merge($digitalProducts, $storeAffiliates);
+    $storeItemCount = count($storeItems);
+    $siteLastMod = eirvanMaxLastMod(array_merge($articles, $storeItems));
+    $homeLastMod = eirvanMaxLastMod($articles, $siteLastMod);
+    $toolArticles = array_values(array_filter($articles, static fn(array $a): bool => articleHasEnabledTool($a)));
+    $toolsLastMod = eirvanMaxLastMod($toolArticles, $homeLastMod);
+    $storeLastMod = eirvanMaxLastMod($storeItems, $siteLastMod);
 
     if (count($articles) > 0) {
-        $urls[] = ['loc' => FEED_SITE_URL . '/', 'lastmod' => $today, 'changefreq' => 'daily', 'priority' => '1.0'];
+        $urls[] = ['loc' => FEED_SITE_URL . '/', 'lastmod' => $homeLastMod, 'changefreq' => 'daily', 'priority' => '1.0'];
         $totalHomePages = (int)max(1, ceil(count($articles) / $pageSize));
-        for ($p = 2; p <= $totalHomePages; p++) {
-            $urls[] = ['loc' => FEED_SITE_URL . '/page/' . $p, 'lastmod' => $today, 'changefreq' => 'daily', 'priority' => '0.6'];
+        for ($p = 2; $p <= $totalHomePages; $p++) {
+            $urls[] = ['loc' => FEED_SITE_URL . '/page/' . $p, 'lastmod' => $homeLastMod, 'changefreq' => 'daily', 'priority' => '0.6'];
         }
     }
 
     if ($enabledToolsCount > 0) {
-        $urls[] = ['loc' => FEED_SITE_URL . '/tools', 'lastmod' => $today, 'changefreq' => 'weekly', 'priority' => '0.8'];
+        $urls[] = ['loc' => FEED_SITE_URL . '/tools', 'lastmod' => $toolsLastMod, 'changefreq' => 'weekly', 'priority' => '0.8'];
     }
     if ($storeItemCount > 0) {
-        $urls[] = ['loc' => FEED_SITE_URL . '/store', 'lastmod' => $today, 'changefreq' => 'weekly', 'priority' => '0.8'];
+        $urls[] = ['loc' => FEED_SITE_URL . '/store', 'lastmod' => $storeLastMod, 'changefreq' => 'weekly', 'priority' => '0.8'];
     }
 
     foreach (['about', 'editorial-policy', 'corrections-policy', 'contact', 'advertise', 'privacy', 'terms'] as $sr) {
-        $urls[] = ['loc' => FEED_SITE_URL . '/' . $sr, 'lastmod' => $today, 'changefreq' => 'monthly', 'priority' => '0.6'];
+        $urls[] = ['loc' => FEED_SITE_URL . '/' . $sr, 'lastmod' => $siteLastMod, 'changefreq' => 'monthly', 'priority' => '0.6'];
     }
 
-    $catCounts = [];
+    $catBuckets = [];
     foreach ($hubs as $h) {
-        $catCounts[(string)$h['slug']] = 0;
+        $catBuckets[(string)$h['slug']] = [];
     }
-    $authorSet = [];
+    $authorBuckets = [];
     foreach ($articles as $art) {
         [, $cSlug] = normCatSlug((string)($art['category'] ?? ''), $hubs);
         if ($cSlug !== '') {
-            $catCounts[$cSlug] = ($catCounts[$cSlug] ?? 0) + 1;
+            $catBuckets[$cSlug][] = $art;
         }
         $aSlug = deriveSafeAuthorSlug($art);
         if ($aSlug !== '') {
-            $authorSet[$aSlug] = true;
+            $authorBuckets[$aSlug][] = $art;
         }
     }
 
-    foreach ($catCounts as $cSlug => $cnt) {
+    foreach ($catBuckets as $cSlug => $catArticles) {
+        $cnt = count($catArticles);
         if ($cnt > 0) {
-            $urls[] = ['loc' => FEED_SITE_URL . '/category/' . $cSlug, 'lastmod' => $today, 'changefreq' => 'daily', 'priority' => '0.9'];
+            $catLastMod = eirvanMaxLastMod($catArticles, $homeLastMod);
+            $urls[] = ['loc' => FEED_SITE_URL . '/category/' . $cSlug, 'lastmod' => $catLastMod, 'changefreq' => 'daily', 'priority' => '0.9'];
             $totalCatPages = (int)max(1, ceil($cnt / $pageSize));
-            for ($p = 2; $p <= $totalCatPages; p++) {
-                $urls[] = ['loc' => FEED_SITE_URL . '/category/' . $cSlug . '/page/' . $p, 'lastmod' => $today, 'changefreq' => 'weekly', 'priority' => '0.6'];
+            for ($p = 2; $p <= $totalCatPages; $p++) {
+                $urls[] = ['loc' => FEED_SITE_URL . '/category/' . $cSlug . '/page/' . $p, 'lastmod' => $catLastMod, 'changefreq' => 'weekly', 'priority' => '0.6'];
             }
         }
     }
-    foreach (array_keys($authorSet) as $aSlug) {
-        $urls[] = ['loc' => FEED_SITE_URL . '/author/' . $aSlug, 'lastmod' => $today, 'changefreq' => 'weekly', 'priority' => '0.7'];
+    foreach ($authorBuckets as $aSlug => $authored) {
+        $authorLastMod = eirvanMaxLastMod($authored, $homeLastMod);
+        $urls[] = ['loc' => FEED_SITE_URL . '/author/' . $aSlug, 'lastmod' => $authorLastMod, 'changefreq' => 'weekly', 'priority' => '0.7'];
     }
 
     foreach ($articles as $art) {
         $slug = (string)$art['slug'];
-        $lastmodRaw = (string)($art['updatedAt'] ?? $art['publishedAt'] ?? $today);
-        $lastmodTs = strtotime($lastmodRaw);
-        $lastmod = $lastmodTs !== false ? gmdate('Y-m-d', $lastmodTs) : $today;
+        $lastmod = formatItemLastMod($art, $homeLastMod);
         $img = absImage((string)($art['featuredImage'] ?? $art['socialImage'] ?? ''));
-        $caption = trim((string)($art['imageAlt'] ?? ''));
-        if ($caption === '') {
-            $caption = (string)$art['title'];
-        }
+        $caption = eirvanNormalizePublicArticleAlt(
+            (string)($art['imageAlt'] ?? ''),
+            (string)($art['featuredImage'] ?? ''),
+            (string)$art['title']
+        );
         $urls[] = [
             'loc' => FEED_SITE_URL . '/articles/' . $slug,
             'lastmod' => $lastmod,
@@ -480,9 +497,7 @@ if ($type === 'sitemap') {
 
     foreach ($digitalProducts as $prod) {
         $pSlug = (string)$prod['slug'];
-        $lastmodRaw = (string)($prod['updatedAt'] ?? $prod['publishedAt'] ?? $today);
-        $lastmodTs = strtotime($lastmodRaw);
-        $lastmod = $lastmodTs !== false ? gmdate('Y-m-d', $lastmodTs) : $today;
+        $lastmod = formatItemLastMod($prod, $storeLastMod);
         $pImg = absImage((string)($prod['coverImage'] ?? ''));
         $urls[] = [
             'loc' => FEED_SITE_URL . '/store/' . $pSlug,
@@ -522,7 +537,18 @@ if ($type === 'sitemap') {
 }
 
 // RSS 2.0
-$lastBuild = gmdate(DATE_RSS);
+$lastBuildTs = 0;
+foreach ($articles as $art) {
+    foreach (['updatedAt', 'publishedAt'] as $k) {
+        if (!empty($art[$k]) && is_string($art[$k])) {
+            $ts = strtotime($art[$k]);
+            if ($ts !== false && $ts > $lastBuildTs) {
+                $lastBuildTs = $ts;
+            }
+        }
+    }
+}
+$lastBuild = gmdate(DATE_RSS, $lastBuildTs > 0 ? $lastBuildTs : time());
 http_response_code(200);
 header('Content-Type: application/rss+xml; charset=utf-8');
 header('Access-Control-Allow-Origin: *');

@@ -64,11 +64,77 @@ export function createVisitTracker(): VisitTracker {
 export interface ArticleWithViews {
   id: string;
   views: number;
+  slug?: string;
+  title?: string;
+  status?: string;
+  updatedAt?: string;
+  contentHtml?: string;
+  headings?: unknown[];
+  faqs?: unknown[];
+  changelog?: unknown[];
+  tools?: unknown[];
+  isFeatured?: boolean;
+  isTrending?: boolean;
+  reviewedRevisionHash?: string;
 }
 
 export interface ReconcileInitialArticlesResult<T extends ArticleWithViews> {
   merged: T[];
   immediateRefreshIds: string[];
+}
+
+export function upsertAdminCommittedArticle<T extends ArticleWithViews>(
+  prevArticles: T[],
+  committedArticle: T
+): T[] {
+  const idx = prevArticles.findIndex(a => a.id === committedArticle.id);
+  if (idx < 0) {
+    return [committedArticle, ...prevArticles];
+  }
+  const existing = prevArticles[idx];
+  const existingTs = Date.parse(existing.updatedAt || '') || 0;
+  const committedTs = Date.parse(committedArticle.updatedAt || '') || 0;
+  // Never overwrite a newer snapshot delivered concurrently from Firestore
+  if (existingTs > committedTs) {
+    return prevArticles;
+  }
+  const preservedViews = Math.max(existing.views || 0, committedArticle.views || 0);
+  if (
+    existingTs === committedTs &&
+    existing.status === committedArticle.status &&
+    existing.title === committedArticle.title &&
+    existing.slug === committedArticle.slug &&
+    (existing.contentHtml || '').length === (committedArticle.contentHtml || '').length &&
+    (existing.views || 0) === preservedViews
+  ) {
+    return prevArticles;
+  }
+  const next = prevArticles.slice();
+  next[idx] = {
+    ...committedArticle,
+    views: preservedViews
+  };
+  return next;
+}
+
+export function removeAdminDeletedArticle<T extends ArticleWithViews>(
+  prevArticles: T[],
+  articleId: string
+): T[] {
+  if (!articleId || !prevArticles.some(a => a.id === articleId)) {
+    return prevArticles;
+  }
+  return prevArticles.filter(a => a.id !== articleId);
+}
+
+export function buildArticlesSnapshotSignature<T extends ArticleWithViews>(articles: T[]): string {
+  return articles
+    .map(a => {
+      const htmlLen = typeof a.contentHtml === 'string' ? a.contentHtml.length : 0;
+      const toolsCount = Array.isArray(a.tools) ? a.tools.length : 0;
+      return `${a.id}:${a.slug || ''}:${a.updatedAt || ''}:${a.status || ''}:${a.title || ''}:${a.views || 0}:${htmlLen}:${toolsCount}:${a.isFeatured ? 1 : 0}:${a.isTrending ? 1 : 0}:${a.reviewedRevisionHash || ''}`;
+    })
+    .join('|');
 }
 
 export interface ArticleViewSyncCoordinator {
@@ -92,6 +158,7 @@ export interface ArticleViewSyncCoordinator {
 /**
  * Coordinates cold-load article sync against concurrent optimistic +1 visit increments:
  * - Preserves optimistic or committed +1 counts when an overlapping initial fetch resolves with stale views
+ * - Preserves already-hydrated full detail fields across summary-only catalog sync for unchanged revisions
  * - Signals when a post-commit authoritative read from Firestore should sync the exact server count
  * - Never overwrites newer in-flight increments during subsequent navigations
  */
@@ -154,15 +221,32 @@ export function createArticleViewSyncCoordinator(): ArticleViewSyncCoordinator {
       freshArticles: T[]
     ): ReconcileInitialArticlesResult<T> {
       const immediateRefreshIds = recordInitialOverlap(freshArticles);
-      const prevViewsById = new Map(prevArticles.map(a => [a.id, a.views || 0]));
+      const prevById = new Map(prevArticles.map(a => [a.id, a]));
 
       const merged = freshArticles.map(art => {
+        const prevArt = prevById.get(art.id);
         const pendingDelta = inFlightIncrements.get(art.id) || 0;
         const overlappedInitialFetch = overlappedInitialArticleIds.has(art.id);
+        const preserveViews = pendingDelta > 0 || overlappedInitialFetch;
+        const nextViews = preserveViews ? Math.max(art.views || 0, prevArt?.views || 0) : art.views;
 
-        if (pendingDelta > 0 || overlappedInitialFetch) {
-          const localViews = prevViewsById.get(art.id) || 0;
-          return { ...art, views: Math.max(art.views || 0, localViews) };
+        const prevHasFullContent = Boolean(prevArt?.contentHtml && prevArt.contentHtml.trim().length > 0);
+        const freshIsSummaryOnly = !art.contentHtml || art.contentHtml.trim().length === 0;
+        const isSameRevision = Boolean(prevArt?.updatedAt && art.updatedAt && prevArt.updatedAt === art.updatedAt);
+
+        if (prevArt && prevHasFullContent && freshIsSummaryOnly && isSameRevision) {
+          return {
+            ...art,
+            views: nextViews,
+            contentHtml: prevArt.contentHtml,
+            ...(prevArt.headings && prevArt.headings.length > 0 ? { headings: prevArt.headings } : {}),
+            ...(prevArt.faqs && prevArt.faqs.length > 0 ? { faqs: prevArt.faqs } : {}),
+            ...(prevArt.changelog && prevArt.changelog.length > 0 ? { changelog: prevArt.changelog } : {})
+          };
+        }
+
+        if (preserveViews) {
+          return { ...art, views: nextViews };
         }
         return art;
       });

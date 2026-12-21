@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "templateSignature": "17fcd25605c77b6ff77eefb6a4d7d0850448acd07e144809a39bf34f905634d4",
+  "articles": {
+    "domain-name-vs-web-hosting": {
+      "hash": "617aaf00696339112fbc008a86e44a1f0ee918f6ff07185ae3e35ab9ba0a3048",
+      "categorySlug": "technology",
+      "authorSlug": "editorial-desk",
+      "indexable": true
+    },
+    "ielts-speaking-band-descriptors": {
+      "hash": "fa5975640fe56d6c1ad86d097d0f02c780fd7088a2644bf4375c03a983d6e738",
+      "categorySlug": "education",
+      "authorSlug": "editorial-desk",
+      "indexable": true
+    },
+    "free-online-courses-uk-with-certificates": {
+      "hash": "6e79b4d2e05746441b2f4af918b9b07b091ec2bf716454526567f18c0badad39",
+      "categorySlug": "education",
+      "authorSlug": "editorial-desk",
+      "indexable": true
+    },
+    "email-marketing-for-small-business": {
+      "hash": "1eccf75968ca66f3f9e19ce424430fcadb027d7aa1a6809c19d24fd803a0f271",
+      "categorySlug": "business",
+      "authorSlug": "editorial-desk",
+      "indexable": true
+    },
+    "business-email-hosting": {
+      "hash": "94e21f06473e2cdd9957daffa97e3c2705213fbdd0548b8b14505d2be5b605e0",
+      "categorySlug": "business",
+      "authorSlug": "editorial-desk",
+      "indexable": true
+    },
+    "how-to-choose-best-web-hosting-provider": {
+      "hash": "afa18c91e53f2ede94818acb5e3f5c9e876f43889ecea48bd94aff5359f247b4",
+      "categorySlug": "technology",
+      "authorSlug": "editorial-desk",
+      "indexable": true
+    },
+    "ielts-band-score-calculator-overall-band-requirements": {
+      "hash": "e40401515ca7d998b717caa1413a15c5148a00f1d804ea01bfea7a71c32669c8",
+      "categorySlug": "education",
+      "authorSlug": "editorial-desk",
+      "indexable": true
+    },
+    "what-is-spirituality-meaning-practices-how-to-begin": {
+      "hash": "da15832d774c28ce705d1fb8632b4a1f2aa2c703a20523028099d9f535c31ae4",
+      "categorySlug": "lifestyle",
+      "authorSlug": "editorial-desk",
+      "indexable": true
+    },
+    "online-courses-uk-choose-check-accreditation-funding": {
+      "hash": "99efcff0301eaf9ee91d45ad0da51a4d0f01b9cee69d9824b2782be73972007f",
+      "categorySlug": "education",
+      "authorSlug": "editorial-desk",
+      "indexable": true
+    }
+  },
+  "categories": {
+    "technology": "468fa685e6b50382b1db7d6cb2d92ef02c217497a569dbc28e60a6ef0d0d50b6",
+    "business": "992bbd64dca7bf10b188d540e605f011447d3ed72e1b0e57dc37d49614213cea",
+    "lifestyle": "a0e1a6be562cb29bad3283b1f9392aad9010994bdb77be1d59ee05e03304f488",
+    "education": "fd8a4b7253458f1af0dce56a9fbfa368b6049f03825052513e9020b5be8160ce",
+    "news": "6afd2cf16788eca7f5a181fab6033468f928d6936e425e28a1827163f5294333"
+  },
+  "authors": {
+    "evelyn-vance": "36a1c2c1bcfe2cfeb18b8423107aa324f72c0953780e37ee086fe246d5b554f6",
+    "marcus-sterling": "24f9643f1244d14b665313370ae0ca15f1b497d88b2f41a2c17b627a7c5bae09",
+    "clara-thorne": "3dff4ef6515657b1e36893121429a12e19a8dafd94896cfdb29c848ccdee5853",
+    "aris-thorne": "2c9adea2831eba8b9d1c7d38b8d141ff45da0408a40371c5a954841e2fe6bb6b",
+    "elena-rostova": "ea39193370a5494956fe98ad0b90628d8803c23f8087cc518f18adb04f5e0d9c",
+    "editorial-desk": "84549fb5942c2074ee73c141e79191b5e3247e0363ea96fbfe6ec2fd94b5d637"
+  },
+  "products": {},
+  "toolsSignature": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "homePagesCount": 2,
+  "updatedAt": "2026-12-20T19:18:16.610Z"
+}

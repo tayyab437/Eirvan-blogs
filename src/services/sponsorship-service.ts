@@ -488,6 +488,12 @@ export const SponsorshipService = {
     });
     const [db, { doc, setDoc }] = await Promise.all([getFirebaseDB(), import('firebase/firestore')]);
     await setDoc(doc(db, 'sponsorshipSettings', 'global'), clean);
+    void import('./firestore-rest')
+      .then(m => {
+        m.invalidatePublicFirestoreRestCache('sponsorshipSettings/');
+        m.invalidatePublicFirestoreRestCache('bundle:sponsorship');
+      })
+      .catch(() => {});
     return clean;
   },
 

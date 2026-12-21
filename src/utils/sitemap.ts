@@ -8,6 +8,7 @@ import {
   getOptimizedImageUrl,
   isPublicIndexableArticle,
   isPublicPublishedDigitalProduct,
+  remediateLegacyExternalImageUrl,
   toAbsoluteSiteUrl
 } from './seo';
 import { extractPublicToolsDirectoryEntries } from './interactiveTools';
@@ -28,12 +29,33 @@ function toIsoDate(value?: string): string {
   return Number.isNaN(d.getTime()) ? new Date().toISOString().split('T')[0] : d.toISOString();
 }
 
+function getMaxLastModIso(
+  items: Array<{ updatedAt?: string; publishedAt?: string }>,
+  fallbackValue?: string
+): string {
+  let maxMs = -1;
+  for (const item of items) {
+    for (const raw of [item.updatedAt, item.publishedAt]) {
+      if (!raw) continue;
+      const ms = Date.parse(raw);
+      if (!Number.isNaN(ms) && ms > maxMs) {
+        maxMs = ms;
+      }
+    }
+  }
+  if (maxMs > 0) {
+    return new Date(maxMs).toISOString();
+  }
+  return toIsoDate(fallbackValue);
+}
+
 export interface SitemapOptions {
   siteUrl?: string;
   pageSize?: number;
   products?: DigitalProduct[];
   categories?: CategoryHubConfig[];
   storeAffiliateCount?: number;
+  storeAffiliateLastMod?: string;
 }
 
 /**
@@ -55,9 +77,20 @@ export function generateSitemapXml(articles: Article[], options: SitemapOptions 
     .filter(a => isPublicIndexableArticle(a))
     .sort((a, b) => new Date(b.publishedAt || b.updatedAt).getTime() - new Date(a.publishedAt || a.updatedAt).getTime());
 
-  const latestUpdate = indexableArticles[0]
-    ? toIsoDate(indexableArticles[0].updatedAt || indexableArticles[0].publishedAt)
-    : new Date().toISOString();
+  const publishedProducts = (options.products || [])
+    .filter(p => isPublicPublishedDigitalProduct(p))
+    .sort(
+      (a, b) =>
+        new Date(b.publishedAt || b.updatedAt).getTime() -
+        new Date(a.publishedAt || a.updatedAt).getTime()
+    );
+
+  const latestUpdate =
+    indexableArticles.length > 0
+      ? getMaxLastModIso(indexableArticles)
+      : publishedProducts.length > 0
+        ? getMaxLastModIso(publishedProducts)
+        : toIsoDate(undefined);
 
   const urls: string[] = [];
 
@@ -89,7 +122,7 @@ export function generateSitemapXml(articles: Article[], options: SitemapOptions 
     );
     if (catArticles.length === 0) continue;
 
-    const catLastMod = toIsoDate(catArticles[0].updatedAt || catArticles[0].publishedAt);
+    const catLastMod = getMaxLastModIso(catArticles, latestUpdate);
 
     urls.push(`  <url>
     <loc>${siteUrl}/category/${hub.slug}</loc>
@@ -114,6 +147,9 @@ export function generateSitemapXml(articles: Article[], options: SitemapOptions 
     const loc = toAbsoluteSiteUrl(article.canonicalUrl || getArticlePath(article.slug));
     const lastmod = toIsoDate(article.updatedAt || article.publishedAt);
     const imgUrl = toAbsoluteSiteUrl(getOptimizedImageUrl(article.featuredImage, 1200));
+    const resolvedAlt =
+      remediateLegacyExternalImageUrl(article.featuredImage, article.imageAlt, article.title).alt ||
+      article.title;
 
     urls.push(`  <url>
     <loc>${escapeXml(loc)}</loc>
@@ -123,7 +159,7 @@ export function generateSitemapXml(articles: Article[], options: SitemapOptions 
     <image:image>
       <image:loc>${escapeXml(imgUrl)}</image:loc>
       <image:title>${escapeXml(article.title)}</image:title>
-      <image:caption>${escapeXml(article.imageAlt || article.title)}</image:caption>
+      <image:caption>${escapeXml(resolvedAlt)}</image:caption>
     </image:image>
   </url>`);
   }
@@ -137,21 +173,13 @@ export function generateSitemapXml(articles: Article[], options: SitemapOptions 
 
     urls.push(`  <url>
     <loc>${siteUrl}/author/${author.slug}</loc>
-    <lastmod>${toIsoDate(authored[0].updatedAt || authored[0].publishedAt)}</lastmod>
+    <lastmod>${getMaxLastModIso(authored, latestUpdate)}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>`);
   }
 
   // 5. Published Digital Store Products (/store/:slug)
-  const publishedProducts = (options.products || [])
-    .filter(p => isPublicPublishedDigitalProduct(p))
-    .sort(
-      (a, b) =>
-        new Date(b.publishedAt || b.updatedAt).getTime() -
-        new Date(a.publishedAt || a.updatedAt).getTime()
-    );
-
   for (const product of publishedProducts) {
     const prodLoc = `${siteUrl}/store/${encodeURIComponent(product.slug)}`;
     const prodLastMod = toIsoDate(product.updatedAt || product.publishedAt);
@@ -167,25 +195,40 @@ export function generateSitemapXml(articles: Article[], options: SitemapOptions 
   }
 
   // 6. Institutional Trust, Tools, Storefront & Legal Pages
+  const toolArticles = indexableArticles.filter(
+    a => Array.isArray(a.tools) && a.tools.some(t => t && t.title && t.isEnabled !== false)
+  );
   const publishedToolsCount = extractPublicToolsDirectoryEntries(indexableArticles).length;
   const storeItemCount = publishedProducts.length + (options.storeAffiliateCount ?? 0);
+  const toolsLastMod = getMaxLastModIso(toolArticles, latestUpdate);
+  const storeLastMod = getMaxLastModIso(
+    [
+      ...publishedProducts,
+      ...(options.storeAffiliateLastMod ? [{ updatedAt: options.storeAffiliateLastMod }] : [])
+    ],
+    latestUpdate
+  );
 
   const staticPages = [
-    ...(publishedToolsCount > 0 ? [{ path: '/tools', priority: '0.8', changefreq: 'weekly' }] : []),
-    ...(storeItemCount > 0 ? [{ path: '/store', priority: '0.8', changefreq: 'weekly' }] : []),
-    { path: '/about', priority: '0.7', changefreq: 'monthly' },
-    { path: '/editorial-policy', priority: '0.6', changefreq: 'monthly' },
-    { path: '/corrections-policy', priority: '0.6', changefreq: 'monthly' },
-    { path: '/contact', priority: '0.6', changefreq: 'monthly' },
-    { path: '/advertise', priority: '0.6', changefreq: 'monthly' },
-    { path: '/privacy', priority: '0.4', changefreq: 'yearly' },
-    { path: '/terms', priority: '0.4', changefreq: 'yearly' }
+    ...(publishedToolsCount > 0
+      ? [{ path: '/tools', priority: '0.8', changefreq: 'weekly', lastmod: toolsLastMod }]
+      : []),
+    ...(storeItemCount > 0
+      ? [{ path: '/store', priority: '0.8', changefreq: 'weekly', lastmod: storeLastMod }]
+      : []),
+    { path: '/about', priority: '0.7', changefreq: 'monthly', lastmod: latestUpdate },
+    { path: '/editorial-policy', priority: '0.6', changefreq: 'monthly', lastmod: latestUpdate },
+    { path: '/corrections-policy', priority: '0.6', changefreq: 'monthly', lastmod: latestUpdate },
+    { path: '/contact', priority: '0.6', changefreq: 'monthly', lastmod: latestUpdate },
+    { path: '/advertise', priority: '0.6', changefreq: 'monthly', lastmod: latestUpdate },
+    { path: '/privacy', priority: '0.4', changefreq: 'yearly', lastmod: latestUpdate },
+    { path: '/terms', priority: '0.4', changefreq: 'yearly', lastmod: latestUpdate }
   ];
 
   for (const page of staticPages) {
     urls.push(`  <url>
     <loc>${siteUrl}${page.path}</loc>
-    <lastmod>${latestUpdate}</lastmod>
+    <lastmod>${page.lastmod}</lastmod>
     <changefreq>${page.changefreq}</changefreq>
     <priority>${page.priority}</priority>
   </url>`);

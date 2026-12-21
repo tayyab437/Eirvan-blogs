@@ -97,6 +97,11 @@ ErrorDocument 404 /404.html
   RewriteCond %{REQUEST_FILENAME}/index.html !-f
   RewriteRule ^category/([^/]+)/?$ /api/category-ssr.php?slug=$1 [QSA,L]
 
+  # Dynamic PHP SSR fallback for unbuilt/dynamic Firestore authors (HTTP 200 HTML+SEO if author exists, 404.html if unknown)
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}/index.html !-f
+  RewriteRule ^author/([^/]+)/?$ /api/author-ssr.php?slug=$1 [QSA,L]
+
   # SPA fallback strictly for interactive utility/admin routes; unknown paths trigger 404.html
   RewriteRule ^(sponsor|sponsorships|admin|bookmarks|search|checkout|account)(/.*)?$ /index.html [L]
 </IfModule>

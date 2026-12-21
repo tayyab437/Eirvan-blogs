@@ -61,23 +61,66 @@ function extractLocalEirvanAssetPath(rawUrl?: string): string | null {
   return null;
 }
 
+export const REMEDIATED_EXTERNAL_IMAGE_MAP: Record<
+  string,
+  { localUrl: string; fallbackAlt: string }
+> = {
+  ANd9GcQGYt0nlzWwf5CijP5hjPkjwiPEvpyqcZ4_bsyxnJPy0A: {
+    localUrl: '/images/articles/spirituality-mindfulness-1200.webp',
+    fallbackAlt:
+      'Morning sunlight filtering through tall evergreen trees along a quiet misty forest trail representing reflection and mindfulness'
+  }
+};
+
+export function remediateLegacyExternalImageUrl(
+  url?: string,
+  currentAlt?: string,
+  articleTitle?: string
+): { url: string; alt?: string; remediated: boolean } {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) {
+    return { url: trimmed, alt: currentAlt, remediated: false };
+  }
+  const tbnMatch = trimmed.match(
+    /^https?:\/\/encrypted-tbn\d*\.gstatic\.com\/images\?(?:[^#]*&)?q=tbn:([^&#]+)/i
+  );
+  if (tbnMatch && REMEDIATED_EXTERNAL_IMAGE_MAP[tbnMatch[1]]) {
+    const entry = REMEDIATED_EXTERNAL_IMAGE_MAP[tbnMatch[1]];
+    const cleanAlt = String(currentAlt || '').trim();
+    const cleanTitle = String(articleTitle || '').trim();
+    const resolvedAlt =
+      !cleanAlt || (cleanTitle && cleanAlt.toLowerCase() === cleanTitle.toLowerCase())
+        ? entry.fallbackAlt
+        : cleanAlt;
+    return {
+      url: entry.localUrl,
+      alt: resolvedAlt,
+      remediated: true
+    };
+  }
+  return { url: trimmed, alt: currentAlt, remediated: false };
+}
+
 /**
  * Resolves a local responsive image asset (/images/...-<width>.(avif|webp|jpg))
  * or external image URL, returning an absolute HTTPS URL (https://eirvan.com/...)
  * to prevent relative path 404 errors on production static hosting (IONOS).
  */
 export function getOptimizedImageUrl(url?: string, width = 800, _quality = 76): string {
-  if (!url || isDeadLegacyFlatUploadPath(url)) {
+  const remediated = remediateLegacyExternalImageUrl(url);
+  const resolvedInput = remediated.remediated ? remediated.url : url;
+
+  if (!resolvedInput || isDeadLegacyFlatUploadPath(resolvedInput)) {
     return toAbsoluteImageUrl(`/images/editorial/about-library-${width <= 700 ? 600 : 1200}.webp`);
   }
 
   // Handle legacy /src/assets/images/... references safely if any exist in cached localStorage
-  if (url.startsWith('/src/assets/images/')) {
-    if (url.includes('about_editorial_masthead')) return toAbsoluteImageUrl('/images/editorial/about-masthead-800.webp');
+  if (resolvedInput.startsWith('/src/assets/images/')) {
+    if (resolvedInput.includes('about_editorial_masthead')) return toAbsoluteImageUrl('/images/editorial/about-masthead-800.webp');
     return toAbsoluteImageUrl('/images/editorial/about-library-1200.webp');
   }
 
-  const localPath = extractLocalEirvanAssetPath(url);
+  const localPath = extractLocalEirvanAssetPath(resolvedInput);
   if (localPath) {
     const localArticleMatch = localPath.match(/^(\/images\/articles\/[^/]+)-(400|800|1200)\.(avif|webp|jpg)$/);
     if (localArticleMatch) {
@@ -104,12 +147,12 @@ export function getOptimizedImageUrl(url?: string, width = 800, _quality = 76): 
     }
   }
 
-  if (url.includes('images.unsplash.com')) {
-    const baseUrl = url.split('?')[0];
+  if (resolvedInput.includes('images.unsplash.com')) {
+    const baseUrl = resolvedInput.split('?')[0];
     return `${baseUrl}?auto=format&fit=crop&w=${width}&q=75&fm=webp`;
   }
 
-  return toAbsoluteImageUrl(url);
+  return toAbsoluteImageUrl(resolvedInput);
 }
 
 export function getResponsiveImageSet(url?: string, sizes = '(max-width: 768px) 100vw, 800px'): ResponsiveImageSet {

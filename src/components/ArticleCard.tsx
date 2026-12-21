@@ -65,7 +65,7 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
                   onToggleBookmark(article.id);
                 }}
                 aria-label={article.isBookmarked ? 'Remove bookmark' : 'Save article'}
-                className={`absolute top-4 right-4 p-2.5 rounded-lg transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center ${
+                className={`absolute top-3 right-3 p-2.5 rounded-lg transition-colors cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center ${
                   article.isBookmarked
                     ? 'bg-blue-900 text-white'
                     : 'bg-white/95 text-stone-800 hover:text-blue-900'
@@ -79,21 +79,21 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
           <div className="lg:col-span-5 p-6 sm:p-10 flex flex-col justify-between bg-white">
             <div>
               {/* Zero-pill quiet editorial metadata */}
-              <div className="flex items-center flex-wrap gap-2 text-xs text-stone-500 mb-3 font-medium">
+              <div className="flex items-center flex-wrap gap-2 text-xs text-stone-600 mb-3 font-medium">
                 <Link
                   href={categoryUrl}
-                  className="text-blue-900 font-semibold uppercase tracking-wider hover:underline"
+                  className="text-blue-900 font-semibold uppercase tracking-wider hover:underline inline-flex items-center min-h-[44px] -my-2.5 pr-1"
                 >
                   {categoryHub.name}
                 </Link>
-                <span aria-hidden="true" className="text-stone-300">·</span>
+                <span aria-hidden="true" className="text-stone-400">·</span>
                 <span>{formattedDate}</span>
-                <span aria-hidden="true" className="text-stone-300">·</span>
+                <span aria-hidden="true" className="text-stone-400">·</span>
                 <span className="font-mono tabular-nums">{article.readTimeMinutes} min read</span>
               </div>
 
               <h2 className="text-2xl sm:text-3xl font-serif font-bold text-stone-900 group-hover:text-blue-900 transition-colors leading-[1.2] text-balance">
-                <Link href={articleUrl} onClick={() => onSelect(article)} className="hover:underline">
+                <Link href={articleUrl} onClick={() => onSelect(article)} className="hover:underline inline-block py-1 -my-1">
                   {article.title}
                 </Link>
               </h2>
@@ -106,7 +106,7 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
             <div className="mt-8 pt-5 border-t border-stone-100 flex items-center justify-between gap-4">
               <Link
                 href={`/author/${authorSlug}`}
-                className="flex items-center gap-3 group/author min-w-0"
+                className="flex items-center gap-3 group/author min-w-0 min-h-[44px]"
               >
                 <div className="w-10 h-10 rounded-full overflow-hidden bg-stone-200 shrink-0">
                   <ResponsiveImage
@@ -123,7 +123,7 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
                   <span className="font-semibold text-stone-900 block group-hover/author:text-blue-900 truncate">
                     {article.author.name}
                   </span>
-                  <span className="text-stone-500 block truncate">
+                  <span className="text-stone-600 block truncate">
                     {article.author.role}
                   </span>
                 </div>
@@ -133,7 +133,7 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
                 href={articleUrl}
                 onClick={() => onSelect(article)}
                 aria-label={`Read full article: ${article.title}`}
-                className="px-3.5 py-2 rounded-lg bg-stone-900 text-white hover:bg-blue-900 transition-colors inline-flex items-center gap-1.5 text-xs font-medium shrink-0 whitespace-nowrap"
+                className="px-4 py-2.5 min-h-[44px] rounded-lg bg-stone-900 text-white hover:bg-blue-900 transition-colors inline-flex items-center gap-1.5 text-xs font-medium shrink-0 whitespace-nowrap"
               >
                 <span>Read</span>
                 <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -175,33 +175,33 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
                   onToggleBookmark(article.id);
                 }}
                 aria-label={article.isBookmarked ? 'Remove bookmark' : 'Save article'}
-                className={`absolute top-3 right-3 p-2 rounded-lg transition-colors cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center ${
+                className={`absolute top-2.5 right-2.5 p-2 rounded-lg transition-colors cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center ${
                   article.isBookmarked
                     ? 'bg-blue-900 text-white'
                     : 'bg-white/95 text-stone-800 hover:text-blue-900'
                 }`}
               >
-                <Bookmark className={`w-3.5 h-3.5 ${article.isBookmarked ? 'fill-current' : ''}`} aria-hidden="true" />
+                <Bookmark className={`w-4 h-4 ${article.isBookmarked ? 'fill-current' : ''}`} aria-hidden="true" />
               </button>
             )}
           </Link>
 
           <div className="p-6">
-            <div className="flex items-center flex-wrap gap-1.5 text-xs text-stone-500 mb-2 font-medium">
+            <div className="flex items-center flex-wrap gap-1.5 text-xs text-stone-600 mb-2 font-medium">
               <Link
                 href={categoryUrl}
-                className="font-semibold text-blue-900 uppercase tracking-wider hover:underline"
+                className="font-semibold text-blue-900 uppercase tracking-wider hover:underline inline-flex items-center min-h-[44px] -my-2.5 pr-1"
               >
                 {categoryHub.name}
               </Link>
-              <span aria-hidden="true" className="text-stone-300">·</span>
+              <span aria-hidden="true" className="text-stone-400">·</span>
               <span>{formattedDate}</span>
-              <span aria-hidden="true" className="text-stone-300">·</span>
+              <span aria-hidden="true" className="text-stone-400">·</span>
               <span className="font-mono tabular-nums">{article.readTimeMinutes}m</span>
             </div>
 
             <h3 className="text-lg sm:text-xl font-serif font-bold text-stone-900 group-hover:text-blue-900 transition-colors leading-snug line-clamp-2">
-              <Link href={articleUrl} onClick={() => onSelect(article)} className="hover:underline">
+              <Link href={articleUrl} onClick={() => onSelect(article)} className="hover:underline inline-block py-1 -my-1">
                 {article.title}
               </Link>
             </h3>
@@ -212,10 +212,10 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
           </div>
         </div>
 
-        <div className="px-6 pb-5 pt-3 border-t border-stone-100 flex items-center justify-between">
+        <div className="px-6 pb-4 pt-2 border-t border-stone-100 flex items-center justify-between gap-2">
           <Link
             href={`/author/${authorSlug}`}
-            className="flex items-center gap-2 group/author min-w-0"
+            className="flex items-center gap-2 group/author min-w-0 min-h-[44px]"
           >
             <div className="w-7 h-7 rounded-full overflow-hidden bg-stone-200 shrink-0">
               <ResponsiveImage
@@ -237,7 +237,7 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
             href={articleUrl}
             onClick={() => onSelect(article)}
             aria-label={`Read full story: ${article.title}`}
-            className="p-2 rounded-lg text-stone-700 hover:bg-stone-100 hover:text-blue-900 transition-colors flex items-center justify-center"
+            className="p-2 rounded-lg text-stone-700 hover:bg-stone-100 hover:text-blue-900 transition-colors flex items-center justify-center min-h-[44px] min-w-[44px]"
           >
             <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
           </Link>
@@ -248,22 +248,22 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
 
   // TIER 3: COMPACT ARCHIVE ROW
   return (
-    <article className="group p-4 sm:p-5 hover:bg-stone-50 transition-colors flex items-center justify-between gap-4">
+    <article className="group py-3 px-4 sm:p-5 hover:bg-stone-50 transition-colors flex items-center justify-between gap-4">
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 text-xs text-stone-500 mb-1 font-medium">
+        <div className="flex items-center gap-2 text-xs text-stone-600 mb-0.5 font-medium">
           <Link
             href={categoryUrl}
-            className="font-semibold text-blue-900 uppercase tracking-wider hover:underline"
+            className="font-semibold text-blue-900 uppercase tracking-wider hover:underline inline-flex items-center min-h-[44px] -my-2.5 pr-1.5"
           >
             {categoryHub.name}
           </Link>
-          <span aria-hidden="true" className="text-stone-300">·</span>
+          <span aria-hidden="true" className="text-stone-400">·</span>
           <span>{formattedDate}</span>
-          <span aria-hidden="true" className="text-stone-300">·</span>
+          <span aria-hidden="true" className="text-stone-400">·</span>
           <span className="font-mono tabular-nums">{article.readTimeMinutes}m</span>
         </div>
         <h3 className="text-base sm:text-lg font-serif font-bold text-stone-900 group-hover:text-blue-900 transition-colors leading-snug line-clamp-1">
-          <Link href={articleUrl} onClick={() => onSelect(article)} className="hover:underline">
+          <Link href={articleUrl} onClick={() => onSelect(article)} className="hover:underline inline-block py-2.5 -my-2">
             {article.title}
           </Link>
         </h3>
@@ -273,7 +273,7 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
         href={articleUrl}
         onClick={() => onSelect(article)}
         aria-label={`Read full story: ${article.title}`}
-        className="p-2 rounded-lg text-stone-600 hover:bg-white hover:text-blue-900 border border-transparent hover:border-stone-200 transition-colors shrink-0"
+        className="p-2 rounded-lg text-stone-600 hover:bg-white hover:text-blue-900 border border-transparent hover:border-stone-200 transition-colors shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center"
       >
         <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
       </Link>

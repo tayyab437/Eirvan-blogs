@@ -332,20 +332,7 @@ function isDeadLegacyFlatUploadPath(string $url): bool
 
 function toAbsoluteImageUrl(string $url): string
 {
-    $trimmed = trim($url);
-    if ($trimmed === '' || isDeadLegacyFlatUploadPath($trimmed)) {
-        return DEFAULT_HERO_IMAGE;
-    }
-    if (strpos($trimmed, 'http://') === 0 || strpos($trimmed, 'https://') === 0) {
-        return $trimmed;
-    }
-    if (strpos($trimmed, '//') === 0) {
-        return 'https:' . $trimmed;
-    }
-    if (strpos($trimmed, '/src/assets/images/') === 0) {
-        return DEFAULT_HERO_IMAGE;
-    }
-    return SITE_URL . (strpos($trimmed, '/') === 0 ? $trimmed : '/' . $trimmed);
+    return eirvanNormalizePublicArticleImageUrl($url, DEFAULT_HERO_IMAGE);
 }
 
 function toAbsoluteSiteUrl(string $urlOrPath): string
@@ -370,7 +357,36 @@ function sanitizeArticleHtml(string $html): string
     $clean = preg_replace('/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', (string)$clean);
     $clean = preg_replace('/\s+style\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', (string)$clean);
     $clean = preg_replace('/(href|src|xlink:href)\s*=\s*(["\']?)\s*(?:javascript|vbscript|data\s*:\s*text\/html)\s*:[^"\'\s>]*/i', '$1="#"', (string)$clean);
+    $clean = wrapEditorialTablesPhp((string)$clean);
     return (string)$clean;
+}
+
+function wrapEditorialTablesPhp(string $html): string
+{
+    if (stripos($html, '<table') === false) {
+        return $html;
+    }
+    // Avoid double-wrapping tables already inside .editorial-table-wrap
+    $parts = preg_split(
+        '#(<div\b[^>]*class\s*=\s*["\'][^"\']*\beditorial-table-wrap\b[^"\']*["\'][^>]*>[\s\S]*?</div>)#i',
+        $html,
+        -1,
+        PREG_SPLIT_DELIM_CAPTURE
+    );
+    if (!is_array($parts)) {
+        return $html;
+    }
+    foreach ($parts as $idx => $part) {
+        if ($idx % 2 === 1) {
+            continue;
+        }
+        $parts[$idx] = (string)preg_replace(
+            '#<table\b[\s\S]*?</table>#i',
+            '<div class="editorial-table-wrap" role="region" aria-label="Scrollable data table" tabindex="0">$0</div>',
+            $part
+        );
+    }
+    return implode('', $parts);
 }
 
 function findPublishedArticleBySlug(array $cfg, string $slug): ?array
@@ -522,7 +538,8 @@ $robotsContent = $isNoIndex
     ? 'noindex, follow'
     : 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1';
 
-$heroImage = toAbsoluteImageUrl((string)($article['featuredImage'] ?? ''));
+$rawHeroImage = (string)($article['featuredImage'] ?? '');
+$heroImage = toAbsoluteImageUrl($rawHeroImage);
 $ogImage = !empty($article['socialImage']) && !isDeadLegacyFlatUploadPath((string)$article['socialImage'])
     ? toAbsoluteImageUrl((string)$article['socialImage'])
     : $heroImage;
@@ -537,7 +554,7 @@ $publishedAt = (string)($article['publishedAt'] ?? gmdate('c'));
 $updatedAt = (string)($article['updatedAt'] ?? $publishedAt);
 $readTime = max(1, (int)($article['readTimeMinutes'] ?? 5));
 $summaryText = (string)($article['summary'] ?? $description);
-$imageAlt = (string)($article['imageAlt'] ?? $article['title']);
+$imageAlt = eirvanNormalizePublicArticleAlt((string)($article['imageAlt'] ?? ''), $rawHeroImage, (string)$article['title']);
 $cleanBodyHtml = sanitizeArticleHtml((string)($article['contentHtml'] ?? ''));
 $wordCount = count(preg_split('/\s+/u', trim(strip_tags($cleanBodyHtml)), -1, PREG_SPLIT_NO_EMPTY) ?: []);
 
@@ -757,7 +774,7 @@ $articleBodyHtml = '<div class="min-h-screen flex flex-col bg-[#FAF9F6] text-sto
     . '<figure class="rounded-2xl overflow-hidden border border-stone-200 bg-stone-100 aspect-16/9">'
     . '<img src="' . e($heroImage) . '" alt="' . e($imageAlt) . '" width="1200" height="675" loading="eager" decoding="sync" fetchpriority="high" referrerpolicy="no-referrer" class="w-full h-full object-cover" />'
     . '</figure>'
-    . '<div class="prose prose-stone max-w-none leading-relaxed text-stone-800 space-y-4">' . $cleanBodyHtml . '</div>'
+    . '<div class="prose-editorial max-w-none text-stone-800 space-y-4">' . $cleanBodyHtml . '</div>'
     . $toolsSection
     . $sourcesSection
     . $faqSection
@@ -789,6 +806,7 @@ if (strpos((string)$html, '<!-- __EIRVAN_SSR_ROOT_START__ -->') !== false && str
 $normalizedArticleForCatalog = $article;
 $normalizedArticleForCatalog['featuredImage'] = $heroImage;
 $normalizedArticleForCatalog['socialImage'] = $ogImage;
+$normalizedArticleForCatalog['imageAlt'] = $imageAlt;
 $normalizedArticleForCatalog['canonicalUrl'] = $canonicalUrl;
 $normalizedArticleForCatalog['category'] = $catInfo['name'];
 $enabledToolsForCatalog = array_values(array_filter(
